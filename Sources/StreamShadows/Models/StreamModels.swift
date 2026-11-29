@@ -124,7 +124,7 @@ public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Send
         switch self {
         case .youtube: return "rtmps://a.rtmps.youtube.com/live2/"
         case .twitch: return "rtmp://live.twitch.tv/app/"
-        case .x: return "rtmps://va.pscp.tv:443/x/"
+        case .x: return ""
         }
     }
 
@@ -188,6 +188,17 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
         } else {
             return base + "/" + key
         }
+    }
+
+    public static func setupIssue(in destinations: [Self]) -> String? {
+        let enabled = destinations.filter(\.isEnabled)
+        if enabled.isEmpty { return "Enable a platform in Destinations." }
+        for destination in enabled {
+            let name = destination.platform.displayName
+            if !destination.hasValidIngestURL { return "Paste the RTMP or RTMPS server URL for \(name) in Destinations." }
+            if destination.fullRTMPURL == nil { return "Add the stream key for \(name), or turn that destination off." }
+        }
+        return nil
     }
 
     public var isReadyToStream: Bool {

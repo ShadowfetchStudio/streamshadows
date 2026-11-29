@@ -1,7 +1,12 @@
 import Foundation
 import Security
 
-public final class KeychainStore: Sendable {
+protocol StreamKeyStorage: Sendable {
+    func loadStreamKey(for platform: StreamingPlatform) -> String
+    func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus
+}
+
+public final class KeychainStore: StreamKeyStorage {
     private let service: String
 
     public init(service: String = "com.shadowfetch.streamshadows") {

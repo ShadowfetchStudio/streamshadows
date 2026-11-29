@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 
 public enum RTMPStreamerError: LocalizedError, Sendable {
+    case invalidConfiguration(String)
     case ffmpegNotFound
     case noValidDestinations
     case pipeCreationFailed(String)
@@ -9,6 +10,7 @@ public enum RTMPStreamerError: LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
+        case .invalidConfiguration(let message): return message
         case .ffmpegNotFound:
             return "FFmpeg was not found. Install FFmpeg (e.g. `brew install ffmpeg`) or set its path in the Output tab."
         case .noValidDestinations:
@@ -27,6 +29,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     public static let maxPendingAudioFrames = 12
 
     private let lock = NSLock()
+    private let finalization = DispatchGroup()
     private var process: Process?
     private var tempDirURL: URL?
 
@@ -35,6 +38,12 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var isStopping = true
     private var secretsToRedact: [String] = []
     private var lastErrorLine: String?
+    private var diagnosticBytes = Data()
+    private var latestFrame = 0
+    private var lastProgress = DispatchTime.now()
+    private var watchdog: DispatchSourceTimer?
+    private var platforms: [StreamingPlatform] = []
+    public var onDestinationFailure: (@Sendable (StreamingPlatform) -> Void)?
 
     private var pendingVideoFrames: Int = 0
     private var pendingAudioFrames: Int = 0
@@ -105,32 +114,25 @@ public final class RTMPStreamer: @unchecked Sendable {
         audioPipePath: String,
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
-        destinationURLs: [String]
+        destinationURLs: [String],
+        includesX: Bool = false
     ) -> [String] {
+        let fps = includesX && preset == .p1080_60 ? 30 : preset.fps
         var args: [String] = [
-            "-hide_banner",
+            "-nostdin", "-hide_banner",
             "-loglevel", "warning",
             "-stats",
-            // Video raw input
-            "-thread_queue_size", "512",
-            "-f", "rawvideo",
-            "-pix_fmt", "bgra",
-            "-s", "\(preset.width)x\(preset.height)",
-            "-r", "\(preset.fps)",
-            "-i", videoPipePath,
-            // Audio raw input
-            "-thread_queue_size", "512",
-            "-f", "s16le",
-            "-ar", "48000",
-            "-ac", "2",
-            "-i", audioPipePath,
-            // Video encoding
+        ]
+        args += RawCaptureInputs.arguments(video: videoPipePath, audio: audioPipePath, preset: preset)
+        args += [
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-c:v", encoder.rawValue,
             "-pix_fmt", "yuv420p",
-            "-r", "\(preset.fps)",
-            "-g", "\(preset.fps * 2)",
+            "-vf", "setpts=(RTCTIME-RTCSTART)/(1000000*TB)",
+            "-r", "\(fps)",
+            "-bf", "0",
+            "-g", "\(fps * (includesX && destinationURLs.count == 1 ? 3 : 2))",
             "-b:v", "\(preset.videoBitrateKbps)k",
             "-maxrate", "\(preset.videoBitrateKbps)k",
             "-bufsize", "\(preset.videoBitrateKbps * 2)k"
@@ -145,20 +147,23 @@ public final class RTMPStreamer: @unchecked Sendable {
         // Audio encoding
         args.append(contentsOf: [
             "-c:a", "aac",
-            "-b:a", "\(preset.audioBitrateKbps)k",
+            "-b:a", "\(includesX ? 128 : preset.audioBitrateKbps)k",
             "-ar", "48000",
             "-ac", "2"
         ])
 
         if destinationURLs.count == 1, let onlyURL = destinationURLs.first {
             args.append(contentsOf: [
-                "-f", "flv",
+                "-rw_timeout", "10000000", "-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv",
                 onlyURL
             ])
         } else {
-            args.append(contentsOf: ["-flags", "+global_header"])
+            // Each destination gets its own bounded encoded-packet queue. A congested
+            // receiver must not hold up a healthy broadcast or the capture pipeline.
+            args.append(contentsOf: ["-flags", "+global_header", "-use_fifo", "1",
+                                     "-fifo_options", "queue_size=60:drop_pkts_on_overflow=1:restart_with_keyframe=1"])
             let teeTargets = destinationURLs
-                .map { "[f=flv:onfail=ignore]\(escapeTeeTarget($0))" }
+                .map { "[f=flv:onfail=ignore:rw_timeout=10000000:flvflags=no_duration_filesize]\(escapeTeeTarget($0))" }
                 .joined(separator: "|")
             args.append(contentsOf: [
                 "-f", "tee",
@@ -177,6 +182,16 @@ public final class RTMPStreamer: @unchecked Sendable {
         return sanitized
     }
 
+    /// Relocatable OpenSSL builds may point at the build machine's CA directory.
+    /// Honor an explicit CA file or directory, otherwise supply the Mac's CA bundle.
+    static func encoderEnvironment(_ inherited: [String: String], caBundle: String = "/etc/ssl/cert.pem") -> [String: String] {
+        guard inherited["SSL_CERT_FILE"] == nil, inherited["SSL_CERT_DIR"] == nil,
+              FileManager.default.isReadableFile(atPath: caBundle) else { return inherited }
+        var environment = inherited
+        environment["SSL_CERT_FILE"] = caBundle
+        return environment
+    }
+
     public func start(
         destinations: [StreamDestinationConfig],
         preset: VideoQualityPreset,
@@ -188,6 +203,9 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
 
         let activeDestinations = destinations.filter { $0.isReadyToStream }
+        if let issue = StreamDestinationConfig.setupIssue(in: destinations) {
+            throw RTMPStreamerError.invalidConfiguration(issue)
+        }
         let urls = activeDestinations.compactMap { $0.fullRTMPURL }
         guard !urls.isEmpty else {
             throw RTMPStreamerError.noValidDestinations
@@ -203,9 +221,11 @@ public final class RTMPStreamer: @unchecked Sendable {
         let audioPipeURL = sessionDir.appendingPathComponent("audio.fifo")
 
         guard mkfifo(videoPipeURL.path, 0o600) == 0 else {
+            try? FileManager.default.removeItem(at: sessionDir)
             throw RTMPStreamerError.pipeCreationFailed("video FIFO errno=\(errno)")
         }
         guard mkfifo(audioPipeURL.path, 0o600) == 0 else {
+            try? FileManager.default.removeItem(at: sessionDir)
             throw RTMPStreamerError.pipeCreationFailed("audio FIFO errno=\(errno)")
         }
 
@@ -214,12 +234,14 @@ public final class RTMPStreamer: @unchecked Sendable {
             audioPipePath: audioPipeURL.path,
             preset: preset,
             encoder: encoder,
-            destinationURLs: urls
+            destinationURLs: urls,
+            includesX: activeDestinations.contains { $0.platform == .x }
         )
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ffmpegPath)
         proc.arguments = args
+        proc.environment = Self.encoderEnvironment(ProcessInfo.processInfo.environment)
 
         let stderrPipe = Pipe()
         proc.standardError = stderrPipe
@@ -231,6 +253,10 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.isStopping = false
         self.secretsToRedact = secrets
         self.lastErrorLine = nil
+        self.diagnosticBytes.removeAll()
+        self.latestFrame = 0
+        self.lastProgress = .now()
+        self.platforms = activeDestinations.map(\.platform)
         self.pendingVideoFrames = 0
         self.pendingAudioFrames = 0
         self.droppedVideoFrames = 0
@@ -238,13 +264,17 @@ public final class RTMPStreamer: @unchecked Sendable {
 
         stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
-            self?.handleStderrChunk(chunk)
+            guard !data.isEmpty else { return }
+            self?.handleStderrBytes(data)
         }
 
+        let completion = finalization
+        completion.enter()
         proc.terminationHandler = { [weak self] terminatedProc in
+            defer { completion.leave() }
             stderrPipe.fileHandleForReading.readabilityHandler = nil
             guard let self else { return }
+            self.handleStderrBytes(Data([10]))
             let code = terminatedProc.terminationStatus
             let (wasStopping, detail): (Bool, String?) = self.lock.withLock {
                 let stopping = self.isStopping
@@ -269,10 +299,12 @@ public final class RTMPStreamer: @unchecked Sendable {
         do {
             try proc.run()
         } catch {
+            completion.leave()
             cleanupPipesAndTempDir()
             throw RTMPStreamerError.processFailedToStart(error.localizedDescription)
         }
 
+        monitorProgress(of: proc)
         onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(preset.fps)fps) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
 
         // Open both FIFOs non-blocking with a bounded retry loop so an early ffmpeg crash never deadlocks the queues
@@ -283,6 +315,26 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
         audioWriteQueue.async { [weak self] in
             self?.openFIFOWithRetry(path: aPath, process: proc, isVideo: false)
+        }
+    }
+
+    private func monitorProgress(of proc: Process) {
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let stalled = self.lock.withLock {
+                guard self.process === proc, !self.isStopping, proc.isRunning,
+                      DispatchTime.now().uptimeNanoseconds - self.lastProgress.uptimeNanoseconds > 15_000_000_000
+                else { return false }
+                self.lastErrorLine = "No encoder progress for 15 seconds. Check the ingest address and network connection."
+                return true
+            }
+            if stalled { kill(proc.processIdentifier, SIGKILL) }
+        }
+        lock.withLock {
+            if process === proc { watchdog = timer } else { timer.cancel() }
+            timer.resume()
         }
     }
 
@@ -324,8 +376,13 @@ public final class RTMPStreamer: @unchecked Sendable {
                 usleep(10_000) // 10ms
                 continue
             } else {
-                return
+                break
             }
+        }
+        lock.withLock {
+            guard self.process === process, !isStopping, process.isRunning else { return }
+            lastErrorLine = "FFmpeg could not open the \(isVideo ? "video" : "audio") input. Check the FFmpeg path in Output."
+            kill(process.processIdentifier, SIGKILL)
         }
     }
 
@@ -409,18 +466,33 @@ public final class RTMPStreamer: @unchecked Sendable {
         audioFD = -1
         lock.unlock()
 
-        if vfd >= 0 { Darwin.close(vfd) }
-        if afd >= 0 { Darwin.close(afd) }
+        if vfd >= 0 { videoWriteQueue.async { Darwin.close(vfd) } }
+        if afd >= 0 { audioWriteQueue.async { Darwin.close(afd) } }
 
         if let proc, proc.isRunning {
-            proc.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
+            // Closing both inputs gives the muxer a chance to send its final packets
+            // and RTMP unpublish before interrupting a blocked network write.
+            if vfd < 0 || afd < 0 { proc.terminate() }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                if proc.isRunning { proc.terminate() }
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
                 if proc.isRunning {
                     kill(proc.processIdentifier, SIGKILL)
                 }
             }
         } else {
             cleanupPipesAndTempDir()
+        }
+    }
+
+    /// Keep the app alive until the child exits and recording finalization has finished.
+    public func stopAndWait(timeout: TimeInterval = 3) {
+        let proc = lock.withLock { process }
+        stop()
+        if finalization.wait(timeout: .now() + timeout) == .timedOut, let proc, proc.isRunning {
+            kill(proc.processIdentifier, SIGKILL)
+            _ = finalization.wait(timeout: .now() + 1)
         }
     }
 
@@ -433,10 +505,12 @@ public final class RTMPStreamer: @unchecked Sendable {
         let dir = tempDirURL
         tempDirURL = nil
         process = nil
+        watchdog?.cancel()
+        watchdog = nil
         lock.unlock()
 
-        if vfd >= 0 { Darwin.close(vfd) }
-        if afd >= 0 { Darwin.close(afd) }
+        if vfd >= 0 { videoWriteQueue.async { Darwin.close(vfd) } }
+        if afd >= 0 { audioWriteQueue.async { Darwin.close(afd) } }
         if let dir {
             try? FileManager.default.removeItem(at: dir)
         }
@@ -457,8 +531,15 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
     }
 
-    private func handleStderrChunk(_ chunk: String) {
+    private func handleStderrBytes(_ data: Data) {
         lock.lock()
+        diagnosticBytes.append(data)
+        guard let delimiter = diagnosticBytes.lastIndex(where: { $0 == 10 || $0 == 13 }) else {
+            lock.unlock()
+            return
+        }
+        let chunk = String(decoding: diagnosticBytes[...delimiter], as: UTF8.self)
+        diagnosticBytes.removeSubrange(...delimiter)
         let secrets = secretsToRedact
         let dropped = droppedVideoFrames
         lock.unlock()
@@ -474,10 +555,20 @@ public final class RTMPStreamer: @unchecked Sendable {
 
             if line.contains("frame=") && line.contains("fps=") {
                 if var telemetry = Self.parseProgressLine(line) {
+                    lock.withLock {
+                        if telemetry.framesSent > latestFrame {
+                            latestFrame = telemetry.framesSent
+                            lastProgress = .now()
+                        }
+                    }
                     telemetry.droppedFrames = dropped
                     onTelemetry?(telemetry)
                 }
             } else {
+                if let index = Self.failedOutputIndex(line),
+                   let platform = lock.withLock({ platforms.indices.contains(index) ? platforms[index] : nil }) {
+                    onDestinationFailure?(platform)
+                }
                 if Self.isMeaningfulErrorLine(line) {
                     lock.lock()
                     lastErrorLine = line
@@ -486,6 +577,11 @@ public final class RTMPStreamer: @unchecked Sendable {
                 onLogLine?(line)
             }
         }
+    }
+
+    static func failedOutputIndex(_ line: String) -> Int? {
+        guard let start = line.range(of: "Slave muxer #"), line[start.upperBound...].contains("failed") else { return nil }
+        return Int(line[start.upperBound...].prefix(while: { $0.isNumber }))
     }
 
     public static func isMeaningfulErrorLine(_ line: String) -> Bool {

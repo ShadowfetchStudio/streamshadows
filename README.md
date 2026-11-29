@@ -22,11 +22,22 @@ Stream your desktop, a single application window, your camera, or both (with rou
   - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, crash-safe fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
 - **Multi-Platform Streaming (YouTube, Twitch, X)**:
   - Built-in presets for **YouTube**, **Twitch**, and **X (Twitter)** with editable `rtmp://` / `rtmps://` ingest URLs, inline validation, and simultaneous multi-streaming (`tee` muxer with target escaping).
-  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, real `ffmpeg` error extraction, synchronized dual-FIFO A/V gating, handshake-confirmed `LIVE` status, and **macOS Keychain** stream key storage with log redaction.
+  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, real `ffmpeg` error extraction, synchronized dual-FIFO A/V gating, encoder progress and per-destination disconnect warnings, and **macOS Keychain** stream key storage with log redaction.
 - **Native macOS Studio Ergonomics**:
-  - **Menu Bar Extra** with live `LIVE` / `REC` / `PAUSED` status and quick Show, Record, Pause, Go Live, and Mute Mic controls.
+  - **Menu Bar Extra** with live `SENDING` / `REC` / `PAUSED` status and quick Show, Record, Pause, Go Live, and Mute Mic controls.
   - **Quit confirmation & graceful flush**: warns before quitting during an active stream/recording and synchronously finalizes the recording file before exit.
   - Automatic macOS display sleep prevention (`IOPMAssertion`) while live or recording.
+
+## Starting a broadcast
+
+1. Choose a source and check the picture and audio meters in the preview.
+2. In **Destinations**, enable the platforms you want. Paste the stream key for each one. For X, also paste the regional server address supplied by X Producer. **Set Up Stream** takes you to the missing setting.
+3. Press **Go Live**. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
+4. For an interactive YouTube stream, select low or ultra-low latency in YouTube Live Control Room before going live. The app controls capture and encoder buffering. The platform controls viewer playback delay.
+
+When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 kbps AAC. A simultaneous recording keeps the selected resolution and frame rate. A disconnected destination is marked in the header. Other destinations can continue.
+
+Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. The integration suite needs FFmpeg and ffprobe and uses loopback receivers and synthetic footage.
 
 ## Keyboard Shortcuts
 

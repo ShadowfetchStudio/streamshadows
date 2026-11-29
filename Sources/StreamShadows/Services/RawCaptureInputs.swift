@@ -1,0 +1,13 @@
+import Foundation
+
+/// Both writers wait for both readers. The input formats are explicit, so probing
+/// the first FIFO for packets before opening the second would deadlock startup.
+enum RawCaptureInputs {
+    static func arguments(video: String, audio: String, preset: VideoQualityPreset) -> [String] {
+        return ["-thread_queue_size", "4", "-f", "rawvideo", "-pixel_format", "bgra",
+                "-video_size", "\(preset.width)x\(preset.height)", "-framerate", "\(preset.fps)"]
+            + ["-nofind_stream_info", "-i", video,
+                "-thread_queue_size", "12", "-f", "s16le", "-ar", "48000", "-ac", "2",
+                "-nofind_stream_info", "-i", audio]
+    }
+}
