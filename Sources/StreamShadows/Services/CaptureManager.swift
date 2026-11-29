@@ -211,14 +211,14 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
         let (targetDisplay, apps) = stateLock.withLock {
             (
-                availableDisplays.first(where: { $0.displayID == displayID }) ?? availableDisplays.first,
+                availableDisplays.first(where: { $0.displayID == displayID }),
                 availableApplications
             )
         }
 
         guard let targetDisplay else {
             throw NSError(domain: "StreamShadows", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "No display available to capture. Grant Screen Recording permission in System Settings."
+                NSLocalizedDescriptionKey: "The selected display is unavailable. Select a connected display in Sources."
             ])
         }
 
@@ -237,7 +237,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = true
-        config.queueDepth = 5
+        config.queueDepth = 3
         config.capturesAudio = true
         config.sampleRate = 48_000
         config.channelCount = 2
@@ -300,7 +300,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = true
-        config.queueDepth = 5
+        config.queueDepth = 3
         config.capturesAudio = true
         config.sampleRate = 48_000
         config.channelCount = 2
@@ -510,13 +510,14 @@ extension CaptureManager: SCStreamOutput, SCStreamDelegate {
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        stateLock.withLock {
-            if self.scStream === stream {
-                self.scStream = nil
-                self.activeDisplayID = nil
-                self.activeWindowID = nil
-            }
+        let wasCurrent = stateLock.withLock {
+            guard self.scStream === stream else { return false }
+            self.scStream = nil
+            self.activeDisplayID = nil
+            self.activeWindowID = nil
+            return true
         }
+        guard wasCurrent else { return }
         onCaptureError?("Screen capture stopped: \(error.localizedDescription)")
     }
 }

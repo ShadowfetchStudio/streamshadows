@@ -4,6 +4,16 @@ A native macOS livestreaming and recording studio built with SwiftUI, ScreenCapt
 
 Stream your desktop, a single application window, your camera, or both (with rounded or circular Picture-in-Picture) to **YouTube**, **Twitch**, and **X (Twitter)** — individually or simultaneously — and record locally to **MP4**, **MKV**, or **MOV**.
 
+## Download for Mac
+
+[Download StreamShadows 1.1.1 for Apple silicon](https://github.com/ShadowfetchStudio/streamshadows/releases/download/v1.1.1/StreamShadows-1.1.1-mac-arm64.zip) · [Release notes and verification](https://github.com/ShadowfetchStudio/streamshadows/releases/tag/v1.1.1)
+
+1. On an Apple silicon Mac running macOS 14 or later, quit StreamShadows, expand the ZIP, and drag **StreamShadows.app** into **Applications**. Choose **Replace** when updating an existing installation.
+2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
+3. Open StreamShadows and grant the capture permissions for the sources you plan to use. After enabling screen recording in System Settings, quit and reopen the app.
+
+The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
+
 ## Features
 
 - **Full-Screen & Single-Window Capture (`ScreenCaptureKit` + `NSScreen`)**:
@@ -22,11 +32,24 @@ Stream your desktop, a single application window, your camera, or both (with rou
   - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, crash-safe fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
 - **Multi-Platform Streaming (YouTube, Twitch, X)**:
   - Built-in presets for **YouTube**, **Twitch**, and **X (Twitter)** with editable `rtmp://` / `rtmps://` ingest URLs, inline validation, and simultaneous multi-streaming (`tee` muxer with target escaping).
-  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, real `ffmpeg` error extraction, synchronized dual-FIFO A/V gating, handshake-confirmed `LIVE` status, and **macOS Keychain** stream key storage with log redaction.
+  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, real `ffmpeg` error extraction, bounded video buffering, encoder progress and per-destination disconnect warnings, and **macOS Keychain** stream key storage with log redaction.
 - **Native macOS Studio Ergonomics**:
-  - **Menu Bar Extra** with live `LIVE` / `REC` / `PAUSED` status and quick Show, Record, Pause, Go Live, and Mute Mic controls.
+  - **Menu Bar Extra** with live `SENDING` / `REC` / `PAUSED` status and quick Show, Record, Pause, Go Live, and Mute Mic controls.
   - **Quit confirmation & graceful flush**: warns before quitting during an active stream/recording and synchronously finalizes the recording file before exit.
   - Automatic macOS display sleep prevention (`IOPMAssertion`) while live or recording.
+
+## Starting a broadcast
+
+1. Choose a source and check the picture and audio meters in the preview.
+2. In **Destinations**, enable the platforms you want. Paste the stream key for each one. For X, also paste the regional server address supplied by X Producer. **Set Up Stream** takes you to the missing setting.
+3. Press **Go Live**. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
+4. For an interactive YouTube stream, select low or ultra-low latency in YouTube Live Control Room before going live. The app controls capture and encoder buffering. The platform controls viewer playback delay.
+
+When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 kbps AAC. A simultaneous recording keeps the selected resolution and frame rate. A disconnected destination is marked in the header. Other destinations can continue.
+
+For a game stream, 720p30 with the Apple hardware encoder is a tested starting point. The **Sending** indicator confirms encoder activity. Check the platform preview for the picture your audience receives. The local latency test measured the time from a generated frame to a decoded frame on the same Mac. Internet delivery and viewer buffering add further delay.
+
+Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. The integration suite needs FFmpeg and ffprobe and uses loopback receivers and synthetic footage.
 
 ## Keyboard Shortcuts
 
@@ -52,18 +75,16 @@ chmod +x scripts/build-app.sh
 ./scripts/build-app.sh release
 ```
 
-To create a self-contained bundle with `ffmpeg` embedded inside `Contents/Resources/ffmpeg`:
+To copy your current FFmpeg executable into `Contents/Resources/ffmpeg`, use the following build option. Any dynamic libraries that executable needs must also be available on the target Mac.
 
 ```bash
 ./scripts/build-app.sh release --bundle-ffmpeg
 ```
 
-Install into `/Applications` and launch:
+Reveal the built app in Finder, quit any running copy, and drag the new app into **Applications**.
 
 ```bash
-rm -rf /Applications/StreamShadows.app
-ditto dist/StreamShadows.app /Applications/StreamShadows.app
-open /Applications/StreamShadows.app
+open -R dist/StreamShadows.app
 ```
 
 Run unit tests:
@@ -74,7 +95,8 @@ swift test
 
 ## macOS Permissions
 
-On first launch, macOS will ask for:
+macOS requests permission for each capture source you use.
+
 1. **Screen & System Audio Recording** — click **Grant Screen Recording Access** (opens System Settings → Privacy & Security → Screen & System Audio Recording), toggle **StreamShadows** ON, then quit and reopen the app once so macOS activates the grant.
 2. **Camera** — prompted once if you use **Camera Only** or **Screen + Cam** mode.
 3. **Microphone** — prompted once when microphone capture is enabled.
@@ -82,5 +104,5 @@ On first launch, macOS will ask for:
 ## Platform Setup Tips
 
 - **YouTube**: YouTube Studio → Go Live → copy your Stream Key. Default server: `rtmps://a.rtmps.youtube.com/live2/`
-- **Twitch**: Twitch Creator Dashboard → Settings → Stream → copy your Primary Stream Key. Default server: `rtmp://live.twitch.tv/app/`
+- **Twitch**: Twitch Creator Dashboard → Settings → Stream → copy your Primary Stream Key. The preset uses `rtmp://live.twitch.tv/app/`. For the encrypted connection verified with this release, enter `rtmps://ingest.global-contribute.live-video.net:443/app/` as the server. To check the connection while your channel stays offline, follow [Twitch Inspector’s bandwidth-test instructions](https://inspector.twitch.tv/). Restore your regular key before a public broadcast.
 - **X (Twitter)**: X Media Studio → Producer → Sources → create an RTMP source and paste both the assigned RTMP/RTMPS Server URL and Stream Key.

@@ -69,8 +69,21 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertTrue(multiArgs.contains("libx264"))
         XCTAssertTrue(multiArgs.contains("tee"))
         XCTAssertTrue(multiArgs.contains {
-            $0.contains(#"[f=flv:onfail=ignore]rtmps://a.rtmps.youtube.com/live2/key\|1|[f=flv:onfail=ignore]rtmp://live.twitch.tv/app/key\[2\]"#)
+            $0.contains(#"[f=flv:onfail=ignore:rw_timeout=10000000:flvflags=no_duration_filesize]rtmps://a.rtmps.youtube.com/live2/key\|1|[f=flv:onfail=ignore:rw_timeout=10000000:flvflags=no_duration_filesize]rtmp://live.twitch.tv/app/key\[2\]"#)
         })
+    }
+
+    func testEncoderUsesInstalledCABundleAndRespectsCustomTrust() throws {
+        let cert = FileManager.default.temporaryDirectory.appendingPathComponent("ss-ca-\(UUID())")
+        try Data().write(to: cert)
+        defer { try? FileManager.default.removeItem(at: cert) }
+        XCTAssertEqual(RTMPStreamer.encoderEnvironment(["PATH": "/bin"], caBundle: cert.path),
+                       ["PATH": "/bin", "SSL_CERT_FILE": cert.path])
+        for variable in ["SSL_CERT_FILE", "SSL_CERT_DIR"] {
+            let custom = [variable: "/configured"]
+            XCTAssertEqual(RTMPStreamer.encoderEnvironment(custom, caBundle: cert.path), custom)
+        }
+        XCTAssertEqual(RTMPStreamer.encoderEnvironment([:], caBundle: cert.path + ".missing"), [:])
     }
 
     func testSecretRedactionInLogs() {
@@ -88,6 +101,15 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertEqual(parsed?.fps, "30")
         XCTAssertEqual(parsed?.bitrate, "2908.2kbits/s")
         XCTAssertEqual(parsed?.speed, "1.00x")
+    }
+
+    func testLimiterIsContinuousAndToleratesInvalidDeviceSamples() {
+        XCTAssertGreaterThanOrEqual(AudioMixer.softClip(0.9201), AudioMixer.softClip(0.92))
+        XCTAssertEqual(AudioMixer.softClip(-0.97), -AudioMixer.softClip(0.97))
+        let (data, peak) = AudioMixer.mixToInt16PCM(systemSamples: [.nan, .infinity], micSamples: [0, 0],
+                                                     systemGain: 1, micGain: 1, masterGain: 1)
+        XCTAssertEqual(peak, 0)
+        XCTAssertTrue(data.allSatisfy { $0 == 0 })
     }
 
     func testAudioMixerMixingAndSoftClipping() {
@@ -195,8 +217,6 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertEqual(mp4URL.pathExtension, "mp4")
 
         let mp4Args = LocalRecorder.buildFFmpegArguments(
-            videoPipePath: "/tmp/v.fifo",
-            audioPipePath: "/tmp/a.fifo",
             preset: .p1080_30,
             encoder: .hardwareVideoToolbox,
             format: .mp4,
@@ -207,8 +227,6 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertEqual(mp4Args.last, mp4URL.path)
 
         let mkvArgs = LocalRecorder.buildFFmpegArguments(
-            videoPipePath: "/tmp/v.fifo",
-            audioPipePath: "/tmp/a.fifo",
             preset: .p720_30,
             encoder: .softwareX264,
             format: .mkv,

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var viewModel: StreamViewModel
+    @State private var inspectorTab: InspectorTab = .sources
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +38,7 @@ struct ContentView: View {
                 Divider()
 
                 // Right Inspector Panel
-                InspectorSidebar(viewModel: viewModel)
+                InspectorSidebar(viewModel: viewModel, selectedTab: $inspectorTab)
                     .frame(width: 340)
             }
         }
@@ -117,7 +118,12 @@ struct ContentView: View {
                       : "Choose save location & record locally (⌘⇧R)")
 
                 Button {
-                    viewModel.toggleStream()
+                    if !viewModel.streamState.isActive, let issue = viewModel.streamSetupIssue {
+                        inspectorTab = viewModel.detectedFFmpegPath == nil ? .output : .destinations
+                        viewModel.statusBanner = issue
+                    } else {
+                        viewModel.toggleStream()
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: viewModel.streamState.isActive ? "stop.fill" : "play.fill")
@@ -129,11 +135,11 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(viewModel.streamState.isActive ? .red : .purple)
-                .disabled(!viewModel.streamState.isActive && !viewModel.canStartStream)
+                .disabled(viewModel.streamState == .stopping)
                 .fixedSize()
                 .help(viewModel.canStartStream || viewModel.streamState.isActive
                       ? "Start or stop streaming (⌘⇧L)"
-                      : "Enable at least one destination with a stream key to go live")
+                      : (viewModel.streamSetupIssue ?? "Configure Destinations"))
             }
 
             // Secondary telemetry & destinations bar (shown when live or destinations configured — prevents clipping at 980px)
@@ -160,7 +166,8 @@ struct ContentView: View {
 
                     HStack(spacing: 6) {
                         ForEach(viewModel.readyDestinations) { dest in
-                            Text(dest.platform.displayName)
+                            Label(dest.platform.displayName, systemImage: viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform) ? "exclamationmark.triangle.fill" : "dot.radiowaves.left.and.right")
+                                .foregroundStyle(viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform) ? Color.orange : Color.primary)
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -186,7 +193,7 @@ struct ContentView: View {
 
     private var streamButtonTitle: String {
         switch viewModel.streamState {
-        case .idle, .error: return "Go Live"
+        case .idle, .error: return viewModel.streamSetupIssue == nil ? "Go Live" : "Set Up Stream"
         case .starting: return "Starting…"
         case .live: return "Stop Stream"
         case .reconnecting: return "Cancel"
@@ -199,7 +206,7 @@ struct ContentView: View {
             switch viewModel.streamState {
             case .idle: return ("OFFLINE", .gray)
             case .starting: return ("CONNECTING", .orange)
-            case .live: return ("LIVE", .red)
+            case .live: return ("SENDING", .red)
             case .reconnecting(let attempt, let max): return ("RECONNECT \(attempt)/\(max)", .orange)
             case .stopping: return ("STOPPING", .orange)
             case .error: return ("ERROR", .red)

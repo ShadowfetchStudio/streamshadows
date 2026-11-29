@@ -5,7 +5,6 @@ public enum LocalRecorderError: LocalizedError, Sendable {
     case ffmpegNotFound
     case directoryCreationFailed(String)
     case insufficientDiskSpace(String)
-    case pipeCreationFailed(String)
     case processFailedToStart(String)
 
     public var errorDescription: String? {
@@ -16,8 +15,6 @@ public enum LocalRecorderError: LocalizedError, Sendable {
             return "Could not create recordings folder: \(msg)"
         case .insufficientDiskSpace(let msg):
             return msg
-        case .pipeCreationFailed(let msg):
-            return "Failed to initialize recorder media pipes: \(msg)"
         case .processFailedToStart(let msg):
             return "Failed to launch FFmpeg recorder: \(msg)"
         }
@@ -25,19 +22,21 @@ public enum LocalRecorderError: LocalizedError, Sendable {
 }
 
 /// Records the composited video and mixed stereo audio directly to local MP4, MKV, or MOV files.
-/// Features synchronized dual-FIFO gating, pause/resume, disk-space checks, and graceful EOF finalization.
+/// Features timestamped capture, pause/resume, disk-space checks, and graceful EOF finalization.
 public final class LocalRecorder: @unchecked Sendable {
     public static let maxPendingVideoFrames = 3
     public static let maxPendingAudioFrames = 16
     public static let minimumFreeDiskBytes: Int64 = 150 * 1024 * 1024 // 150 MB
 
     private let lock = NSLock()
+    private let finalization = DispatchGroup()
     private var process: Process?
-    private var tempDirURL: URL?
-    private var currentOutputURL: URL?
+    private var inputHandle: FileHandle?
+    private var stagingURL: URL?
+    public var inProgressURL: URL? { lock.withLock { stagingURL } }
 
-    private var videoFD: Int32 = -1
-    private var audioFD: Int32 = -1
+    private var origin: UInt64 = 0
+    private var pauseTime: UInt64 = 0
     private var isStopping = true
     private var isPaused = false
     private var lastErrorLine: String?
@@ -46,8 +45,7 @@ public final class LocalRecorder: @unchecked Sendable {
     private var pendingAudioFrames: Int = 0
     public private(set) var droppedVideoFrames: Int = 0
 
-    private let videoWriteQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.recorder.video", qos: .userInteractive)
-    private let audioWriteQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.recorder.audio", qos: .userInteractive)
+    private let writer = DispatchQueue(label: "com.shadowfetch.streamshadows.recorder.input", qos: .userInitiated)
 
     public var onLogLine: (@Sendable (String) -> Void)?
     public var onFinished: (@Sendable (URL?, Int32, String?) -> Void)?
@@ -64,7 +62,7 @@ public final class LocalRecorder: @unchecked Sendable {
 
     public static func makeRecordingURL(in directory: URL, format: RecordingFormat, date: Date = Date()) -> URL {
         let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
         let stamp = formatter.string(from: date)
         return directory.appendingPathComponent("StreamShadows_\(stamp).\(format.fileExtension)")
     }
@@ -82,8 +80,6 @@ public final class LocalRecorder: @unchecked Sendable {
     }
 
     public static func buildFFmpegArguments(
-        videoPipePath: String,
-        audioPipePath: String,
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
         format: RecordingFormat,
@@ -94,23 +90,13 @@ public final class LocalRecorder: @unchecked Sendable {
         var args: [String] = [
             "-hide_banner",
             "-loglevel", "warning",
-            "-y",
-            // Video raw input
-            "-thread_queue_size", "512",
-            "-f", "rawvideo",
-            "-pix_fmt", "bgra",
-            "-s", "\(preset.width)x\(preset.height)",
-            "-r", "\(preset.fps)",
-            "-i", videoPipePath,
-            // Audio raw input
-            "-thread_queue_size", "512",
-            "-f", "s16le",
-            "-ar", "48000",
-            "-ac", "2",
-            "-i", audioPipePath,
-            // Mapping
-            "-map", "0:v:0",
-            "-map", "1:a:0",
+            "-n", "-abort_on", "empty_output+empty_output_stream",
+        ]
+        args += [
+            "-f", "matroska", "-nofind_stream_info", "-i", "pipe:0",
+            "-map", "0:v:0", "-map", "0:a:0",
+            "-af", "aresample=async=1:min_hard_comp=0.05:first_pts=0",
+            "-fps_mode", "cfr",
             // Video encoding
             "-c:v", encoder.rawValue,
             "-pix_fmt", "yuv420p",
@@ -120,9 +106,9 @@ public final class LocalRecorder: @unchecked Sendable {
         ]
 
         if encoder == .hardwareVideoToolbox {
-            args.append(contentsOf: ["-realtime", "true"])
+            args.append(contentsOf: ["-realtime", "true", "-bf", "0"])
         } else {
-            args.append(contentsOf: ["-preset", "veryfast", "-crf", "20"])
+            args.append(contentsOf: ["-preset", "veryfast", "-tune", "zerolatency", "-crf", "20"])
         }
 
         // Audio encoding
@@ -143,6 +129,9 @@ public final class LocalRecorder: @unchecked Sendable {
 
     public func setPaused(_ paused: Bool) {
         lock.withLock {
+            guard isPaused != paused, !isStopping else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if paused { pauseTime = now } else { origin += now - pauseTime }
             self.isPaused = paused
         }
     }
@@ -172,41 +161,30 @@ public final class LocalRecorder: @unchecked Sendable {
             )
         }
 
-        let sessionDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("streamshadows-rec-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
-
-        let videoPipeURL = sessionDir.appendingPathComponent("video.fifo")
-        let audioPipeURL = sessionDir.appendingPathComponent("audio.fifo")
-
-        guard mkfifo(videoPipeURL.path, 0o600) == 0 else {
-            throw LocalRecorderError.pipeCreationFailed("video FIFO errno=\(errno)")
-        }
-        guard mkfifo(audioPipeURL.path, 0o600) == 0 else {
-            throw LocalRecorderError.pipeCreationFailed("audio FIFO errno=\(errno)")
-        }
-
+        // Finalize alongside the destination so approving Replace in the save panel
+        // cannot truncate the previous take if capture fails or is stopped early.
+        let staging = parentDir.appendingPathComponent(".streamshadows-\(UUID()).\(format.fileExtension)")
         let args = Self.buildFFmpegArguments(
-            videoPipePath: videoPipeURL.path,
-            audioPipePath: audioPipeURL.path,
             preset: preset,
             encoder: encoder,
             format: format,
-            outputPath: outputURL.path
+            outputPath: staging.path
         )
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ffmpegPath)
         proc.arguments = args
 
+        let input = Pipe()
+        proc.standardInput = input
         let stderrPipe = Pipe()
         proc.standardError = stderrPipe
         proc.standardOutput = FileHandle.nullDevice
 
         lock.withLock {
             self.process = proc
-            self.tempDirURL = sessionDir
-            self.currentOutputURL = outputURL
+            self.origin = DispatchTime.now().uptimeNanoseconds
+            self.stagingURL = staging
             self.isStopping = false
             self.isPaused = false
             self.lastErrorLine = nil
@@ -232,179 +210,131 @@ public final class LocalRecorder: @unchecked Sendable {
             }
         }
 
+        let completion = finalization
+        completion.enter()
         proc.terminationHandler = { [weak self] terminatedProc in
+            defer { completion.leave() }
             stderrPipe.fileHandleForReading.readabilityHandler = nil
             guard let self else { return }
             let code = terminatedProc.terminationStatus
-            let (wasStopping, savedURL, detail): (Bool, URL?, String?) = self.lock.withLock {
-                let stopping = self.isStopping
+            let detail = self.lock.withLock {
                 self.isStopping = true
-                return (stopping, self.currentOutputURL, self.lastErrorLine)
+                return self.lastErrorLine
             }
-            self.cleanupPipesAndTempDir()
+            self.cleanupInput()
 
-            // Verify non-empty file; remove 0-byte stub if recording was stopped before frames were written
-            var finalURL = savedURL
-            var fileSize: Int64 = 0
-            if let url = savedURL,
-               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-               let size = attrs[.size] as? NSNumber {
-                fileSize = size.int64Value
-            }
-
+            let manager = FileManager.default
+            let size = (try? staging.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            var finalURL: URL?
             var errorMessage: String?
-            if fileSize == 0 {
-                if let url = savedURL {
-                    try? FileManager.default.removeItem(at: url)
+            if code == 0 && size > 0 {
+                do {
+                    if manager.fileExists(atPath: outputURL.path) {
+                        _ = try manager.replaceItemAt(outputURL, withItemAt: staging)
+                    } else {
+                        try manager.moveItem(at: staging, to: outputURL)
+                    }
+                    finalURL = outputURL
+                } catch {
+                    errorMessage = "Could not finalize recording. Recover the take at \(staging.path): \(error.localizedDescription)"
                 }
-                finalURL = nil
-                if let detail, !detail.isEmpty {
-                    errorMessage = "Recording failed: \(detail)"
-                } else if !wasStopping && code != 0 {
-                    errorMessage = "Recorder exited unexpectedly (code \(code))."
-                } else {
-                    errorMessage = "Recording stopped before any video frames were written."
-                }
-            } else if !wasStopping && code != 0 {
-                errorMessage = detail.map { "Recording interrupted: \($0)" } ?? "Recorder exited unexpectedly (code \(code))."
+            } else if size > 0 {
+                errorMessage = "Recording interrupted. Partial file at \(staging.path). \(detail ?? "")"
+            } else {
+                try? manager.removeItem(at: staging)
+                errorMessage = detail.map { "Recording failed: \($0)" } ?? "Recording stopped before any media was written."
             }
-
             self.onFinished?(finalURL, code, errorMessage)
         }
 
         do {
             try proc.run()
         } catch {
-            cleanupPipesAndTempDir()
+            completion.leave()
+            cleanupInput()
             throw LocalRecorderError.processFailedToStart(error.localizedDescription)
         }
 
         onLogLine?("Recording started → \(outputURL.path)")
 
-        let vPath = videoPipeURL.path
-        let aPath = audioPipeURL.path
-        videoWriteQueue.async { [weak self] in
-            self?.openFIFOWithRetry(path: vPath, process: proc, isVideo: true)
+        let handle = input.fileHandleForWriting
+        lock.withLock {
+            guard self.process === proc, !isStopping else { return }
+            inputHandle = handle
+            writer.async {
+                Self.writeData(TimestampedCapture.header(preset: preset), to: handle.fileDescriptor)
+            }
         }
-        audioWriteQueue.async { [weak self] in
-            self?.openFIFOWithRetry(path: aPath, process: proc, isVideo: false)
-        }
-
         return outputURL
     }
 
-    private func openFIFOWithRetry(path: String, process: Process, isVideo: Bool) {
-        let deadline = Date().addingTimeInterval(5.0)
-        while Date() < deadline {
-            let stopping = lock.withLock { isStopping }
-            if stopping || !process.isRunning { return }
+    private enum Packet: Sendable {
+        case video(PooledFrameBuffer)
+        case audio(Data)
+    }
 
-            let fd = Darwin.open(path, O_WRONLY | O_NONBLOCK)
-            if fd >= 0 {
-                let flags = fcntl(fd, F_GETFL, 0)
-                if flags >= 0 {
-                    _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
+    public func writeVideoFrame(_ buffer: PooledFrameBuffer) { enqueue(.video(buffer)) }
+    public func writeAudioFrame(_ data: Data) { enqueue(.audio(data)) }
+
+    private func enqueue(_ packet: Packet) {
+        lock.withLock {
+            let video: Bool
+            let count: Int
+            switch packet {
+            case .video(let buffer):
+                guard !isStopping, !isPaused, inputHandle != nil, pendingVideoFrames < Self.maxPendingVideoFrames else {
+                    if !isStopping && !isPaused && inputHandle != nil { droppedVideoFrames += 1 }
+                    buffer.recycle()
+                    return
                 }
-                let shouldClose: Bool = lock.withLock {
-                    if isStopping { return true }
-                    if isVideo {
-                        self.videoFD = fd
-                    } else {
-                        self.audioFD = fd
-                    }
-                    return false
-                }
-                if shouldClose { Darwin.close(fd) }
-                return
+                pendingVideoFrames += 1
+                video = true
+                count = buffer.byteCount
+            case .audio(let data):
+                guard !isStopping, !isPaused, inputHandle != nil, pendingAudioFrames < Self.maxPendingAudioFrames else { return }
+                pendingAudioFrames += 1
+                video = false
+                count = data.count
             }
-
-            if errno == ENXIO || errno == EINTR {
-                usleep(10_000)
-                continue
-            } else {
-                return
+            guard let handle = inputHandle, let owner = process else { return }
+            let milliseconds = (DispatchTime.now().uptimeNanoseconds - origin) / 1_000_000
+            writer.async {
+                let fd = handle.fileDescriptor
+                Self.writeData(TimestampedCapture.packetPrefix(video: video, milliseconds: milliseconds, bytes: count), to: fd)
+                switch packet {
+                case .video(let buffer):
+                    Self.writeAll(fd: fd, base: buffer.pointer, count: count)
+                    buffer.recycle()
+                case .audio(let data): Self.writeData(data, to: fd)
+                }
+                self.lock.withLock {
+                    guard self.process === owner else { return }
+                    if video { self.pendingVideoFrames -= 1 } else { self.pendingAudioFrames -= 1 }
+                }
             }
         }
     }
 
-    public func writeVideoFrame(_ buffer: PooledFrameBuffer) {
-        let shouldWrite: Bool = lock.withLock {
-            let bothPipesReady = (videoFD >= 0 && audioFD >= 0)
-            if isStopping || isPaused || !bothPipesReady || pendingVideoFrames >= Self.maxPendingVideoFrames {
-                if !isStopping && !isPaused && bothPipesReady {
-                    droppedVideoFrames += 1
-                }
-                return false
-            }
-            pendingVideoFrames += 1
-            return true
-        }
-
-        guard shouldWrite else {
-            buffer.recycle()
-            return
-        }
-
-        videoWriteQueue.async { [weak self] in
-            defer {
-                self?.lock.withLock {
-                    self?.pendingVideoFrames = max(0, (self?.pendingVideoFrames ?? 1) - 1)
-                }
-                buffer.recycle()
-            }
-            guard let self else { return }
-            let (fd, ready, stopping) = self.lock.withLock {
-                (self.videoFD, self.videoFD >= 0 && self.audioFD >= 0, self.isStopping)
-            }
-            guard ready, fd >= 0, !stopping else { return }
-            Self.writeAll(fd: fd, base: buffer.pointer, count: buffer.byteCount)
+    private static func writeData(_ data: Data, to fd: Int32) {
+        data.withUnsafeBytes { bytes in
+            if let base = bytes.baseAddress { writeAll(fd: fd, base: base, count: bytes.count) }
         }
     }
 
-    public func writeAudioFrame(_ data: Data) {
-        let shouldWrite: Bool = lock.withLock {
-            let bothPipesReady = (videoFD >= 0 && audioFD >= 0)
-            if isStopping || isPaused || !bothPipesReady || pendingAudioFrames >= Self.maxPendingAudioFrames {
-                return false
-            }
-            pendingAudioFrames += 1
-            return true
-        }
-        guard shouldWrite else { return }
-
-        audioWriteQueue.async { [weak self] in
-            defer {
-                self?.lock.withLock {
-                    self?.pendingAudioFrames = max(0, (self?.pendingAudioFrames ?? 1) - 1)
-                }
-            }
-            guard let self else { return }
-            let (fd, ready, stopping) = self.lock.withLock {
-                (self.audioFD, self.videoFD >= 0 && self.audioFD >= 0, self.isStopping)
-            }
-            guard ready, fd >= 0, !stopping else { return }
-            data.withUnsafeBytes { rawBuffer in
-                guard let base = rawBuffer.baseAddress else { return }
-                Self.writeAll(fd: fd, base: base, count: rawBuffer.count)
-            }
+    private func closeInputLocked() {
+        if let handle = inputHandle {
+            writer.async { try? handle.close() }
+            inputHandle = nil
         }
     }
 
-    /// Gracefully stops recording by closing both FIFOs (sending EOF) so FFmpeg finalizes the container cleanly.
     public func stop() {
-        let (proc, vfd, afd): (Process?, Int32, Int32) = lock.withLock {
+        let proc = lock.withLock {
             isStopping = true
             isPaused = false
-            let p = process
-            let v = videoFD
-            let a = audioFD
-            videoFD = -1
-            audioFD = -1
-            return (p, v, a)
+            closeInputLocked()
+            return process
         }
-
-        if vfd >= 0 { Darwin.close(vfd) }
-        if afd >= 0 { Darwin.close(afd) }
 
         if let proc, proc.isRunning {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4.0) {
@@ -418,39 +348,25 @@ public final class LocalRecorder: @unchecked Sendable {
                 }
             }
         } else {
-            cleanupPipesAndTempDir()
+            cleanupInput()
         }
     }
 
-    /// Synchronously stops and waits up to `timeout` seconds for FFmpeg to flush and finalize the file (used on app quit).
-    public func stopAndWait(timeout: TimeInterval = 3.0) {
+    /// Keep the app alive until the child exits and recording finalization has finished.
+    public func stopAndWait(timeout: TimeInterval = 3) {
         let proc = lock.withLock { process }
         stop()
-        guard let proc else { return }
-        let deadline = Date().addingTimeInterval(timeout)
-        while proc.isRunning && Date() < deadline {
-            usleep(25_000)
-        }
-        if proc.isRunning {
-            proc.terminate()
+        if finalization.wait(timeout: .now() + timeout) == .timedOut, let proc, proc.isRunning {
+            kill(proc.processIdentifier, SIGKILL)
+            _ = finalization.wait(timeout: .now() + 1)
         }
     }
 
-    private func cleanupPipesAndTempDir() {
-        let (vfd, afd, dir): (Int32, Int32, URL?) = lock.withLock {
-            let v = videoFD
-            let a = audioFD
-            videoFD = -1
-            audioFD = -1
-            let d = tempDirURL
-            tempDirURL = nil
+    private func cleanupInput() {
+        lock.withLock {
+            closeInputLocked()
             process = nil
-            return (v, a, d)
-        }
-        if vfd >= 0 { Darwin.close(vfd) }
-        if afd >= 0 { Darwin.close(afd) }
-        if let dir {
-            try? FileManager.default.removeItem(at: dir)
+            stagingURL = nil
         }
     }
 

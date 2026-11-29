@@ -141,8 +141,11 @@ public final class FrameCompositor: @unchecked Sendable {
         }
         lock.unlock()
 
-        if fpsChanged && timer != nil {
-            start()
+        if fpsChanged {
+            renderQueue.async { [weak self] in
+                guard let self, self.timer != nil else { return }
+                self.configureTimer()
+            }
         }
     }
 
@@ -168,25 +171,29 @@ public final class FrameCompositor: @unchecked Sendable {
     public func start() {
         renderQueue.async { [weak self] in
             guard let self else { return }
-            self.timer?.cancel()
-
-            self.lock.lock()
-            let targetFPS = self.config.isStreaming ? self.config.fps : 24
-            self.lock.unlock()
-
-            let intervalNs = UInt64(1_000_000_000 / max(1, targetFPS))
-            let timer = DispatchSource.makeTimerSource(queue: self.renderQueue)
-            timer.schedule(
-                deadline: .now(),
-                repeating: .nanoseconds(Int(intervalNs)),
-                leeway: .milliseconds(1)
-            )
-            timer.setEventHandler { [weak self] in
-                self?.renderTick()
-            }
-            self.timer = timer
-            timer.resume()
+            self.configureTimer()
         }
+    }
+
+    private func configureTimer() {
+        self.timer?.cancel()
+
+        self.lock.lock()
+        let targetFPS = self.config.isStreaming ? self.config.fps : 24
+        self.lock.unlock()
+
+        let intervalNs = UInt64(1_000_000_000 / max(1, targetFPS))
+        let timer = DispatchSource.makeTimerSource(queue: self.renderQueue)
+        timer.schedule(
+            deadline: .now(),
+            repeating: .nanoseconds(Int(intervalNs)),
+            leeway: .milliseconds(1)
+        )
+        timer.setEventHandler { [weak self] in
+            self?.renderTick()
+        }
+        self.timer = timer
+        timer.resume()
     }
 
     public func stop() {
@@ -292,7 +299,7 @@ public final class FrameCompositor: @unchecked Sendable {
 
         // Throttle preview CGImage updates when streaming at 60fps to keep SwiftUI smooth
         let previewStride = (cfg.isStreaming && cfg.fps >= 60) ? 2 : 1
-        if frameCounter % previewStride == 0, let onPreviewFrame {
+        if !cfg.isPreviewPaused && frameCounter % previewStride == 0, let onPreviewFrame {
             let previewScale = min(1.0, 960.0 / CGFloat(canvasWidth))
             let previewImage = previewScale < 1.0
                 ? finalImage.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale))

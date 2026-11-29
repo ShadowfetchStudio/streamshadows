@@ -184,6 +184,7 @@ public final class StreamViewModel: ObservableObject {
     // MARK: - Live State
     @Published public var streamState: StreamState = .idle
     @Published public var previewImage: CGImage?
+    @Published public private(set) var failedDestinations: Set<StreamingPlatform> = []
     @Published public var telemetry = StreamTelemetry()
     @Published public var elapsedTimeText: String = "00:00:00"
     @Published public var logs: [String] = []
@@ -195,15 +196,14 @@ public final class StreamViewModel: ObservableObject {
     private let audioMixer = AudioMixer()
     private let streamer = RTMPStreamer()
     private let recorder = LocalRecorder()
-    private let keychain = KeychainStore()
+    private let keychain: any StreamKeyStorage
     private let sleepPreventer = SleepPreventer()
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
     private var uptimeTimer: Timer?
     private var recordingTimer: Timer?
     private var recordingAccumulatedSeconds: TimeInterval = 0
     private var recordingSegmentStartDate: Date?
-    private var activeRecordingURL: URL?
     private var countdownTask: Task<Void, Never>?
 
     private var reconnectTask: Task<Void, Never>?
@@ -211,6 +211,8 @@ public final class StreamViewModel: ObservableObject {
     private let maxReconnectAttempts: Int = 5
     private var userRequestedStreamStop: Bool = false
 
+    private var restoringPreferences = true
+    private var pendingKeyWrites: Set<StreamingPlatform> = []
     private var isBootstrapped = false
     private var isPreviewWindowHidden = false
     private var isRequestingMicPermission = false
@@ -220,8 +222,15 @@ public final class StreamViewModel: ObservableObject {
     private var notificationObservers: [NSObjectProtocol] = []
     private var destinationSaveTasks: [StreamingPlatform: Task<Void, Never>] = [:]
 
-    public init() {
+    public convenience init() {
+        self.init(defaults: .standard, keychain: KeychainStore())
+    }
+
+    init(defaults: UserDefaults, keychain: any StreamKeyStorage) {
+        self.defaults = defaults
+        self.keychain = keychain
         loadPreferences()
+        restoringPreferences = false
         refreshFFmpegDetection()
         wireCallbacks()
     }
@@ -232,8 +241,13 @@ public final class StreamViewModel: ObservableObject {
         destinations.filter { $0.isReadyToStream }
     }
 
+    public var streamSetupIssue: String? {
+        if detectedFFmpegPath == nil { return RTMPStreamerError.ffmpegNotFound.localizedDescription }
+        return StreamDestinationConfig.setupIssue(in: destinations)
+    }
+
     public var canStartStream: Bool {
-        !streamState.isActive && !readyDestinations.isEmpty && detectedFFmpegPath != nil
+        !streamState.isActive && streamSetupIssue == nil
     }
 
     public var canStartRecording: Bool {
@@ -357,7 +371,7 @@ public final class StreamViewModel: ObservableObject {
         recordingTimer?.invalidate()
         recordingTimer = nil
         sleepPreventer.endPreventingSleep()
-        streamer.stop()
+        streamer.stopAndWait(timeout: 2)
         if recordingState.isActive {
             recorder.stopAndWait(timeout: 3.0)
         } else {
@@ -420,7 +434,7 @@ public final class StreamViewModel: ObservableObject {
             hasCameraPermission = granted
             if granted {
                 cameras = captureManager.listCameras()
-                if selectedCameraID == nil { selectedCameraID = cameras.first?.id }
+                chooseAvailableCamera()
                 reconfigureCameraCapture()
             }
         }
@@ -436,7 +450,7 @@ public final class StreamViewModel: ObservableObject {
             hasMicPermission = granted
             if granted {
                 microphones = captureManager.listMicrophones()
-                if selectedMicID == nil { selectedMicID = microphones.first?.id }
+                chooseAvailableMicrophone()
                 reconfigureMicCapture()
             }
         }
@@ -451,14 +465,10 @@ public final class StreamViewModel: ObservableObject {
     public func refreshAllDevices() async {
         refreshPermissionStatus()
         cameras = captureManager.listCameras()
-        if selectedCameraID == nil || !cameras.contains(where: { $0.id == selectedCameraID }) {
-            selectedCameraID = cameras.first?.id
-        }
+        chooseAvailableCamera()
 
         microphones = captureManager.listMicrophones()
-        if selectedMicID == nil || !microphones.contains(where: { $0.id == selectedMicID }) {
-            selectedMicID = microphones.first?.id
-        }
+        chooseAvailableMicrophone()
 
         let physicalDisplays = CaptureManager.listConnectedDisplays()
         if !physicalDisplays.isEmpty {
@@ -498,14 +508,33 @@ public final class StreamViewModel: ObservableObject {
         Task { await reconfigureScreenCapture() }
     }
 
+    static func availableDevice(_ devices: [CaptureDeviceOption], preferred: String?, systemDefault: String?) -> String? {
+        for candidate in [preferred, systemDefault].compactMap({ $0 }) {
+            if devices.contains(where: { $0.id == candidate }) { return candidate }
+        }
+        return devices.first?.id
+    }
+
+    private func chooseAvailableCamera() {
+        selectedCameraID = Self.availableDevice(cameras, preferred: defaults.string(forKey: "preferredCameraID"),
+                                                systemDefault: AVCaptureDevice.default(for: .video)?.uniqueID)
+    }
+
+    private func chooseAvailableMicrophone() {
+        selectedMicID = Self.availableDevice(microphones, preferred: defaults.string(forKey: "preferredMicID"),
+                                             systemDefault: AVCaptureDevice.default(for: .audio)?.uniqueID)
+    }
+
     public func selectCamera(_ id: String?) {
         guard selectedCameraID != id else { return }
+        defaults.set(id, forKey: "preferredCameraID")
         selectedCameraID = id
         reconfigureCameraCapture()
     }
 
     public func selectMicrophone(_ id: String?) {
         guard selectedMicID != id else { return }
+        defaults.set(id, forKey: "preferredMicID")
         selectedMicID = id
         reconfigureMicCapture()
     }
@@ -518,8 +547,22 @@ public final class StreamViewModel: ObservableObject {
         reconfigureMicCapture()
     }
 
+    private var updatingScreenCapture = false
+    private var screenCaptureNeedsUpdate = false
+
     private func reconfigureScreenCapture() async {
         guard isBootstrapped else { return }
+        screenCaptureNeedsUpdate = true
+        guard !updatingScreenCapture else { return }
+        updatingScreenCapture = true
+        while screenCaptureNeedsUpdate {
+            screenCaptureNeedsUpdate = false
+            await applyScreenSelection()
+        }
+        updatingScreenCapture = false
+    }
+
+    private func applyScreenSelection() async {
         if sourceMode.usesScreen {
             do {
                 switch screenTargetMode {
@@ -550,7 +593,9 @@ public final class StreamViewModel: ObservableObject {
                 }
             } catch {
                 appendLog("Screen capture error: \(error.localizedDescription)")
-                statusBanner = "Grant Screen Recording permission in System Settings to capture your screen."
+                statusBanner = CaptureManager.hasScreenCapturePermission()
+                    ? "Screen capture failed: \(error.localizedDescription)"
+                    : "Grant Screen Recording permission in System Settings to capture your screen."
             }
         } else {
             await captureManager.stopScreenCapture()
@@ -607,7 +652,7 @@ public final class StreamViewModel: ObservableObject {
     public func updateDestination(_ updated: StreamDestinationConfig) {
         if let idx = destinations.firstIndex(where: { $0.platform == updated.platform }) {
             let platform = updated.platform
-            let keyChanged = destinations[idx].streamKey != updated.streamKey
+            if destinations[idx].streamKey != updated.streamKey { pendingKeyWrites.insert(platform) }
             let enabledChanged = destinations[idx].isEnabled != updated.isEnabled
             destinations[idx] = updated
 
@@ -620,12 +665,7 @@ public final class StreamViewModel: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(400))
                 guard !Task.isCancelled, let self else { return }
                 self.savePreferences()
-                if keyChanged {
-                    let status = self.keychain.saveStreamKey(updated.streamKey, for: platform)
-                    if status != errSecSuccess && status != errSecItemNotFound {
-                        self.appendLog("Keychain save warning for \(platform.displayName): OSStatus \(status)")
-                    }
-                }
+                self.savePendingKey(for: platform)
                 self.destinationSaveTasks.removeValue(forKey: platform)
             }
         }
@@ -638,18 +678,23 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
-    private func flushPendingDestinationSaves() {
-        guard !destinationSaveTasks.isEmpty else { return }
-        for (platform, task) in destinationSaveTasks {
-            task.cancel()
-            if let dest = destinations.first(where: { $0.platform == platform }) {
-                let status = keychain.saveStreamKey(dest.streamKey, for: platform)
-                if status != errSecSuccess && status != errSecItemNotFound {
-                    appendLog("Keychain save warning for \(platform.displayName): OSStatus \(status)")
-                }
-            }
+    private func savePendingKey(for platform: StreamingPlatform) {
+        guard pendingKeyWrites.contains(platform),
+              let destination = destinations.first(where: { $0.platform == platform }) else { return }
+        let status = keychain.saveStreamKey(destination.streamKey, for: platform)
+        if status == errSecSuccess || (destination.streamKey.isEmpty && status == errSecItemNotFound) {
+            pendingKeyWrites.remove(platform)
+        } else {
+            statusBanner = "Could not save the \(platform.displayName) stream key to Keychain."
+            appendLog("Keychain save warning for \(platform.displayName): OSStatus \(status)")
         }
+    }
+
+    private func flushPendingDestinationSaves() {
+        guard !destinationSaveTasks.isEmpty || !pendingKeyWrites.isEmpty else { return }
+        for task in destinationSaveTasks.values { task.cancel() }
         destinationSaveTasks.removeAll()
+        for platform in Array(pendingKeyWrites) { savePendingKey(for: platform) }
         savePreferences()
     }
 
@@ -672,8 +717,8 @@ public final class StreamViewModel: ObservableObject {
             return
         }
 
-        guard !readyDestinations.isEmpty else {
-            streamState = .error(RTMPStreamerError.noValidDestinations.localizedDescription)
+        if let issue = streamSetupIssue {
+            streamState = .error(issue)
             return
         }
 
@@ -685,6 +730,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     private func launchStreamerProcess() {
+        failedDestinations.removeAll()
         streamState = .starting
         telemetry = StreamTelemetry()
         elapsedTimeText = "00:00:00"
@@ -833,7 +879,6 @@ public final class StreamViewModel: ObservableObject {
         recordingElapsedText = "00:00:00"
         recordingFileSizeText = "0 MB"
         recordingAccumulatedSeconds = 0
-        activeRecordingURL = fileURL
 
         do {
             let savedURL = try recorder.start(
@@ -851,7 +896,6 @@ public final class StreamViewModel: ObservableObject {
             updateCompositorConfig()
             pushAudioMixerSettings()
         } catch {
-            activeRecordingURL = nil
             recordingState = .error(error.localizedDescription)
             updateSleepAssertion()
             updateCompositorConfig()
@@ -961,6 +1005,7 @@ public final class StreamViewModel: ObservableObject {
         captureManager.onCaptureError = { [weak self] message in
             Task { @MainActor in
                 self?.appendLog(message)
+                self?.statusBanner = message
             }
         }
 
@@ -988,14 +1033,21 @@ public final class StreamViewModel: ObservableObject {
         streamer.onTelemetry = { [weak self] stats in
             Task { @MainActor in
                 guard let self else { return }
+                if case .live(let start) = self.streamState, Date().timeIntervalSince(start) >= 30 { self.reconnectAttempt = 0 }
                 self.telemetry = stats
                 if self.streamState == .starting && stats.framesSent > 0 {
-                    self.reconnectAttempt = 0
                     let startTime = Date()
                     self.streamState = .live(startedAt: startTime)
                     self.startUptimeTimer(from: startTime)
-                    self.appendLog("RTMP handshake established — stream is LIVE.")
+                    self.appendLog("Encoder is sending frames. Confirm the public broadcast in the platform dashboard.")
                 }
+            }
+        }
+        streamer.onDestinationFailure = { [weak self] platform in
+            Task { @MainActor in
+                guard let self, self.streamState.isActive else { return }
+                self.failedDestinations.insert(platform)
+                self.statusBanner = "\(platform.displayName) disconnected. Check its server and key before restarting the stream."
             }
         }
         streamer.onLogLine = { [weak self] line in
@@ -1037,7 +1089,6 @@ public final class StreamViewModel: ObservableObject {
                 guard let self else { return }
                 self.recordingTimer?.invalidate()
                 self.recordingTimer = nil
-                self.activeRecordingURL = nil
                 self.recordingFileSizeText = ""
 
                 if let errorMessage {
@@ -1070,7 +1121,7 @@ public final class StreamViewModel: ObservableObject {
         cfg.height = qualityPreset.height
         cfg.fps = qualityPreset.fps
         cfg.isStreaming = isPipelineProducingFrames
-        cfg.isPreviewPaused = isPreviewWindowHidden && !isPipelineProducingFrames
+        cfg.isPreviewPaused = isPreviewWindowHidden
         compositor.updateConfig(cfg)
     }
 
@@ -1110,7 +1161,7 @@ public final class StreamViewModel: ObservableObject {
                 let total = Int(self.recordingAccumulatedSeconds + segment)
                 self.recordingElapsedText = Self.formatDuration(total)
 
-                if let url = self.activeRecordingURL,
+                if let url = self.recorder.inProgressURL,
                    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
                    let size = attrs[.size] as? NSNumber {
                     self.recordingFileSizeText = LocalRecorder.formatByteCount(size.int64Value)
@@ -1222,6 +1273,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     private func savePreferences() {
+        guard !restoringPreferences else { return }
         defaults.set(sourceMode.rawValue, forKey: "sourceMode")
         defaults.set(screenTargetMode.rawValue, forKey: "screenTargetMode")
         defaults.set(pipPosition.rawValue, forKey: "pipPosition")

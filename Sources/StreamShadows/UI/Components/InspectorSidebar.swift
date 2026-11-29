@@ -10,7 +10,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
 
 struct InspectorSidebar: View {
     @ObservedObject var viewModel: StreamViewModel
-    @State private var selectedTab: InspectorTab = .sources
+    @Binding var selectedTab: InspectorTab
     @State private var revealedKeys: Set<StreamingPlatform> = []
 
     var body: some View {
@@ -418,6 +418,10 @@ struct InspectorSidebar: View {
                     }
                 }
 
+                if dest.platform == .x && dest.isEnabled && viewModel.qualityPreset == .p1080_60 {
+                    Text("X supports 1080p at 30 fps. All live destinations will receive 30 fps. Local recording uses your selected preset.")
+                        .font(.caption2)
+                }
                 Text(dest.platform.setupHint)
                     .font(.caption2)
                     .foregroundStyle(.secondary)

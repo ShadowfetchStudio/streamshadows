@@ -344,10 +344,12 @@ public final class AudioMixer: @unchecked Sendable {
     }
 
     public static func softClip(_ sample: Float) -> Float {
-        if abs(sample) <= 0.92 {
-            return sample
-        }
-        return tanh(sample)
+        guard sample.isFinite else { return 0 }
+        let knee: Float = 0.92
+        let magnitude = abs(sample)
+        guard magnitude > knee else { return sample }
+        let limited = knee + (1 - knee) * tanh((magnitude - knee) / (1 - knee))
+        return sample < 0 ? -limited : limited
     }
 
     /// Linearly resamples interleaved stereo Float32 samples between sample rates.
