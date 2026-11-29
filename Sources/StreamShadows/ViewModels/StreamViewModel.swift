@@ -740,7 +740,8 @@ public final class StreamViewModel: ObservableObject {
                 destinations: destinations,
                 preset: qualityPreset,
                 encoder: encoderPreference,
-                customFFmpegPath: customFFmpegPath
+                customFFmpegPath: customFFmpegPath,
+                autoReconnect: autoReconnectEnabled
             )
             updateSleepAssertion()
             updateCompositorConfig()
@@ -1009,9 +1010,11 @@ public final class StreamViewModel: ObservableObject {
             }
         }
 
+        let preview = PendingDisplayUpdate<CGImage>()
         compositor.onPreviewFrame = { [weak self] cgImage in
+            guard preview.offer(cgImage) else { return }
             Task { @MainActor in
-                self?.previewImage = cgImage
+                self?.previewImage = preview.take()
             }
         }
         compositor.onEncodedVideoFrame = { [weak streamer, weak recorder] frameBuffer in
@@ -1024,9 +1027,11 @@ public final class StreamViewModel: ObservableObject {
             streamer?.writeAudioFrame(pcmData)
             recorder?.writeAudioFrame(pcmData)
         }
+        let meters = PendingDisplayUpdate<AudioLevels>()
         audioMixer.onLevelsUpdated = { [weak self] levels in
+            guard meters.offer(levels) else { return }
             Task { @MainActor in
-                self?.audioLevels = levels
+                if let latest = meters.take() { self?.audioLevels = latest }
             }
         }
 
@@ -1300,6 +1305,29 @@ public final class StreamViewModel: ObservableObject {
         for dest in destinations {
             defaults.set(dest.isEnabled, forKey: "dest_enabled_\(dest.platform.rawValue)")
             defaults.set(dest.ingestURL, forKey: "dest_url_\(dest.platform.rawValue)")
+        }
+    }
+}
+
+
+/// Coalesce a realtime producer's display updates while the main actor is busy.
+/// The first offer schedules delivery. Subsequent offers replace the pending value.
+final class PendingDisplayUpdate<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: Value?
+
+    func offer(_ value: Value) -> Bool {
+        lock.withLock {
+            let needsDelivery = pending == nil
+            pending = value
+            return needsDelivery
+        }
+    }
+
+    func take() -> Value? {
+        lock.withLock {
+            defer { pending = nil }
+            return pending
         }
     }
 }

@@ -115,7 +115,8 @@ public final class RTMPStreamer: @unchecked Sendable {
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
         destinationURLs: [String],
-        includesX: Bool = false
+        includesX: Bool = false,
+        autoReconnect: Bool = true
     ) -> [String] {
         let fps = includesX && preset == .p1080_60 ? 30 : preset.fps
         var args: [String] = [
@@ -160,8 +161,13 @@ public final class RTMPStreamer: @unchecked Sendable {
         } else {
             // Each destination gets its own bounded encoded-packet queue. A congested
             // receiver must not hold up a healthy broadcast or the capture pipeline.
-            args.append(contentsOf: ["-flags", "+global_header", "-use_fifo", "1",
-                                     "-fifo_options", "queue_size=60:drop_pkts_on_overflow=1:restart_with_keyframe=1"])
+            var fifoOptions = "queue_size=60:drop_pkts_on_overflow=1:restart_with_keyframe=1"
+            if autoReconnect {
+                // Retry each interrupted output in its own FIFO worker. Bound retries so a
+                // permanently unavailable destination is still reported by the tee muxer.
+                fifoOptions += ":attempt_recovery=1:max_recovery_attempts=3:recovery_wait_time=1"
+            }
+            args.append(contentsOf: ["-flags", "+global_header", "-use_fifo", "1", "-fifo_options", fifoOptions])
             let teeTargets = destinationURLs
                 .map { "[f=flv:onfail=ignore:rw_timeout=10000000:flvflags=no_duration_filesize]\(escapeTeeTarget($0))" }
                 .joined(separator: "|")
@@ -196,7 +202,8 @@ public final class RTMPStreamer: @unchecked Sendable {
         destinations: [StreamDestinationConfig],
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
-        customFFmpegPath: String = ""
+        customFFmpegPath: String = "",
+        autoReconnect: Bool = true
     ) throws {
         guard let ffmpegPath = Self.detectFFmpegPath(customPath: customFFmpegPath) else {
             throw RTMPStreamerError.ffmpegNotFound
@@ -235,7 +242,8 @@ public final class RTMPStreamer: @unchecked Sendable {
             preset: preset,
             encoder: encoder,
             destinationURLs: urls,
-            includesX: activeDestinations.contains { $0.platform == .x }
+            includesX: activeDestinations.contains { $0.platform == .x },
+            autoReconnect: autoReconnect
         )
 
         let proc = Process()
@@ -284,7 +292,7 @@ public final class RTMPStreamer: @unchecked Sendable {
 
             self.cleanupPipesAndTempDir()
             let message: String?
-            if !wasStopping && code != 0 {
+            if !wasStopping {
                 if let detail, !detail.isEmpty {
                     message = "Stream failed: \(detail)"
                 } else {
