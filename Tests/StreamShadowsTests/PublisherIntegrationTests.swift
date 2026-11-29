@@ -81,7 +81,7 @@ final class PublisherIntegrationTests: XCTestCase {
 
     private func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
                              format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
-                             disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false) throws {
+                             disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -170,7 +170,7 @@ final class PublisherIntegrationTests: XCTestCase {
         var mix = AudioMixerSettings()
         mix.isStreaming = true
         mixer.updateSettings(mix)
-        try recorder.start(outputURL: expectedRecording, format: format, preset: preset, encoder: encoder, customFFmpegPath: ffmpeg)
+        try recorder.start(outputURL: expectedRecording, format: format, preset: preset, encoder: encoder, customFFmpegPath: ffmpeg, highQuality: highQuality)
         if !platforms.isEmpty {
             try streamer.start(destinations: destinations, preset: preset, encoder: encoder, customFFmpegPath: ffmpeg)
         } else {
@@ -417,6 +417,56 @@ final class PublisherIntegrationTests: XCTestCase {
                         format: .mp4, seconds: 8, offline: .x, restoreDestination: true)
     }
 
+    func testHighQualityRetainsMoreDetailOnTheSameFrames() throws {
+        let ffmpeg = try executable("ffmpeg")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-quality-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        func run(_ args: [String], input: URL? = nil) throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: ffmpeg)
+            process.arguments = args
+            let source = try input.map { try FileHandle(forReadingFrom: $0) }
+            defer { try? source?.close() }
+            process.standardInput = source ?? FileHandle.nullDevice
+            let diagnostics = Pipe()
+            process.standardError = diagnostics
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            let output = String(decoding: diagnostics.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, output)
+            return output
+        }
+
+        let source = folder.appendingPathComponent("reference.mkv")
+        _ = try run(["-v", "error", "-f", "lavfi", "-i",
+                     "testsrc2=size=1280x720:rate=30,noise=alls=16:allf=t+u:all_seed=7",
+                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                     "-t", "3", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", source.path])
+        for encoder in VideoEncoderPreference.allCases {
+            func measure(highQuality: Bool) throws -> Double {
+                let output = folder.appendingPathComponent("\(encoder.rawValue)-\(highQuality).mkv")
+                _ = try run(LocalRecorder.buildFFmpegArguments(preset: .p720_30, encoder: encoder,
+                             format: .mkv, outputPath: output.path, highQuality: highQuality), input: source)
+                let report = try run(["-hide_banner", "-nostats", "-i", output.path, "-i", source.path,
+                    "-filter_complex", "[0:v]setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];[a][b]psnr",
+                    "-an", "-f", "null", "-"])
+                let result = try XCTUnwrap(report.components(separatedBy: "average:").last?.split(separator: " ").first)
+                return try XCTUnwrap(Double(result))
+            }
+            let standard = try measure(highQuality: false)
+            let high = try measure(highQuality: true)
+            print("QUALITY \(encoder.rawValue) standard=\(standard) dB high=\(high) dB")
+            XCTAssertGreaterThan(high, standard)
+        }
+    }
+
+    func testHighQualityRecordingWithoutStream() throws {
+        try runPipeline([], preset: .p1080_30, encoder: .hardwareVideoToolbox, format: .mp4, seconds: 4, highQuality: true)
+    }
+
     func testSimultaneousStreamAndRecording() throws {
         try runPipeline([.youtube], preset: .p720_30, encoder: .softwareX264, format: .mp4, seconds: 3)
     }
@@ -430,7 +480,7 @@ final class PublisherIntegrationTests: XCTestCase {
             for (j, encoder) in VideoEncoderPreference.allCases.enumerated() {
                 let targets = j == 0 ? platforms : [platforms[i % platforms.count]]
                 try runPipeline(targets, preset: preset, encoder: encoder,
-                                format: RecordingFormat.allCases[(i+j) % 3], seconds: 5)
+                                format: RecordingFormat.allCases[(i+j) % 3], seconds: 5, highQuality: true)
             }
         }
         try runPipeline(platforms, preset: .p720_60, encoder: .hardwareVideoToolbox, format: .mov, seconds: 7, disconnect: .x)

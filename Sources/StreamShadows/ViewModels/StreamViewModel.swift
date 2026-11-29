@@ -166,6 +166,9 @@ public final class StreamViewModel: ObservableObject {
     @Published public var recordingFormat: RecordingFormat = .mp4 {
         didSet { savePreferences() }
     }
+    @Published public var highQualityRecording = false {
+        didSet { savePreferences() }
+    }
     @Published public var recordingDirectoryPath: String = LocalRecorder.defaultRecordingsDirectory().path {
         didSet { savePreferences() }
     }
@@ -887,7 +890,8 @@ public final class StreamViewModel: ObservableObject {
                 format: recordingFormat,
                 preset: qualityPreset,
                 encoder: encoderPreference,
-                customFFmpegPath: customFFmpegPath
+                customFFmpegPath: customFFmpegPath,
+                highQuality: highQualityRecording
             )
             let now = Date()
             recordingSegmentStartDate = now
@@ -1251,6 +1255,7 @@ public final class StreamViewModel: ObservableObject {
             autoReconnectEnabled = defaults.bool(forKey: "autoReconnectEnabled")
         }
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
+        highQualityRecording = defaults.bool(forKey: "highQualityRecording")
         if let raw = defaults.string(forKey: "recordingFormat"), let fmt = RecordingFormat(rawValue: raw) {
             recordingFormat = fmt
         }
@@ -1297,6 +1302,7 @@ public final class StreamViewModel: ObservableObject {
         defaults.set(encoderPreference.rawValue, forKey: "encoderPreference")
         defaults.set(autoReconnectEnabled, forKey: "autoReconnectEnabled")
         defaults.set(customFFmpegPath, forKey: "customFFmpegPath")
+        defaults.set(highQualityRecording, forKey: "highQualityRecording")
         defaults.set(recordingFormat.rawValue, forKey: "recordingFormat")
         defaults.set(recordingDirectoryPath, forKey: "recordingDirectoryPath")
         defaults.set(askRecordingLocationOnRecord, forKey: "askRecordingLocationOnRecord")

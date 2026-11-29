@@ -43,6 +43,9 @@ final class WorkflowTests: XCTestCase {
         XCTAssertFalse(vm.micAudioEnabled)
         XCTAssertEqual(vm.qualityPreset, .p1080_60)
         XCTAssertEqual(vm.recordingFormat, .mkv)
+        XCTAssertFalse(vm.highQualityRecording)
+        vm.highQualityRecording = true
+        XCTAssertTrue(StreamViewModel(defaults: defaults, keychain: keys).highQualityRecording)
         XCTAssertEqual(vm.micDelayMs, 180)
         XCTAssertFalse(vm.autoReconnectEnabled)
         var destination = StreamDestinationConfig(platform: .x, isEnabled: true)
