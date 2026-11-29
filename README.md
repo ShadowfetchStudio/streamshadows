@@ -6,7 +6,7 @@ Stream your desktop, a single application window, your camera, or both (with rou
 
 ## Download for Mac
 
-[Download StreamShadows 1.1.1 for Apple silicon](https://github.com/ShadowfetchStudio/streamshadows/releases/download/v1.1.1/StreamShadows-1.1.1-mac-arm64.zip) · [Release notes and verification](https://github.com/ShadowfetchStudio/streamshadows/releases/tag/v1.1.1)
+[Download StreamShadows 1.2.0 for Apple silicon](https://github.com/ShadowfetchStudio/streamshadows/releases/download/v1.2.0/StreamShadows-1.2.0-mac-arm64.zip) · [Release notes and verification](https://github.com/ShadowfetchStudio/streamshadows/releases/tag/v1.2.0)
 
 1. On an Apple silicon Mac running macOS 14 or later, quit StreamShadows, expand the ZIP, and drag **StreamShadows.app** into **Applications**. Choose **Replace** when updating an existing installation.
 2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
@@ -38,6 +38,16 @@ The downloadable build uses an Apple Development signature and has no Apple nota
   - **Quit confirmation & graceful flush**: warns before quitting during an active stream/recording and synchronously finalizes the recording file before exit.
   - Automatic macOS display sleep prevention (`IOPMAssertion`) while live or recording.
 
+## Record a high-quality video on Mac
+
+1. In **Sources**, choose the screen, window or camera you want to record. Check the preview and enable the audio sources you want in the mixer.
+2. In **Output**, choose a resolution and frame rate. **1080p30** works well for desktop tutorials. Choose **1080p60** for fast game footage. Under **Local Recording**, turn on **High-quality recording**. The app remembers your choice.
+3. Click **Record** (⌘⇧R), choose where to save the file, then record. Use ⌘⇧P to pause or resume. Click **Stop Rec** when finished. **Output → Local Recording → Reveal Last** opens the saved file in Finder.
+
+Recording works offline without a destination or stream key. You can also start a high-quality recording during a broadcast. Both outputs use the selected capture resolution and frame rate, subject to the X streaming limit below. The additional bitrate goes only to the local file. You can change recording quality before the next take.
+
+With the Apple hardware encoder, high quality targets 12 Mbps at 720p30, 20 Mbps at 720p60, 24 Mbps at 1080p30 and 40 Mbps at 1080p60. Budget roughly **11 GB per hour at 1080p30** or **18 GB per hour at 1080p60**, including stereo audio. Actual size varies with the footage. With software x264, high quality uses CRF 16 and standard uses CRF 20. High quality also raises the AAC audio target from 192 to 320 kbps. MP4, MOV and MKV all support both settings. Standard is the default for new installations and upgrades.
+
 ## Starting a broadcast
 
 1. Choose a source and check the picture and audio meters in the preview.
@@ -45,7 +55,7 @@ The downloadable build uses an Apple Development signature and has no Apple nota
 3. Press **Go Live**. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
 4. For an interactive YouTube stream, select low or ultra-low latency in YouTube Live Control Room before going live. The app controls capture and encoder buffering. The platform controls viewer playback delay.
 
-When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 kbps AAC. A simultaneous recording keeps the selected resolution and frame rate. A disconnected destination is marked in the header. Other destinations can continue.
+When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 kbps AAC. A simultaneous recording keeps the selected resolution and frame rate. With **Auto-reconnect** enabled before going live, the encoder retries a dropped multistream destination up to three times while the other feeds and local recording continue. If those retries fail, the header marks the disconnected destination. If the whole encoder exits unexpectedly, the app can restart it up to five times with increasing delays.
 
 For a game stream, 720p30 with the Apple hardware encoder is a tested starting point. The **Sending** indicator confirms encoder activity. Check the platform preview for the picture your audience receives. The local latency test measured the time from a generated frame to a decoded frame on the same Mac. Internet delivery and viewer buffering add further delay.
 
@@ -104,5 +114,5 @@ macOS requests permission for each capture source you use.
 ## Platform Setup Tips
 
 - **YouTube**: YouTube Studio → Go Live → copy your Stream Key. Default server: `rtmps://a.rtmps.youtube.com/live2/`
-- **Twitch**: Twitch Creator Dashboard → Settings → Stream → copy your Primary Stream Key. The preset uses `rtmp://live.twitch.tv/app/`. For the encrypted connection verified with this release, enter `rtmps://ingest.global-contribute.live-video.net:443/app/` as the server. To check the connection while your channel stays offline, follow [Twitch Inspector’s bandwidth-test instructions](https://inspector.twitch.tv/). Restore your regular key before a public broadcast.
+- **Twitch**: Twitch Creator Dashboard → Settings → Stream → copy your Primary Stream Key. The preset uses `rtmp://live.twitch.tv/app/`. For the encrypted connection verified with version 1.1.1, enter `rtmps://ingest.global-contribute.live-video.net:443/app/` as the server. To check the connection while your channel stays offline, follow [Twitch Inspector’s bandwidth-test instructions](https://inspector.twitch.tv/). Restore your regular key before a public broadcast.
 - **X (Twitter)**: X Media Studio → Producer → Sources → create an RTMP source and paste both the assigned RTMP/RTMPS Server URL and Stream Key.

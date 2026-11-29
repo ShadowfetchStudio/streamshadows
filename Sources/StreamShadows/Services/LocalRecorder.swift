@@ -83,9 +83,20 @@ public final class LocalRecorder: @unchecked Sendable {
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
         format: RecordingFormat,
-        outputPath: String
+        outputPath: String,
+        highQuality: Bool = false
     ) -> [String] {
-        let recordBitrateKbps = max(preset.videoBitrateKbps, preset.width >= 1920 ? 8000 : 5000)
+        let recordBitrateKbps: Int
+        if highQuality {
+            switch preset {
+            case .p720_30: recordBitrateKbps = 12_000
+            case .p720_60: recordBitrateKbps = 20_000
+            case .p1080_30: recordBitrateKbps = 24_000
+            case .p1080_60: recordBitrateKbps = 40_000
+            }
+        } else {
+            recordBitrateKbps = max(preset.videoBitrateKbps, preset.width >= 1920 ? 8000 : 5000)
+        }
 
         var args: [String] = [
             "-hide_banner",
@@ -101,20 +112,19 @@ public final class LocalRecorder: @unchecked Sendable {
             "-c:v", encoder.rawValue,
             "-pix_fmt", "yuv420p",
             "-r", "\(preset.fps)",
-            "-g", "\(preset.fps * 2)",
-            "-b:v", "\(recordBitrateKbps)k"
+            "-g", "\(preset.fps * 2)"
         ]
 
         if encoder == .hardwareVideoToolbox {
-            args.append(contentsOf: ["-realtime", "true", "-bf", "0"])
+            args.append(contentsOf: ["-b:v", "\(recordBitrateKbps)k", "-realtime", "true", "-bf", "0"])
         } else {
-            args.append(contentsOf: ["-preset", "veryfast", "-tune", "zerolatency", "-crf", "20"])
+            args.append(contentsOf: ["-preset", "veryfast", "-tune", "zerolatency", "-crf", highQuality ? "16" : "20"])
         }
 
         // Audio encoding
         args.append(contentsOf: [
             "-c:a", "aac",
-            "-b:a", "192k",
+            "-b:a", highQuality ? "320k" : "192k",
             "-ar", "48000",
             "-ac", "2"
         ])
@@ -142,7 +152,8 @@ public final class LocalRecorder: @unchecked Sendable {
         format: RecordingFormat,
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
-        customFFmpegPath: String = ""
+        customFFmpegPath: String = "",
+        highQuality: Bool = false
     ) throws -> URL {
         guard let ffmpegPath = RTMPStreamer.detectFFmpegPath(customPath: customFFmpegPath) else {
             throw LocalRecorderError.ffmpegNotFound
@@ -168,7 +179,8 @@ public final class LocalRecorder: @unchecked Sendable {
             preset: preset,
             encoder: encoder,
             format: format,
-            outputPath: staging.path
+            outputPath: staging.path,
+            highQuality: highQuality
         )
 
         let proc = Process()

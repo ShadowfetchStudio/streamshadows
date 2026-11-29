@@ -43,6 +43,9 @@ final class WorkflowTests: XCTestCase {
         XCTAssertFalse(vm.micAudioEnabled)
         XCTAssertEqual(vm.qualityPreset, .p1080_60)
         XCTAssertEqual(vm.recordingFormat, .mkv)
+        XCTAssertFalse(vm.highQualityRecording)
+        vm.highQualityRecording = true
+        XCTAssertTrue(StreamViewModel(defaults: defaults, keychain: keys).highQualityRecording)
         XCTAssertEqual(vm.micDelayMs, 180)
         XCTAssertFalse(vm.autoReconnectEnabled)
         var destination = StreamDestinationConfig(platform: .x, isEnabled: true)
@@ -93,6 +96,42 @@ final class WorkflowTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(vm.recordingState, .idle)
         XCTAssertEqual(vm.streamState, .idle)
+    }
+
+    func testBusyDisplayCoalescesUpdatesAndResumesDelivery() {
+        let pending = PendingDisplayUpdate<Int>()
+        for burst in 0..<3 {
+            for i in 0..<1000 {
+                XCTAssertEqual(pending.offer(burst * 1000 + i), i == 0)
+            }
+            XCTAssertEqual(pending.take(), burst * 1000 + 999)
+        }
+    }
+
+    @MainActor
+    func testUnexpectedSuccessfulEncoderExitTriggersReconnect() async throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("/usr/bin/true", forKey: "customFFmpegPath")
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        vm.updateDestination(StreamDestinationConfig(platform: .youtube, isEnabled: true,
+                             ingestURL: "rtmp://127.0.0.1/live", streamKey: "test"))
+        vm.startStream()
+        let deadline = ContinuousClock.now + .seconds(1)
+        while vm.streamState == .starting && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(vm.streamState, .reconnecting(attempt: 1, maxAttempts: 5))
+        vm.stopStream()
+        XCTAssertEqual(vm.streamState, .idle)
+    }
+
+    func testMultistreamRecoveryCanBeDisabled() {
+        let args = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a",
+                       preset: .p720_30, encoder: .hardwareVideoToolbox, destinationURLs: ["one", "two"],
+                       autoReconnect: false)
+        XCTAssertFalse(args.contains(where: { $0.contains("attempt_recovery") }))
     }
 
     func testXDefaultsAndStreamCompatibility() {

@@ -166,6 +166,9 @@ public final class StreamViewModel: ObservableObject {
     @Published public var recordingFormat: RecordingFormat = .mp4 {
         didSet { savePreferences() }
     }
+    @Published public var highQualityRecording = false {
+        didSet { savePreferences() }
+    }
     @Published public var recordingDirectoryPath: String = LocalRecorder.defaultRecordingsDirectory().path {
         didSet { savePreferences() }
     }
@@ -740,7 +743,8 @@ public final class StreamViewModel: ObservableObject {
                 destinations: destinations,
                 preset: qualityPreset,
                 encoder: encoderPreference,
-                customFFmpegPath: customFFmpegPath
+                customFFmpegPath: customFFmpegPath,
+                autoReconnect: autoReconnectEnabled
             )
             updateSleepAssertion()
             updateCompositorConfig()
@@ -886,7 +890,8 @@ public final class StreamViewModel: ObservableObject {
                 format: recordingFormat,
                 preset: qualityPreset,
                 encoder: encoderPreference,
-                customFFmpegPath: customFFmpegPath
+                customFFmpegPath: customFFmpegPath,
+                highQuality: highQualityRecording
             )
             let now = Date()
             recordingSegmentStartDate = now
@@ -1009,9 +1014,11 @@ public final class StreamViewModel: ObservableObject {
             }
         }
 
+        let preview = PendingDisplayUpdate<CGImage>()
         compositor.onPreviewFrame = { [weak self] cgImage in
+            guard preview.offer(cgImage) else { return }
             Task { @MainActor in
-                self?.previewImage = cgImage
+                self?.previewImage = preview.take()
             }
         }
         compositor.onEncodedVideoFrame = { [weak streamer, weak recorder] frameBuffer in
@@ -1024,9 +1031,11 @@ public final class StreamViewModel: ObservableObject {
             streamer?.writeAudioFrame(pcmData)
             recorder?.writeAudioFrame(pcmData)
         }
+        let meters = PendingDisplayUpdate<AudioLevels>()
         audioMixer.onLevelsUpdated = { [weak self] levels in
+            guard meters.offer(levels) else { return }
             Task { @MainActor in
-                self?.audioLevels = levels
+                if let latest = meters.take() { self?.audioLevels = latest }
             }
         }
 
@@ -1246,6 +1255,7 @@ public final class StreamViewModel: ObservableObject {
             autoReconnectEnabled = defaults.bool(forKey: "autoReconnectEnabled")
         }
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
+        highQualityRecording = defaults.bool(forKey: "highQualityRecording")
         if let raw = defaults.string(forKey: "recordingFormat"), let fmt = RecordingFormat(rawValue: raw) {
             recordingFormat = fmt
         }
@@ -1292,6 +1302,7 @@ public final class StreamViewModel: ObservableObject {
         defaults.set(encoderPreference.rawValue, forKey: "encoderPreference")
         defaults.set(autoReconnectEnabled, forKey: "autoReconnectEnabled")
         defaults.set(customFFmpegPath, forKey: "customFFmpegPath")
+        defaults.set(highQualityRecording, forKey: "highQualityRecording")
         defaults.set(recordingFormat.rawValue, forKey: "recordingFormat")
         defaults.set(recordingDirectoryPath, forKey: "recordingDirectoryPath")
         defaults.set(askRecordingLocationOnRecord, forKey: "askRecordingLocationOnRecord")
@@ -1300,6 +1311,29 @@ public final class StreamViewModel: ObservableObject {
         for dest in destinations {
             defaults.set(dest.isEnabled, forKey: "dest_enabled_\(dest.platform.rawValue)")
             defaults.set(dest.ingestURL, forKey: "dest_url_\(dest.platform.rawValue)")
+        }
+    }
+}
+
+
+/// Coalesce a realtime producer's display updates while the main actor is busy.
+/// The first offer schedules delivery. Subsequent offers replace the pending value.
+final class PendingDisplayUpdate<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: Value?
+
+    func offer(_ value: Value) -> Bool {
+        lock.withLock {
+            let needsDelivery = pending == nil
+            pending = value
+            return needsDelivery
+        }
+    }
+
+    func take() -> Value? {
+        lock.withLock {
+            defer { pending = nil }
+            return pending
         }
     }
 }

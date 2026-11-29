@@ -44,7 +44,7 @@ final class PublisherIntegrationTests: XCTestCase {
         return try XCTUnwrap(success ? UInt16(bigEndian: address.sin_port) : nil)
     }
 
-    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool) throws {
+    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false) throws {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
         probe.arguments = ["-v","error","-count_frames","-show_entries",
@@ -69,14 +69,19 @@ final class PublisherIntegrationTests: XCTestCase {
         let audioFrames = try XCTUnwrap(Int(audio.nb_read_frames ?? ""))
         let videoSeconds = Double(frames) / Double(fps)
         let audioSeconds = Double(audioFrames * 1024) / 48000
-        XCTAssertGreaterThan(seconds, duration * 0.75)
-        XCTAssertLessThan(seconds, duration + 0.7)
+        if recovered {
+            XCTAssertGreaterThan(frames, fps * 2, "Expected more than two seconds of decoded video after reconnect")
+        } else {
+            XCTAssertGreaterThan(seconds, duration * 0.75)
+            XCTAssertLessThan(seconds, duration + 0.7)
+        }
         XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04))
         print("MEDIA \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
     }
 
     private func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
-                             format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil, disconnect: StreamingPlatform? = nil) throws {
+                             format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
+                             disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -85,18 +90,22 @@ final class PublisherIntegrationTests: XCTestCase {
         var receivers: [(Process, URL)] = []
         defer { for (process, _) in receivers where process.isRunning { kill(process.processIdentifier, SIGKILL) } }
         var destinations: [StreamDestinationConfig] = []
-        for platform in platforms {
-            let base = "rtmp://127.0.0.1:\(try port())/live"
-            let dest = StreamDestinationConfig(platform: platform, isEnabled: true, ingestURL: base, streamKey: "local-test")
-            destinations.append(dest)
-            if platform == offline { continue }
+        func listen(_ dest: StreamDestinationConfig, to url: URL) throws -> Process {
             let process = Process()
-            let url = folder.appendingPathComponent("\(platform.rawValue).flv")
             process.executableURL = URL(fileURLWithPath: ffmpeg)
             process.arguments = ["-nostdin","-loglevel","error","-rw_timeout","3000000","-listen","1","-probesize","32768","-analyzeduration","1",
                                  "-i",try XCTUnwrap(dest.fullRTMPURL),"-c","copy","-flush_packets","1",url.path]
             process.standardError = FileHandle.nullDevice
             try process.run()
+            return process
+        }
+        for platform in platforms {
+            let base = "rtmp://127.0.0.1:\(try port())/live"
+            let dest = StreamDestinationConfig(platform: platform, isEnabled: true, ingestURL: base, streamKey: "local-test")
+            destinations.append(dest)
+            if platform == offline { continue }
+            let url = folder.appendingPathComponent("\(platform.rawValue).flv")
+            let process = try listen(dest, to: url)
             receivers.append((process, url))
         }
         Thread.sleep(forTimeInterval: 0.3)
@@ -106,7 +115,7 @@ final class PublisherIntegrationTests: XCTestCase {
         let mixer = AudioMixer()
         let recDone = expectation(description: "recording finalized")
         let streamDone = expectation(description: "publisher closed")
-        let failedPlatform = offline ?? disconnect
+        let failedPlatform = restoreDestination ? nil : offline ?? disconnect
         let failure = failedPlatform.map { expectation(description: "\($0.displayName) failure reported") }
         streamer.onDestinationFailure = { platform in
             XCTAssertEqual(platform, failedPlatform)
@@ -161,7 +170,7 @@ final class PublisherIntegrationTests: XCTestCase {
         var mix = AudioMixerSettings()
         mix.isStreaming = true
         mixer.updateSettings(mix)
-        try recorder.start(outputURL: expectedRecording, format: format, preset: preset, encoder: encoder, customFFmpegPath: ffmpeg)
+        try recorder.start(outputURL: expectedRecording, format: format, preset: preset, encoder: encoder, customFFmpegPath: ffmpeg, highQuality: highQuality)
         if !platforms.isEmpty {
             try streamer.start(destinations: destinations, preset: preset, encoder: encoder, customFFmpegPath: ffmpeg)
         } else {
@@ -172,12 +181,21 @@ final class PublisherIntegrationTests: XCTestCase {
         let start = Date()
         var firstPacket: Double?
         var disconnected = false
+        var replacementURL: URL?
         var tick = 0
         while Date().timeIntervalSince(start) < seconds {
             if let disconnect, !disconnected, Date().timeIntervalSince(start) >= 2,
                let (peer, _) = receivers.first(where: { $0.1.deletingPathExtension().lastPathComponent == disconnect.rawValue }) {
                 kill(peer.processIdentifier, SIGKILL)
                 disconnected = true
+            }
+            if restoreDestination, replacementURL == nil, offline != nil || disconnected,
+               Date().timeIntervalSince(start) >= (offline == nil ? 3 : 1),
+               let dest = destinations.first(where: { $0.platform == (offline ?? disconnect) }) {
+                let url = folder.appendingPathComponent("recovered.flv")
+                let process = try listen(dest, to: url)
+                receivers.append((process, url))
+                replacementURL = url
             }
             compositor.updateScreenFrame(patterns[tick % patterns.count])
             compositor.updateCameraFrame(patterns[(tick + 3) % patterns.count])
@@ -214,8 +232,12 @@ final class PublisherIntegrationTests: XCTestCase {
             let deadline = Date().addingTimeInterval(4)
             while receiver.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             XCTAssertFalse(receiver.isRunning, "Receiver did not observe disconnect: \(url.lastPathComponent)")
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                XCTFail("No media received at \(url.lastPathComponent)")
+                continue
+            }
             try inspect(url, preset: preset, fps: platforms.contains(.x) && preset == .p1080_60 ? 30 : preset.fps,
-                        duration: seconds + 1.05, live: true)
+                        duration: seconds + 1.05, live: true, recovered: url == replacementURL)
         }
         if !receivers.isEmpty {
             let latency = try XCTUnwrap(firstPacket)
@@ -385,6 +407,66 @@ final class PublisherIntegrationTests: XCTestCase {
         }
     }
 
+    func testTransientMultistreamDisconnectRecovers() throws {
+        try runPipeline([.youtube, .x], preset: .p720_30, encoder: .hardwareVideoToolbox,
+                        format: .mp4, seconds: 10, disconnect: .youtube, restoreDestination: true)
+    }
+
+    func testLateMultistreamReceiverJoinsRunningBroadcast() throws {
+        try runPipeline([.youtube, .x], preset: .p720_30, encoder: .hardwareVideoToolbox,
+                        format: .mp4, seconds: 8, offline: .x, restoreDestination: true)
+    }
+
+    func testHighQualityRetainsMoreDetailOnTheSameFrames() throws {
+        let ffmpeg = try executable("ffmpeg")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-quality-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        func run(_ args: [String], input: URL? = nil) throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: ffmpeg)
+            process.arguments = args
+            let source = try input.map { try FileHandle(forReadingFrom: $0) }
+            defer { try? source?.close() }
+            process.standardInput = source ?? FileHandle.nullDevice
+            let diagnostics = Pipe()
+            process.standardError = diagnostics
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            let output = String(decoding: diagnostics.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, output)
+            return output
+        }
+
+        let source = folder.appendingPathComponent("reference.mkv")
+        _ = try run(["-v", "error", "-f", "lavfi", "-i",
+                     "testsrc2=size=1280x720:rate=30,noise=alls=16:allf=t+u:all_seed=7",
+                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                     "-t", "3", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", source.path])
+        for encoder in VideoEncoderPreference.allCases {
+            func measure(highQuality: Bool) throws -> Double {
+                let output = folder.appendingPathComponent("\(encoder.rawValue)-\(highQuality).mkv")
+                _ = try run(LocalRecorder.buildFFmpegArguments(preset: .p720_30, encoder: encoder,
+                             format: .mkv, outputPath: output.path, highQuality: highQuality), input: source)
+                let report = try run(["-hide_banner", "-nostats", "-i", output.path, "-i", source.path,
+                    "-filter_complex", "[0:v]setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];[a][b]psnr",
+                    "-an", "-f", "null", "-"])
+                let result = try XCTUnwrap(report.components(separatedBy: "average:").last?.split(separator: " ").first)
+                return try XCTUnwrap(Double(result))
+            }
+            let standard = try measure(highQuality: false)
+            let high = try measure(highQuality: true)
+            print("QUALITY \(encoder.rawValue) standard=\(standard) dB high=\(high) dB")
+            XCTAssertGreaterThan(high, standard)
+        }
+    }
+
+    func testHighQualityRecordingWithoutStream() throws {
+        try runPipeline([], preset: .p1080_30, encoder: .hardwareVideoToolbox, format: .mp4, seconds: 4, highQuality: true)
+    }
+
     func testSimultaneousStreamAndRecording() throws {
         try runPipeline([.youtube], preset: .p720_30, encoder: .softwareX264, format: .mp4, seconds: 3)
     }
@@ -398,7 +480,7 @@ final class PublisherIntegrationTests: XCTestCase {
             for (j, encoder) in VideoEncoderPreference.allCases.enumerated() {
                 let targets = j == 0 ? platforms : [platforms[i % platforms.count]]
                 try runPipeline(targets, preset: preset, encoder: encoder,
-                                format: RecordingFormat.allCases[(i+j) % 3], seconds: 5)
+                                format: RecordingFormat.allCases[(i+j) % 3], seconds: 5, highQuality: true)
             }
         }
         try runPipeline(platforms, preset: .p720_60, encoder: .hardwareVideoToolbox, format: .mov, seconds: 7, disconnect: .x)

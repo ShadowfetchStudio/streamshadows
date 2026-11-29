@@ -494,6 +494,11 @@ struct InspectorSidebar: View {
                     }
                     .disabled(viewModel.recordingState.isActive)
 
+                    Toggle("High-quality recording", isOn: $viewModel.highQualityRecording)
+                        .font(.callout)
+                        .disabled(viewModel.recordingState.isActive)
+                        .help("Preserve more detail in the local file. Uses more disk space at the selected resolution and frame rate.")
+
                     Toggle("Ask where to save when clicking Record", isOn: $viewModel.askRecordingLocationOnRecord)
                         .font(.callout)
 
