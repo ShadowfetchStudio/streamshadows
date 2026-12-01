@@ -2,8 +2,9 @@ import Foundation
 import CoreImage
 import CoreVideo
 import CoreGraphics
+import Metal
 
-public struct CompositorConfig: Sendable {
+public struct CompositorConfig: Sendable, Equatable {
     public var mode: StreamSourceMode = .screenOnly
     public var pipPosition: PiPPosition = .bottomRight
     public var pipSize: PiPSize = .medium
@@ -105,23 +106,31 @@ public final class FrameCompositor: @unchecked Sendable {
     private let bufferPool = FrameBufferPool(maxPoolSize: 4)
 
     private var config = CompositorConfig()
-    private var latestScreenBuffer: CVPixelBuffer?
+    private var latestScreenImage: CIImage?
     private var latestCameraBuffer: CVPixelBuffer?
 
     private var timer: DispatchSourceTimer?
     private let renderQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.compositor", qos: .userInteractive)
+    // Capture inputs update the revision under lock. Rendered revisions and cache live on renderQueue.
+    private var sceneRevision: UInt64 = 0
+    private var previewRevision: UInt64?
+    private var encodedRevision: UInt64?
+    private var cachedEncodedFrame: PooledFrameBuffer?
     private var frameCounter: Int = 0
 
     // Wall-clock drift tracking for steady FPS over long streams
     private var streamStartUptimeNs: UInt64 = 0
     private var emittedVideoFrames: UInt64 = 0
 
+    public var hasScreenFrame: Bool { lock.withLock { latestScreenImage != nil } }
+    public var hasCameraFrame: Bool { lock.withLock { latestCameraBuffer != nil } }
+    public var onFrameAvailabilityChanged: (@Sendable () -> Void)?
     public var onPreviewFrame: (@Sendable (CGImage) -> Void)?
     public var onEncodedVideoFrame: (@Sendable (PooledFrameBuffer) -> Void)?
 
     public init() {
         self.ciContext = CIContext(options: [
-            .useSoftwareRenderer: false,
+            .useSoftwareRenderer: MTLCreateSystemDefaultDevice() == nil,
             .cacheIntermediates: false
         ])
     }
@@ -131,6 +140,7 @@ public final class FrameCompositor: @unchecked Sendable {
         lock.lock()
         let wasStreaming = config.isStreaming
         fpsChanged = config.fps != newConfig.fps || wasStreaming != newConfig.isStreaming
+        if config != newConfig { sceneRevision &+= 1 }
         config = newConfig
         if !wasStreaming && newConfig.isStreaming {
             streamStartUptimeNs = DispatchTime.now().uptimeNanoseconds
@@ -149,23 +159,41 @@ public final class FrameCompositor: @unchecked Sendable {
         }
     }
 
-    public func updateScreenFrame(_ pixelBuffer: CVPixelBuffer) {
+    public func updateScreenFrame(_ pixelBuffer: CVPixelBuffer?, contentRect: CGRect? = nil) {
+        let image = pixelBuffer.map { CIImage(cvPixelBuffer: $0) }
         lock.lock()
-        latestScreenBuffer = pixelBuffer
+        let availabilityChanged = (pixelBuffer != nil) != (latestScreenImage != nil)
+        if config.mode.usesScreen && (pixelBuffer != nil || latestScreenImage != nil) {
+            sceneRevision &+= 1
+        }
+        if let image, let contentRect {
+            latestScreenImage = image.cropped(to: contentRect)
+        } else {
+            latestScreenImage = image
+        }
         lock.unlock()
+        if availabilityChanged { onFrameAvailabilityChanged?() }
     }
 
-    public func updateCameraFrame(_ pixelBuffer: CVPixelBuffer) {
+    public func updateCameraFrame(_ pixelBuffer: CVPixelBuffer?) {
         lock.lock()
+        let availabilityChanged = (pixelBuffer != nil) != (latestCameraBuffer != nil)
+        if config.mode.usesCamera && (pixelBuffer != nil || latestCameraBuffer != nil) {
+            sceneRevision &+= 1
+        }
         latestCameraBuffer = pixelBuffer
         lock.unlock()
+        if availabilityChanged { onFrameAvailabilityChanged?() }
     }
 
     public func clearFrames() {
         lock.lock()
-        latestScreenBuffer = nil
+        let availabilityChanged = latestScreenImage != nil || latestCameraBuffer != nil
+        sceneRevision &+= 1
+        latestScreenImage = nil
         latestCameraBuffer = nil
         lock.unlock()
+        if availabilityChanged { onFrameAvailabilityChanged?() }
     }
 
     public func start() {
@@ -200,6 +228,10 @@ public final class FrameCompositor: @unchecked Sendable {
         renderQueue.async { [weak self] in
             self?.timer?.cancel()
             self?.timer = nil
+            self?.cachedEncodedFrame?.recycle()
+            self?.cachedEncodedFrame = nil
+            self?.encodedRevision = nil
+            self?.previewRevision = nil
         }
     }
 
@@ -208,7 +240,8 @@ public final class FrameCompositor: @unchecked Sendable {
 
         lock.lock()
         let cfg = config
-        let screenBuf = latestScreenBuffer
+        let revision = sceneRevision
+        let screenImage = latestScreenImage
         let cameraBuf = latestCameraBuffer
 
         var shouldEmitStreamFrame = cfg.isStreaming
@@ -227,10 +260,22 @@ public final class FrameCompositor: @unchecked Sendable {
         }
         lock.unlock()
 
-        // Skip GPU rendering completely when window is minimized/hidden and neither streaming nor recording
-        if cfg.isPreviewPaused && !shouldEmitStreamFrame {
-            return
+        frameCounter &+= 1
+        let previewStride = (cfg.isStreaming && cfg.fps >= 60) ? 2 : 1
+        let needsPreview = !cfg.isPreviewPaused && frameCounter % previewStride == 0
+            && previewRevision != revision && onPreviewFrame != nil
+
+        if !cfg.isStreaming || encodedRevision != revision {
+            cachedEncodedFrame?.recycle()
+            cachedEncodedFrame = nil
+            encodedRevision = nil
         }
+        if shouldEmitStreamFrame, let cachedEncodedFrame, let onEncodedVideoFrame {
+            cachedEncodedFrame.retain()
+            onEncodedVideoFrame(cachedEncodedFrame)
+            shouldEmitStreamFrame = false
+        }
+        guard needsPreview || (shouldEmitStreamFrame && onEncodedVideoFrame != nil) else { return }
 
         let canvasWidth = cfg.width
         let canvasHeight = cfg.height
@@ -241,8 +286,8 @@ public final class FrameCompositor: @unchecked Sendable {
 
         switch cfg.mode {
         case .screenOnly:
-            if let screenBuf {
-                let screenImg = Self.aspectFitImage(CIImage(cvPixelBuffer: screenBuf), into: canvasRect)
+            if let screenImage {
+                let screenImg = Self.aspectFitImage(screenImage, into: canvasRect)
                 composite = screenImg.composited(over: composite)
             }
 
@@ -257,8 +302,8 @@ public final class FrameCompositor: @unchecked Sendable {
             }
 
         case .screenWithCameraPiP:
-            if let screenBuf {
-                let screenImg = Self.aspectFitImage(CIImage(cvPixelBuffer: screenBuf), into: canvasRect)
+            if let screenImage {
+                let screenImg = Self.aspectFitImage(screenImage, into: canvasRect)
                 composite = screenImg.composited(over: composite)
             }
             if let cameraBuf {
@@ -279,7 +324,6 @@ public final class FrameCompositor: @unchecked Sendable {
         }
 
         let finalImage = composite.cropped(to: canvasRect)
-        frameCounter += 1
 
         // Emit pooled BGRA bytes to FFmpeg when streaming (zero per-frame heap allocation)
         if shouldEmitStreamFrame, let onEncodedVideoFrame {
@@ -294,17 +338,19 @@ public final class FrameCompositor: @unchecked Sendable {
                 format: .BGRA8,
                 colorSpace: colorSpace
             )
+            cachedEncodedFrame = buffer
+            encodedRevision = revision
+            buffer.retain()
             onEncodedVideoFrame(buffer)
         }
 
-        // Throttle preview CGImage updates when streaming at 60fps to keep SwiftUI smooth
-        let previewStride = (cfg.isStreaming && cfg.fps >= 60) ? 2 : 1
-        if !cfg.isPreviewPaused && frameCounter % previewStride == 0, let onPreviewFrame {
+        if needsPreview, let onPreviewFrame {
             let previewScale = min(1.0, 960.0 / CGFloat(canvasWidth))
             let previewImage = previewScale < 1.0
                 ? finalImage.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale))
                 : finalImage
             if let cgImage = ciContext.createCGImage(previewImage, from: previewImage.extent) {
+                previewRevision = revision
                 onPreviewFrame(cgImage)
             }
         }

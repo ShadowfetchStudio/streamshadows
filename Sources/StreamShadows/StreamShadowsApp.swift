@@ -107,12 +107,7 @@ struct StreamShadowsApp: App {
 
     @ViewBuilder
     private var menuBarContent: some View {
-        Button("Show StreamShadows") {
-            NSApp.activate(ignoringOtherApps: true)
-            for window in NSApp.windows {
-                window.makeKeyAndOrderFront(nil)
-            }
-        }
+        ShowMainWindowButton()
 
         Divider()
 
@@ -144,5 +139,16 @@ struct StreamShadowsApp: App {
             NSApp.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+}
+
+private struct ShowMainWindowButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Show StreamShadows") {
+            NSApp.activate()
+            openWindow(id: "main")
+        }
     }
 }

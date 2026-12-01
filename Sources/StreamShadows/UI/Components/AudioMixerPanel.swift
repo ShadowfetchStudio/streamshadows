@@ -51,7 +51,7 @@ struct AudioMixerPanel: View {
                     isMuted: $viewModel.systemAudioMuted,
                     volume: $viewModel.systemAudioVolume,
                     maxVolume: 1.5,
-                    peak: viewModel.sourceMode.usesScreen ? viewModel.audioLevels.systemPeak : 0,
+                    peak: \.systemPeak,
                     showEnableToggle: true,
                     isUnavailable: !viewModel.sourceMode.usesScreen
                 )
@@ -64,7 +64,7 @@ struct AudioMixerPanel: View {
                     isMuted: $viewModel.micAudioMuted,
                     volume: $viewModel.micAudioVolume,
                     maxVolume: 2.0,
-                    peak: viewModel.audioLevels.micPeak,
+                    peak: \.micPeak,
                     showEnableToggle: true,
                     isUnavailable: false
                 )
@@ -77,7 +77,7 @@ struct AudioMixerPanel: View {
                     isMuted: $viewModel.masterMuted,
                     volume: $viewModel.masterVolume,
                     maxVolume: 1.5,
-                    peak: viewModel.audioLevels.masterPeak,
+                    peak: \.masterPeak,
                     showEnableToggle: false,
                     isUnavailable: false
                 )
@@ -166,7 +166,7 @@ struct AudioMixerPanel: View {
         isMuted: Binding<Bool>,
         volume: Binding<Float>,
         maxVolume: Float,
-        peak: Float,
+        peak: KeyPath<AudioLevels, Float>,
         showEnableToggle: Bool,
         isUnavailable: Bool
     ) -> some View {
@@ -196,7 +196,7 @@ struct AudioMixerPanel: View {
                 }
             }
 
-            LevelMeterView(level: peak, isMuted: !effectivelyActive || isMuted.wrappedValue)
+            LevelMeterView(meters: viewModel.meterDisplay, peak: peak, isMuted: !effectivelyActive || isMuted.wrappedValue)
 
             HStack(spacing: 8) {
                 Button {

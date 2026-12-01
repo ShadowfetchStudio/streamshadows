@@ -14,6 +14,12 @@ Stream your desktop, a single application window, your camera, or both (with rou
 
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
 
+## Game capture in 1.3
+
+In **Sources → Single Window**, choose the game by name and dimensions. The picker includes windows on other Spaces. StreamShadows keeps the same window selected through title changes and resizing. After a Space change it refreshes the list and reconnects a replacement window when the running application and title identify exactly one candidate. If several match, select the intended window in the preview bar or Sources.
+
+For exclusive fullscreen games that macOS exposes only as a display, choose **Full Screen** and select the monitor showing the game. Confirm the game appears in the preview before recording or going live. The refresh button in Sources updates screens and windows independently of camera and microphone discovery.
+
 ## Features
 
 - **Full-Screen & Single-Window Capture (`ScreenCaptureKit` + `NSScreen`)**:

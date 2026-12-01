@@ -246,6 +246,67 @@ final class PublisherIntegrationTests: XCTestCase {
         }
     }
 
+    func testPublisherKeepsSpecificFailureAndClearsItForNextSession() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-diagnostics-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let publisher = RTMPStreamer()
+        let key = "private-fixture"
+        let dest = StreamDestinationConfig(platform: .youtube, isEnabled: true, ingestURL: "rtmp://127.0.0.1/live", streamKey: key)
+        let encoder = folder.appendingPathComponent("encoder")
+        let summary = "Error opening output files: Input/output error"
+        for cause in ["TLS certificate verify failed", "Server error: unauthorized private-fixture", summary] {
+            let script = "#!/bin/sh\nprintf '%s\\n' '\(cause)' '\(summary)' >&2\nsleep 0.1\nexit 1\n"
+            try Data(script.utf8).write(to: encoder)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+            let ended = expectation(description: "Received the current encoder's failure")
+            publisher.onTerminated = { code, message in
+                XCTAssertNotEqual(code, 0)
+                XCTAssertEqual(message, "Stream failed: " + RTMPStreamer.redactSecrets(in: cause, secrets: [key]))
+                ended.fulfill()
+            }
+            try publisher.start(destinations: [dest], preset: .p720_30, encoder: .softwareX264, customFFmpegPath: encoder.path)
+            wait(for: [ended], timeout: 3)
+        }
+    }
+
+    func testActiveEncodersRejectASecondStart() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-lifecycle-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let encoder = folder.appendingPathComponent("encoder")
+        try Data("#!/bin/sh\nexec /bin/sleep 1\n".utf8).write(to: encoder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+
+        let recorder = LocalRecorder()
+        let publisher = RTMPStreamer()
+        let output = folder.appendingPathComponent("take.mp4")
+        let target = StreamDestinationConfig(platform: .youtube, isEnabled: true,
+                                             ingestURL: "rtmp://127.0.0.1/live", streamKey: "local-test")
+        func startRecorder() throws {
+            try recorder.start(outputURL: output, format: .mp4, preset: .p720_30,
+                               encoder: .softwareX264, customFFmpegPath: encoder.path)
+        }
+        func startPublisher() throws {
+            try publisher.start(destinations: [target], preset: .p720_30, encoder: .softwareX264,
+                                customFFmpegPath: encoder.path)
+        }
+
+        try startRecorder()
+        try startPublisher()
+        defer { recorder.stopAndWait(); publisher.stopAndWait() }
+        let originalStagingURL = try XCTUnwrap(recorder.inProgressURL)
+        XCTAssertThrowsError(try startRecorder())
+        XCTAssertEqual(recorder.inProgressURL, originalStagingURL)
+        XCTAssertThrowsError(try startPublisher())
+        recorder.stop()
+        XCTAssertThrowsError(try startRecorder(), "The first take is still finalizing")
+        recorder.stopAndWait()
+        publisher.stopAndWait()
+        XCTAssertNoThrow(try startRecorder())
+        XCTAssertNoThrow(try startPublisher())
+    }
+
     func testStartupFailureProtectsPreviousTake() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-startup-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

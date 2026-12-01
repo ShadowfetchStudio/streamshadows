@@ -75,15 +75,20 @@ struct InspectorSidebar: View {
                             .font(.subheadline.weight(.semibold))
                             Spacer()
                             Button {
-                                Task { await viewModel.refreshAllDevices() }
+                                Task { await viewModel.refreshScreenSources() }
                             } label: {
                                 Image(systemName: "arrow.clockwise")
                             }
                             .buttonStyle(.borderless)
-                            .help("Refresh Displays, Windows & Devices")
+                            .disabled(viewModel.refreshingScreenSources)
+                            .accessibilityLabel("Refresh capture sources")
+                            .help("Refresh displays and windows")
                         }
 
-                        Picker("Capture Target", selection: $viewModel.screenTargetMode) {
+                        Picker("Capture Target", selection: Binding(
+                            get: { viewModel.screenTargetMode },
+                            set: { viewModel.selectScreenTargetMode($0) }
+                        )) {
                             ForEach(ScreenCaptureTargetMode.allCases) { target in
                                 Text(target.title).tag(target)
                             }
@@ -139,17 +144,21 @@ struct InspectorSidebar: View {
                                 .font(.callout)
                                 .help("Prevents infinite preview recursion when streaming the same screen StreamShadows is on")
                         } else {
+                            Text("If your game switches fullscreen, refresh here to reconnect its window. For exclusive fullscreen, choose the game’s display.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             if viewModel.windows.isEmpty {
                                 Text("No shareable windows found. Click refresh or grant Screen Recording access.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             } else {
                                 Picker("Window", selection: Binding(
-                                    get: { viewModel.selectedWindowID ?? viewModel.windows.first?.id ?? 0 },
+                                    get: { viewModel.selectedWindowID },
                                     set: { viewModel.selectWindow($0) }
                                 )) {
+                                    Text("Choose a window…").tag(nil as CGWindowID?)
                                     ForEach(viewModel.windows) { win in
-                                        Text(win.displayLabel).tag(win.id)
+                                        Text(win.pickerLabel).tag(Optional(win.id))
                                     }
                                 }
                                 .labelsHidden()
@@ -313,13 +322,15 @@ struct InspectorSidebar: View {
                     Spacer()
 
                     if dest.isEnabled {
+                        let disconnected = viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform)
                         let statusText: String = {
+                            if disconnected { return "Disconnected" }
                             if !dest.hasValidIngestURL { return "Invalid URL" }
                             if !dest.isReadyToStream { return "Key required" }
                             return "Ready"
                         }()
                         let statusColor: Color = {
-                            if !dest.hasValidIngestURL { return .red }
+                            if disconnected || !dest.hasValidIngestURL { return .red }
                             if !dest.isReadyToStream { return .orange }
                             return .green
                         }()

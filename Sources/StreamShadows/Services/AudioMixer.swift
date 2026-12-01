@@ -87,12 +87,18 @@ public final class AudioMixer: @unchecked Sendable {
     private var systemBuffer = FloatRingBuffer(capacity: 48_000)
     private var micBuffer = FloatRingBuffer(capacity: 48_000)
     private var micDelayLine = FloatRingBuffer(capacity: 48_000)
+    private var micInputRevision: UInt64 = 0
+    private var systemInputRevision: UInt64 = 0
+    private var processedMicRevision: UInt64 = 0  // Owned by mixQueue.
     private var lastMicDelayMs: Int = 0
     private var micGateGain: Float = 1.0
 
     private var currentSystemPeak: Float = 0
     private var currentMicPeak: Float = 0
     private var currentMasterPeak: Float = 0
+    // The mix queue owns meter publication. Silent inputs do not need repeated SwiftUI updates.
+    private var lastPublishedLevels: AudioLevels?
+    private var lastMeterUpdateNs: UInt64 = 0
 
     // Wall-clock drift tracking while streaming
     private var streamStartUptimeNs: UInt64 = 0
@@ -109,12 +115,21 @@ public final class AudioMixer: @unchecked Sendable {
     public func updateSettings(_ newSettings: AudioMixerSettings) {
         lock.lock()
         let wasStreaming = settings.isStreaming
+        let boundary = wasStreaming != newSettings.isStreaming || settings.masterMuted != newSettings.masterMuted
+        if boundary || settings.micAudioMuted != newSettings.micAudioMuted || settings.micAudioEnabled != newSettings.micAudioEnabled {
+            micInputRevision &+= 1
+            micBuffer.clear()
+            currentMicPeak = 0
+        }
+        if boundary || settings.systemAudioMuted != newSettings.systemAudioMuted || settings.systemAudioEnabled != newSettings.systemAudioEnabled {
+            systemInputRevision &+= 1
+            systemBuffer.clear()
+            currentSystemPeak = 0
+        }
         settings = newSettings
         if !wasStreaming && newSettings.isStreaming {
             streamStartUptimeNs = DispatchTime.now().uptimeNanoseconds
             emittedStreamChunks = 0
-            systemBuffer.clear()
-            micBuffer.clear()
         } else if wasStreaming && !newSettings.isStreaming {
             streamStartUptimeNs = 0
             emittedStreamChunks = 0
@@ -156,15 +171,20 @@ public final class AudioMixer: @unchecked Sendable {
         currentSystemPeak = 0
         currentMicPeak = 0
         currentMasterPeak = 0
+        lastPublishedLevels = nil
+        lastMeterUpdateNs = 0
         streamStartUptimeNs = 0
         emittedStreamChunks = 0
         lock.unlock()
     }
 
     public func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
-        guard let stereo = Self.extractStereoFloat32(from: sampleBuffer) else { return }
+        let revision = lock.withLock { settings.systemAudioEnabled && !settings.systemAudioMuted ? systemInputRevision : nil }
+        guard let revision, let stereo = Self.extractStereoFloat32(from: sampleBuffer) else { return }
         lock.lock()
-        let effectiveGain = (settings.systemAudioEnabled && !settings.systemAudioMuted) ? settings.systemAudioVolume : 0
+        defer { lock.unlock() }
+        guard revision == systemInputRevision else { return }
+        let effectiveGain = settings.systemAudioVolume
         var peak: Float = 0
         for sample in stereo {
             let v = abs(sample * effectiveGain)
@@ -172,16 +192,16 @@ public final class AudioMixer: @unchecked Sendable {
         }
         currentSystemPeak = max(peak, currentSystemPeak * 0.7)
 
-        if settings.systemAudioEnabled {
-            systemBuffer.push(stereo)
-        }
-        lock.unlock()
+        systemBuffer.push(stereo)
     }
 
     public func appendMicAudio(_ sampleBuffer: CMSampleBuffer) {
-        guard let stereo = Self.extractStereoFloat32(from: sampleBuffer) else { return }
+        let revision = lock.withLock { settings.micAudioEnabled && !settings.micAudioMuted ? micInputRevision : nil }
+        guard let revision, let stereo = Self.extractStereoFloat32(from: sampleBuffer) else { return }
         lock.lock()
-        let effectiveGain = (settings.micAudioEnabled && !settings.micAudioMuted) ? settings.micAudioVolume : 0
+        defer { lock.unlock() }
+        guard revision == micInputRevision else { return }
+        let effectiveGain = settings.micAudioVolume
         var peak: Float = 0
         for sample in stereo {
             let v = abs(sample * effectiveGain)
@@ -189,10 +209,7 @@ public final class AudioMixer: @unchecked Sendable {
         }
         currentMicPeak = max(peak, currentMicPeak * 0.7)
 
-        if settings.micAudioEnabled {
-            micBuffer.push(stereo)
-        }
-        lock.unlock()
+        micBuffer.push(stereo)
     }
 
     private func mixTick() {
@@ -201,6 +218,8 @@ public final class AudioMixer: @unchecked Sendable {
 
         lock.lock()
         let cfg = settings
+        let micRevision = micInputRevision
+        let systemRevision = systemInputRevision
         let chunksToEmit: Int
         if cfg.isStreaming {
             if streamStartUptimeNs == 0 {
@@ -233,6 +252,16 @@ public final class AudioMixer: @unchecked Sendable {
 
         for _ in 0..<chunksToEmit {
             lock.lock()
+            guard micInputRevision == micRevision && systemInputRevision == systemRevision else {
+                lock.unlock()
+                return
+            }
+            if processedMicRevision != micRevision {
+                micDelayLine.clear()
+                lastMicDelayMs = 0
+                micGateGain = 1
+                processedMicRevision = micRevision
+            }
             let sysChunk = systemBuffer.pop(count: sampleCount)
             let micChunk = micBuffer.pop(count: sampleCount)
             currentSystemPeak *= 0.85
@@ -255,16 +284,21 @@ public final class AudioMixer: @unchecked Sendable {
             lock.unlock()
 
             // Only emit PCM to FFmpeg when actively streaming
-            if cfg.isStreaming {
+            if cfg.isStreaming && lock.withLock({ micRevision == micInputRevision && systemRevision == systemInputRevision }) {
                 onMixedPCMFrame?(pcmData)
             }
         }
 
-        onLevelsUpdated?(AudioLevels(
-            systemPeak: latestSysPeak,
-            micPeak: latestMicPeak,
-            masterPeak: latestMasterPeak
-        ))
+        guard nowNs - lastMeterUpdateNs >= 50_000_000 else { return }
+        let levels = AudioLevels(
+            systemPeak: latestSysPeak < 0.0001 ? 0 : latestSysPeak,
+            micPeak: latestMicPeak < 0.0001 ? 0 : latestMicPeak,
+            masterPeak: latestMasterPeak < 0.0001 ? 0 : latestMasterPeak
+        )
+        guard levels != lastPublishedLevels else { return }
+        lastMeterUpdateNs = nowNs
+        lastPublishedLevels = levels
+        onLevelsUpdated?(levels)
     }
 
     private func applyMicProcessing(_ samples: [Float], delayMs: Int, gateThreshold: Float) -> [Float] {
@@ -444,6 +478,8 @@ public final class AudioMixer: @unchecked Sendable {
             blockBufferOut: &blockBuffer
         )
         guard status == noErr else { return nil }
+        // The buffers may refer to a separately aligned copy owned by this block.
+        defer { withExtendedLifetime(blockBuffer) {} }
 
         let audioBuffers = UnsafeMutableAudioBufferListPointer(ablPtr)
         guard !audioBuffers.isEmpty else { return nil }

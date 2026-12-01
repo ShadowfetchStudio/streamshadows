@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct LevelMeterView: View {
-    let level: Float
+    @ObservedObject var meters: DisplayValue<AudioLevels>
+    let peak: KeyPath<AudioLevels, Float>
     let isMuted: Bool
 
     var body: some View {
@@ -10,7 +11,7 @@ struct LevelMeterView: View {
                 Capsule()
                     .fill(Color.white.opacity(0.08))
 
-                let clamped = isMuted ? 0 : CGFloat(min(max(level, 0), 1))
+                let clamped = isMuted ? 0 : CGFloat(min(max(meters.value[keyPath: peak], 0), 1))
                 Capsule()
                     .fill(
                         LinearGradient(

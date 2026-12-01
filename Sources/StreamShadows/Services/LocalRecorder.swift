@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 
 public enum LocalRecorderError: LocalizedError, Sendable {
+    case alreadyRecording
     case ffmpegNotFound
     case directoryCreationFailed(String)
     case insufficientDiskSpace(String)
@@ -9,6 +10,8 @@ public enum LocalRecorderError: LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
+        case .alreadyRecording:
+            return "A recording is already active or finishing."
         case .ffmpegNotFound:
             return "FFmpeg was not found. Install FFmpeg (e.g. `brew install ffmpeg`) or set its path in the Output tab."
         case .directoryCreationFailed(let msg):
@@ -29,6 +32,7 @@ public final class LocalRecorder: @unchecked Sendable {
     public static let minimumFreeDiskBytes: Int64 = 150 * 1024 * 1024 // 150 MB
 
     private let lock = NSLock()
+    private let lifecycle = NSLock()
     private let finalization = DispatchGroup()
     private var process: Process?
     private var inputHandle: FileHandle?
@@ -43,7 +47,8 @@ public final class LocalRecorder: @unchecked Sendable {
 
     private var pendingVideoFrames: Int = 0
     private var pendingAudioFrames: Int = 0
-    public private(set) var droppedVideoFrames: Int = 0
+    private var droppedFrames = 0
+    public var droppedVideoFrames: Int { lock.withLock { droppedFrames } }
 
     private let writer = DispatchQueue(label: "com.shadowfetch.streamshadows.recorder.input", qos: .userInitiated)
 
@@ -69,7 +74,13 @@ public final class LocalRecorder: @unchecked Sendable {
 
     public static func availableDiskSpaceBytes(for directory: URL) -> Int64? {
         let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage
+        if let available = values?.volumeAvailableCapacityForImportantUsage, available > 0 {
+            return available
+        }
+        // Some volumes cannot report purgeable capacity. Check actual free space.
+        var info = statvfs()
+        guard statvfs(directory.path, &info) == 0 else { return values?.volumeAvailableCapacityForImportantUsage }
+        return Int64(info.f_bavail) * Int64(info.f_frsize)
     }
 
     public static func formatByteCount(_ bytes: Int64) -> String {
@@ -155,6 +166,17 @@ public final class LocalRecorder: @unchecked Sendable {
         customFFmpegPath: String = "",
         highQuality: Bool = false
     ) throws -> URL {
+        try lifecycle.withLock {
+            guard lock.withLock({ process == nil }) else { throw LocalRecorderError.alreadyRecording }
+            try launch(outputURL: outputURL, format: format, preset: preset, encoder: encoder,
+                       customFFmpegPath: customFFmpegPath, highQuality: highQuality)
+        }
+        onLogLine?("Recording started → \(outputURL.path)")
+        return outputURL
+    }
+
+    private func launch(outputURL: URL, format: RecordingFormat, preset: VideoQualityPreset,
+                        encoder: VideoEncoderPreference, customFFmpegPath: String, highQuality: Bool) throws {
         guard let ffmpegPath = RTMPStreamer.detectFFmpegPath(customPath: customFFmpegPath) else {
             throw LocalRecorderError.ffmpegNotFound
         }
@@ -202,12 +224,16 @@ public final class LocalRecorder: @unchecked Sendable {
             self.lastErrorLine = nil
             self.pendingVideoFrames = 0
             self.pendingAudioFrames = 0
-            self.droppedVideoFrames = 0
+            self.droppedFrames = 0
         }
 
         stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let chunk = String(data: data, encoding: .utf8) else { return }
             let lines = chunk
                 .replacingOccurrences(of: "\r", with: "\n")
                 .split(separator: "\n", omittingEmptySubsequences: true)
@@ -233,8 +259,6 @@ public final class LocalRecorder: @unchecked Sendable {
                 self.isStopping = true
                 return self.lastErrorLine
             }
-            self.cleanupInput()
-
             let manager = FileManager.default
             let size = (try? staging.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             var finalURL: URL?
@@ -256,6 +280,7 @@ public final class LocalRecorder: @unchecked Sendable {
                 try? manager.removeItem(at: staging)
                 errorMessage = detail.map { "Recording failed: \($0)" } ?? "Recording stopped before any media was written."
             }
+            self.cleanupInput()
             self.onFinished?(finalURL, code, errorMessage)
         }
 
@@ -267,8 +292,6 @@ public final class LocalRecorder: @unchecked Sendable {
             throw LocalRecorderError.processFailedToStart(error.localizedDescription)
         }
 
-        onLogLine?("Recording started → \(outputURL.path)")
-
         let handle = input.fileHandleForWriting
         lock.withLock {
             guard self.process === proc, !isStopping else { return }
@@ -277,7 +300,6 @@ public final class LocalRecorder: @unchecked Sendable {
                 Self.writeData(TimestampedCapture.header(preset: preset), to: handle.fileDescriptor)
             }
         }
-        return outputURL
     }
 
     private enum Packet: Sendable {
@@ -295,7 +317,7 @@ public final class LocalRecorder: @unchecked Sendable {
             switch packet {
             case .video(let buffer):
                 guard !isStopping, !isPaused, inputHandle != nil, pendingVideoFrames < Self.maxPendingVideoFrames else {
-                    if !isStopping && !isPaused && inputHandle != nil { droppedVideoFrames += 1 }
+                    if !isStopping && !isPaused && inputHandle != nil { droppedFrames += 1 }
                     buffer.recycle()
                     return
                 }
@@ -341,14 +363,21 @@ public final class LocalRecorder: @unchecked Sendable {
     }
 
     public func stop() {
-        let proc = lock.withLock {
-            isStopping = true
-            isPaused = false
-            closeInputLocked()
-            return process
+        _ = requestStop()
+    }
+
+    private func requestStop() -> Process? {
+        let (proc, shouldStop) = lifecycle.withLock {
+            lock.withLock {
+                let shouldStop = !isStopping
+                isStopping = true
+                isPaused = false
+                closeInputLocked()
+                return (process, shouldStop)
+            }
         }
 
-        if let proc, proc.isRunning {
+        if shouldStop, let proc, proc.isRunning {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4.0) {
                 if proc.isRunning {
                     proc.terminate()
@@ -359,15 +388,13 @@ public final class LocalRecorder: @unchecked Sendable {
                     kill(proc.processIdentifier, SIGKILL)
                 }
             }
-        } else {
-            cleanupInput()
         }
+        return proc
     }
 
     /// Keep the app alive until the child exits and recording finalization has finished.
     public func stopAndWait(timeout: TimeInterval = 3) {
-        let proc = lock.withLock { process }
-        stop()
+        let proc = requestStop()
         if finalization.wait(timeout: .now() + timeout) == .timedOut, let proc, proc.isRunning {
             kill(proc.processIdentifier, SIGKILL)
             _ = finalization.wait(timeout: .now() + 1)

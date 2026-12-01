@@ -1,5 +1,6 @@
 import XCTest
 import Security
+import Combine
 @testable import StreamShadows
 
 private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
@@ -58,6 +59,9 @@ final class WorkflowTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(650))
         XCTAssertEqual(keys.loadStreamKey(for: .x), "test-key")
         XCTAssertNil(StreamDestinationConfig.setupIssue(in: vm.destinations))
+        vm.hasCameraPermission = true
+        vm.selectedCameraID = "fixture"
+        vm.captured = CaptureReadiness(cameraID: "fixture", hasCameraFrame: true)
         vm.updateDestination(StreamDestinationConfig(platform: .twitch, isEnabled: true))
         XCTAssertTrue(vm.streamSetupIssue?.contains("Twitch") == true)
     }
@@ -78,6 +82,9 @@ final class WorkflowTests: XCTestCase {
         defaults.set(true, forKey: "recordingCountdownEnabled")
         defaults.set(folder.path, forKey: "recordingDirectoryPath")
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        vm.hasScreenPermission = true
+        vm.selectedDisplayID = 1
+        vm.captured = CaptureReadiness(displayID: 1, hasScreenFrame: true)
         vm.updateDestination(StreamDestinationConfig(platform: .youtube, isEnabled: true,
                              ingestURL: "rtmp://127.0.0.1/live", streamKey: "local-test"))
         vm.startRecording()
@@ -115,6 +122,9 @@ final class WorkflowTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("/usr/bin/true", forKey: "customFFmpegPath")
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        vm.hasScreenPermission = true
+        vm.selectedDisplayID = 1
+        vm.captured = CaptureReadiness(displayID: 1, hasScreenFrame: true)
         vm.updateDestination(StreamDestinationConfig(platform: .youtube, isEnabled: true,
                              ingestURL: "rtmp://127.0.0.1/live", streamKey: "test"))
         vm.startStream()
@@ -125,6 +135,167 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(vm.streamState, .reconnecting(attempt: 1, maxAttempts: 5))
         vm.stopStream()
         XCTAssertEqual(vm.streamState, .idle)
+    }
+
+    func testFullscreenGameWindowEligibility() {
+        let game = CGSize(width: 1920, height: 1080)
+        XCTAssertTrue(CaptureManager.eligibleWindow(layer: 0, size: game, regularApp: false))
+        XCTAssertTrue(CaptureManager.eligibleWindow(layer: 25, size: game, regularApp: true))
+        XCTAssertFalse(CaptureManager.eligibleWindow(layer: 25, size: game, regularApp: false))
+        XCTAssertFalse(CaptureManager.eligibleWindow(layer: -1, size: game, regularApp: true))
+        XCTAssertFalse(CaptureManager.eligibleWindow(layer: 25, size: CGSize(width: 100, height: 50), regularApp: true))
+    }
+
+    @MainActor
+    func testSingleWindowCaptureRequiresAnUnambiguousSelectedWindow() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("window", forKey: "screenTargetMode")
+        let keys = TestKeys()
+        let vm = StreamViewModel(defaults: defaults, keychain: keys)
+        func window(_ id: CGWindowID, _ pid: pid_t, _ bundle: String, _ title: String) -> WindowOption {
+            WindowOption(id: id, bundleIdentifier: bundle, processID: pid, appName: bundle,
+                         title: title, width: 1280, height: 720)
+        }
+        vm.hasScreenPermission = true
+        let game = window(7, 101, "test.game", "Battle")
+        let chat = window(8, 102, "test.chat", "Battle")
+        vm.updateDiscoveredWindows([chat, game])
+        XCTAssertNil(vm.selectedWindow)
+        XCTAssertNotNil(vm.captureSetupIssue)
+        XCTAssertFalse(vm.canStartRecording)
+        vm.selectWindow(game.id)
+        XCTAssertEqual(vm.selectedWindow, game)
+
+        let renamed = window(7, 101, "test.game", "Fullscreen")
+        vm.updateDiscoveredWindows([renamed, chat])
+        XCTAssertEqual(vm.selectedWindow, renamed)
+        let replacement = window(9, 101, "test.game", "Fullscreen")
+        vm.updateDiscoveredWindows([replacement, chat])
+        XCTAssertEqual(vm.selectedWindow, replacement)
+        vm.updateDiscoveredWindows([renamed, window(10, 101, "test.game", "Fullscreen")])
+        XCTAssertNil(vm.selectedWindow)
+        vm.updateDiscoveredWindows([game, chat])
+        vm.selectWindow(game.id)
+
+        let reusedID = window(7, 102, "test.chat", "Battle")
+        vm.updateDiscoveredWindows([chat, reusedID])
+        vm.updateDiscoveredWindows([chat, reusedID])
+        XCTAssertNil(vm.selectedWindow)
+        XCTAssertNotNil(vm.captureSetupIssue)
+
+        let restored = StreamViewModel(defaults: defaults, keychain: keys)
+        restored.hasScreenPermission = true
+        let relaunchedGame = window(11, 103, "test.game", "Battle")
+        let duplicate = window(12, 103, "test.game", "Battle")
+        restored.updateDiscoveredWindows([chat, relaunchedGame, duplicate])
+        XCTAssertNil(restored.selectedWindow)
+        restored.updateDiscoveredWindows([chat, relaunchedGame])
+        XCTAssertEqual(restored.selectedWindow, relaunchedGame)
+        XCTAssertNotNil(restored.captureSetupIssue, "Capture is unavailable until the selected window is attached")
+        restored.updateDiscoveredWindows([window(11, 104, "test.game", "Battle")])
+        XCTAssertNil(restored.selectedWindow, "A new process cannot inherit a live selection")
+    }
+
+    @MainActor
+    func testExplicitDisplaySurvivesRestartReorderingAndReusedDisplayNumber() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let main = DisplayOption(persistentID: "main", id: 1, name: "Monitor", width: 1920, height: 1080)
+        var game = DisplayOption(persistentID: "game", id: 2, name: "Monitor", width: 1920, height: 1080)
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        vm.updateDiscoveredDisplays([main, game])
+        vm.selectDisplay(game.id)
+        let reopened = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        reopened.updateDiscoveredDisplays([main, game])
+        XCTAssertEqual(reopened.selectedDisplayID, 2)
+        game.persistentID = "different"
+        reopened.updateDiscoveredDisplays([game, main])
+        XCTAssertNil(reopened.selectedDisplayID)
+        let reconnected = DisplayOption(persistentID: "game", id: 3, name: "Monitor", width: 1920, height: 1080)
+        reopened.updateDiscoveredDisplays([main, reconnected])
+        XCTAssertEqual(reopened.selectedDisplayID, 3)
+    }
+
+    @MainActor
+    func testOutputWaitsForUsablePrimarySourceAndDoesNotSwitchLiveDisplays() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("/usr/bin/true", forKey: "customFFmpegPath")
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        vm.updateDestination(StreamDestinationConfig(platform: .youtube, isEnabled: true,
+                             ingestURL: "rtmp://127.0.0.1/live", streamKey: "local-test"))
+        XCTAssertFalse(vm.canStartStream)
+        XCTAssertFalse(vm.canStartRecording)
+        vm.hasScreenPermission = true
+        let primary = DisplayOption(id: 1, name: "Game", width: 1920, height: 1080)
+        let secondary = DisplayOption(id: 2, name: "Other", width: 1920, height: 1080)
+        vm.updateDiscoveredDisplays([primary, secondary])
+        vm.captured.displayID = primary.id
+        XCTAssertFalse(vm.canStartStream, "A configured display can still be waiting for frames")
+        vm.captured.hasScreenFrame = true
+        XCTAssertTrue(vm.canStartStream)
+        vm.sourceMode = .screenWithCameraPiP
+        XCTAssertTrue(vm.canStartRecording, "The screen can continue without its camera overlay")
+        vm.streamState = .starting
+        vm.updateDiscoveredDisplays([secondary])
+        vm.updateDiscoveredDisplays([secondary])
+        XCTAssertNil(vm.selectedDisplayID)
+        XCTAssertFalse(vm.canStartRecording)
+        vm.streamState = .idle
+        vm.sourceMode = .cameraOnly
+        XCTAssertTrue(vm.captureSetupIssue?.contains("Grant Camera") == true)
+        vm.startRecording()
+        guard case .error = vm.recordingState else { return XCTFail("Denied camera permission should explain the recording failure") }
+        vm.hasCameraPermission = true
+        XCTAssertTrue(vm.captureSetupIssue?.contains("Connect a camera") == true)
+        vm.selectedCameraID = "camera"
+        vm.captured.cameraID = "camera"
+        XCTAssertFalse(vm.canStartStream)
+        vm.captured.hasCameraFrame = true
+        XCTAssertTrue(vm.canStartRecording)
+        vm.selectedCameraID = "replacement"
+        XCTAssertFalse(vm.canStartStream, "The previous device's frame cannot ready a new selection")
+    }
+
+    @MainActor
+    func testScreenTargetPickerPublishesAfterViewUpdateAndSkipsDuplicates() async throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        var values: [ScreenCaptureTargetMode] = []
+        let subscription = vm.$screenTargetMode.dropFirst().sink { values.append($0) }
+        vm.selectScreenTargetMode(.window)
+        vm.selectScreenTargetMode(.window)
+        vm.selectScreenTargetMode(.display)
+        XCTAssertTrue(values.isEmpty)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        withExtendedLifetime(subscription) { XCTAssertEqual(values, [.window, .display]) }
+    }
+
+    @MainActor
+    func testRealtimeDisplayDoesNotInvalidateBroadcastMenus() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        var changes = 0
+        let subscription = vm.objectWillChange.sink { changes += 1 }
+        withExtendedLifetime(subscription) {
+            for _ in 0..<120 {
+                vm.previewDisplay.value = nil
+                vm.meterDisplay.value = AudioLevels(micPeak: 0.5)
+            }
+            XCTAssertEqual(changes, 0)
+            vm.streamState = .starting
+            XCTAssertEqual(changes, 1, "Commands still update when broadcast state changes")
+        }
     }
 
     func testMultistreamRecoveryCanBeDisabled() {

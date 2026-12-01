@@ -276,6 +276,7 @@ public enum VideoEncoderPreference: String, CaseIterable, Identifiable, Codable,
 }
 
 public struct DisplayOption: Identifiable, Hashable, Sendable {
+    public var persistentID: String? = nil
     public let id: CGDirectDisplayID
     public let name: String
     public let width: Int
@@ -288,10 +289,21 @@ public struct DisplayOption: Identifiable, Hashable, Sendable {
 
 public struct WindowOption: Identifiable, Hashable, Sendable {
     public let id: CGWindowID
+    public let bundleIdentifier: String?
+    public let processID: pid_t
     public let appName: String
     public let title: String
     public let width: Int
     public let height: Int
+
+    func identifies(_ other: WindowOption?) -> Bool {
+        guard let other else { return false }
+        return id == other.id && processID == other.processID && bundleIdentifier == other.bundleIdentifier
+    }
+
+    var pickerLabel: String {
+        "\(displayLabel) · \(width)×\(height)"
+    }
 
     public var displayLabel: String {
         if title.isEmpty || title == appName {

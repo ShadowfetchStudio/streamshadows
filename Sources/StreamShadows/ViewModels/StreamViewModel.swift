@@ -12,7 +12,10 @@ public final class StreamViewModel: ObservableObject {
     @Published public var selectedDisplayID: CGDirectDisplayID?
 
     @Published public var windows: [WindowOption] = []
-    @Published public var selectedWindowID: CGWindowID?
+    @Published public private(set) var selectedWindow: WindowOption?
+    public var selectedWindowID: CGWindowID? { selectedWindow?.id }
+    @Published var captured = CaptureReadiness()
+    private var canRestoreWindow = true
 
     @Published public var cameras: [CaptureDeviceOption] = []
     @Published public var selectedCameraID: String?
@@ -131,7 +134,7 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
-    @Published public var audioLevels = AudioLevels()
+    let meterDisplay = DisplayValue(AudioLevels())
 
     // MARK: - Destinations
     @Published public var destinations: [StreamDestinationConfig] = []
@@ -186,12 +189,13 @@ public final class StreamViewModel: ObservableObject {
 
     // MARK: - Live State
     @Published public var streamState: StreamState = .idle
-    @Published public var previewImage: CGImage?
+    let previewDisplay = DisplayValue<CGImage?>(nil)
     @Published public private(set) var failedDestinations: Set<StreamingPlatform> = []
     @Published public var telemetry = StreamTelemetry()
     @Published public var elapsedTimeText: String = "00:00:00"
     @Published public var logs: [String] = []
     @Published public var statusBanner: String?
+    private var screenCaptureNotice: String?
 
     // MARK: - Services
     private let captureManager = CaptureManager()
@@ -205,6 +209,7 @@ public final class StreamViewModel: ObservableObject {
 
     private var uptimeTimer: Timer?
     private var recordingTimer: Timer?
+    private var readingRecordingFileSize = false
     private var recordingAccumulatedSeconds: TimeInterval = 0
     private var recordingSegmentStartDate: Date?
     private var countdownTask: Task<Void, Never>?
@@ -217,11 +222,13 @@ public final class StreamViewModel: ObservableObject {
     private var restoringPreferences = true
     private var pendingKeyWrites: Set<StreamingPlatform> = []
     private var isBootstrapped = false
-    private var isPreviewWindowHidden = false
+    private var isPreviewWindowHidden = true
     private var isRequestingMicPermission = false
     private var hasAutoPromptedMic = false
     private var isRequestingCameraPermission = false
     private var hasAutoPromptedCamera = false
+    private var spaceObserver: NSObjectProtocol?
+    private var spaceRefreshTask: Task<Void, Never>?
     private var notificationObservers: [NSObjectProtocol] = []
     private var destinationSaveTasks: [StreamingPlatform: Task<Void, Never>] = [:]
 
@@ -244,9 +251,36 @@ public final class StreamViewModel: ObservableObject {
         destinations.filter { $0.isReadyToStream }
     }
 
+    public var captureSetupIssue: String? {
+        if sourceMode == .cameraOnly {
+            guard hasCameraPermission else { return "Grant Camera access in Sources to use Camera Only." }
+            guard let selectedCameraID else { return "Connect a camera and select it in Sources." }
+            guard captured.cameraID == selectedCameraID, captured.hasCameraFrame else {
+                return "Waiting for video from the selected camera."
+            }
+        } else {
+            // The screen is the primary image in Screen + Cam. An unavailable
+            // overlay should not interrupt an otherwise usable screen broadcast.
+            guard hasScreenPermission else { return "Grant Screen Recording access in Sources to capture your screen." }
+            switch screenTargetMode {
+            case .display:
+                guard let selectedDisplayID else { return "Choose a connected display in Sources to capture." }
+                guard captured.displayID == selectedDisplayID, captured.hasScreenFrame else {
+                    return "Waiting for video from the selected display."
+                }
+            case .window:
+                guard let selectedWindow else { return "Choose a window in Sources to capture." }
+                guard selectedWindow.identifies(captured.window), captured.hasScreenFrame else {
+                    return "Waiting for the selected window. If it closed, refresh Sources and select it again."
+                }
+            }
+        }
+        return nil
+    }
+
     public var streamSetupIssue: String? {
         if detectedFFmpegPath == nil { return RTMPStreamerError.ffmpegNotFound.localizedDescription }
-        return StreamDestinationConfig.setupIssue(in: destinations)
+        return captureSetupIssue ?? StreamDestinationConfig.setupIssue(in: destinations)
     }
 
     public var canStartStream: Bool {
@@ -254,7 +288,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public var canStartRecording: Bool {
-        !recordingState.isActive && detectedFFmpegPath != nil
+        !recordingState.isActive && detectedFFmpegPath != nil && captureSetupIssue == nil
     }
 
     public var isEncodingActive: Bool {
@@ -271,11 +305,23 @@ public final class StreamViewModel: ObservableObject {
         guard !isBootstrapped else { return }
         isBootstrapped = true
 
-        displays = CaptureManager.listConnectedDisplays()
-        if selectedDisplayID == nil || !displays.contains(where: { $0.id == selectedDisplayID }) {
-            selectedDisplayID = displays.first?.id
-        }
+        updateDiscoveredDisplays(CaptureManager.listConnectedDisplays())
 
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.spaceRefreshTask?.cancel()
+                self.spaceRefreshTask = Task {
+                    // Wait until macOS finishes animating the transition and publishes the new window.
+                    try? await Task.sleep(for: .milliseconds(650))
+                    guard !Task.isCancelled, self.sourceMode.usesScreen,
+                          self.screenTargetMode == .window, self.hasScreenPermission else { return }
+                    await self.refreshScreenSources()
+                }
+            }
+        }
         let nc = NotificationCenter.default
         notificationObservers.append(
             nc.addObserver(
@@ -284,7 +330,7 @@ public final class StreamViewModel: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
-                    await self?.refreshAllDevices()
+                    await self?.refreshScreenSources()
                 }
             }
         )
@@ -297,39 +343,14 @@ public final class StreamViewModel: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    self.isPreviewWindowHidden = false
-                    self.updateCompositorConfig()
                     let hadScreen = self.hasScreenPermission
                     self.refreshPermissionStatus()
                     if !hadScreen && self.hasScreenPermission {
                         await self.refreshAllDevices()
-                        await self.reconfigureScreenCapture()
                     }
                 }
             }
         )
-
-        // Idle GPU/battery pause when minimized or hidden
-        for hideName in [NSWindow.didMiniaturizeNotification, NSApplication.didHideNotification] {
-            notificationObservers.append(
-                nc.addObserver(forName: hideName, object: nil, queue: .main) { [weak self] _ in
-                    Task { @MainActor in
-                        self?.isPreviewWindowHidden = true
-                        self?.updateCompositorConfig()
-                    }
-                }
-            )
-        }
-        for showName in [NSWindow.didDeminiaturizeNotification, NSApplication.didUnhideNotification] {
-            notificationObservers.append(
-                nc.addObserver(forName: showName, object: nil, queue: .main) { [weak self] _ in
-                    Task { @MainActor in
-                        self?.isPreviewWindowHidden = false
-                        self?.updateCompositorConfig()
-                    }
-                }
-            )
-        }
 
         // Hot-plug camera & microphone detection
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
@@ -360,11 +381,23 @@ public final class StreamViewModel: ObservableObject {
         await reconfigureCaptureSources()
     }
 
+    func setPreviewWindowVisible(_ visible: Bool) {
+        let hidden = !visible
+        guard isPreviewWindowHidden != hidden else { return }
+        isPreviewWindowHidden = hidden
+        updateCompositorConfig()
+    }
+
     /// Synchronously flushes pending Keychain saves and gracefully finalizes active recordings before app termination.
     public func shutdownSynchronously() {
         countdownTask?.cancel()
         reconnectTask?.cancel()
         flushPendingDestinationSaves()
+        spaceRefreshTask?.cancel()
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
+        }
         for observer in notificationObservers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -423,7 +456,6 @@ public final class StreamViewModel: ObservableObject {
         Task {
             try? await Task.sleep(for: .milliseconds(500))
             await refreshAllDevices()
-            await reconfigureScreenCapture()
         }
     }
 
@@ -436,7 +468,7 @@ public final class StreamViewModel: ObservableObject {
             let granted = await CaptureManager.requestCameraAccess()
             hasCameraPermission = granted
             if granted {
-                cameras = captureManager.listCameras()
+                cameras = await Task.detached(priority: .userInitiated) { [captureManager] in captureManager.listCameras() }.value
                 chooseAvailableCamera()
                 reconfigureCameraCapture()
             }
@@ -452,7 +484,7 @@ public final class StreamViewModel: ObservableObject {
             let granted = await CaptureManager.requestMicrophoneAccess()
             hasMicPermission = granted
             if granted {
-                microphones = captureManager.listMicrophones()
+                microphones = await Task.detached(priority: .userInitiated) { [captureManager] in captureManager.listMicrophones() }.value
                 chooseAvailableMicrophone()
                 reconfigureMicCapture()
             }
@@ -465,41 +497,126 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
+    private var refreshingDevices = false
+    private var refreshRequested = false
+
     public func refreshAllDevices() async {
+        refreshRequested = true
+        guard !refreshingDevices else { return }
+        refreshingDevices = true
+        defer { refreshingDevices = false }
+        while refreshRequested {
+            refreshRequested = false
+            await refreshDeviceList()
+        }
+    }
+
+    private func refreshDeviceList() async {
         refreshPermissionStatus()
-        cameras = captureManager.listCameras()
+        cameras = await Task.detached(priority: .userInitiated) { [captureManager] in captureManager.listCameras() }.value
         chooseAvailableCamera()
 
-        microphones = captureManager.listMicrophones()
+        microphones = await Task.detached(priority: .userInitiated) { [captureManager] in captureManager.listMicrophones() }.value
         chooseAvailableMicrophone()
 
-        let physicalDisplays = CaptureManager.listConnectedDisplays()
-        if !physicalDisplays.isEmpty {
-            displays = physicalDisplays
-            if selectedDisplayID == nil || !physicalDisplays.contains(where: { $0.id == selectedDisplayID }) {
-                selectedDisplayID = physicalDisplays.first?.id
-            }
+        await refreshScreenSources()
+    }
+
+    @Published public private(set) var refreshingScreenSources = false
+    private var screenRefreshRequested = false
+    public func refreshScreenSources() async {
+        screenRefreshRequested = true
+        guard !refreshingScreenSources else { return }
+        refreshingScreenSources = true
+        defer { refreshingScreenSources = false }
+        while screenRefreshRequested {
+            screenRefreshRequested = false
+            await discoverScreenSources()
         }
+    }
+
+    private func discoverScreenSources() async {
+        let physicalDisplays = CaptureManager.listConnectedDisplays()
 
         do {
             let foundDisplays = try await captureManager.refreshDisplays()
-            if !foundDisplays.isEmpty {
-                displays = foundDisplays
-                if selectedDisplayID == nil || !foundDisplays.contains(where: { $0.id == selectedDisplayID }) {
-                    selectedDisplayID = foundDisplays.first?.id
-                }
-            }
-            windows = captureManager.listShareableWindows()
-            if selectedWindowID == nil || !windows.contains(where: { $0.id == selectedWindowID }) {
-                selectedWindowID = windows.first?.id
-            }
+            updateDiscoveredDisplays(foundDisplays.isEmpty ? physicalDisplays : foundDisplays)
+            updateDiscoveredWindows(captureManager.listShareableWindows())
             hasScreenPermission = CaptureManager.hasScreenCapturePermission()
         } catch {
-            appendLog("Display refresh notice: \(error.localizedDescription)")
+            updateDiscoveredDisplays(physicalDisplays)
+            let message = "Could not refresh capture sources: \(error.localizedDescription)"
+            appendLog(message)
+            showScreenCaptureNotice(message)
+            return
+        }
+
+        await reconfigureScreenCapture()
+    }
+
+    func updateDiscoveredDisplays(_ discovered: [DisplayOption]) {
+        displays = discovered
+        let preferred = defaults.string(forKey: "preferredDisplayUUID")
+        if let current = discovered.first(where: { $0.id == selectedDisplayID }),
+           preferred == nil || preferred == current.persistentID { return }
+        if isEncodingActive {
+            if selectedDisplayID != nil, sourceMode.usesScreen, screenTargetMode == .display {
+                showScreenCaptureNotice("The selected display disconnected. Choose a display in Sources to resume capture.")
+            }
+            selectedDisplayID = nil
+        } else if let preferred {
+            let matches = discovered.filter { $0.persistentID == preferred }
+            selectedDisplayID = matches.count == 1 ? matches[0].id : nil
+        } else {
+            selectedDisplayID = discovered.first?.id
+        }
+    }
+
+    func updateDiscoveredWindows(_ discovered: [WindowOption]) {
+        windows = discovered.sorted {
+            let order = $0.pickerLabel.localizedStandardCompare($1.pickerLabel)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+        if let previous = selectedWindow {
+            selectedWindow = discovered.first { previous.identifies($0) }
+            if selectedWindow == nil, !previous.title.isEmpty {
+                // Fullscreen transitions can replace the window within the same running game.
+                let replacements = discovered.filter {
+                    $0.processID == previous.processID && $0.bundleIdentifier == previous.bundleIdentifier &&
+                    $0.title == previous.title
+                }
+                if replacements.count == 1 {
+                    selectedWindow = replacements[0]
+                    appendLog("Reconnected to \(replacements[0].displayLabel) after its window changed.")
+                }
+            }
+            if selectedWindow == nil, sourceMode.usesScreen, screenTargetMode == .window {
+                showScreenCaptureNotice("The selected window closed or changed. Choose a window in Sources to resume capture.")
+            }
+            return
+        }
+
+        guard canRestoreWindow, !isEncodingActive,
+              let bundle = defaults.string(forKey: "preferredWindowBundle"),
+              let title = defaults.string(forKey: "preferredWindowTitle") else { return }
+        let matches = discovered.filter { $0.bundleIdentifier == bundle && $0.title == title }
+        if matches.count == 1 {
+            selectedWindow = matches[0]
+            canRestoreWindow = false
+        }
+    }
+
+    func selectScreenTargetMode(_ mode: ScreenCaptureTargetMode) {
+        // The segmented picker may call its setter during an AppKit update.
+        // Commit selections in order after that transaction completes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.screenTargetMode != mode else { return }
+            self.screenTargetMode = mode
         }
     }
 
     public func selectDisplay(_ id: CGDirectDisplayID?) {
+        defaults.set(displays.first(where: { $0.id == id })?.persistentID, forKey: "preferredDisplayUUID")
         guard selectedDisplayID != id else { return }
         selectedDisplayID = id
         Task { await reconfigureScreenCapture() }
@@ -507,7 +624,16 @@ public final class StreamViewModel: ObservableObject {
 
     public func selectWindow(_ id: CGWindowID?) {
         guard selectedWindowID != id else { return }
-        selectedWindowID = id
+        let chosen = windows.first { $0.id == id }
+        selectedWindow = chosen
+        canRestoreWindow = false
+        if let chosen, let bundle = chosen.bundleIdentifier, !bundle.isEmpty, !chosen.title.isEmpty {
+            defaults.set(bundle, forKey: "preferredWindowBundle")
+            defaults.set(chosen.title, forKey: "preferredWindowTitle")
+        } else {
+            defaults.removeObject(forKey: "preferredWindowBundle")
+            defaults.removeObject(forKey: "preferredWindowTitle")
+        }
         Task { await reconfigureScreenCapture() }
     }
 
@@ -570,7 +696,13 @@ public final class StreamViewModel: ObservableObject {
             do {
                 switch screenTargetMode {
                 case .display:
-                    guard let displayID = selectedDisplayID else { return }
+                    captured.window = nil
+                    guard let displayID = selectedDisplayID else {
+                        captured.displayID = nil
+                        await captureManager.stopScreenCapture()
+                        return
+                    }
+                    if captured.displayID != displayID { captured.hasScreenFrame = false }
                     try await captureManager.startScreenCapture(
                         displayID: displayID,
                         width: qualityPreset.width,
@@ -578,31 +710,44 @@ public final class StreamViewModel: ObservableObject {
                         fps: qualityPreset.fps,
                         excludeSelf: excludeSelfFromCapture
                     )
+                    captured.displayID = displayID
                 case .window:
-                    guard let winID = selectedWindowID else {
+                    captured.displayID = nil
+                    guard let window = selectedWindow else {
+                        captured.window = nil
                         await captureManager.stopScreenCapture()
                         return
                     }
+                    if !window.identifies(captured.window) { captured.hasScreenFrame = false }
                     try await captureManager.startWindowCapture(
-                        windowID: winID,
+                        window: window,
                         width: qualityPreset.width,
                         height: qualityPreset.height,
                         fps: qualityPreset.fps
                     )
+                    captured.window = window
                 }
                 hasScreenPermission = true
-                if detectedFFmpegPath != nil {
-                    statusBanner = nil
-                }
+                if let screenCaptureNotice, statusBanner == screenCaptureNotice { statusBanner = nil }
+                screenCaptureNotice = nil
             } catch {
+                captured.displayID = nil
+                captured.window = nil
                 appendLog("Screen capture error: \(error.localizedDescription)")
-                statusBanner = CaptureManager.hasScreenCapturePermission()
+                showScreenCaptureNotice(CaptureManager.hasScreenCapturePermission()
                     ? "Screen capture failed: \(error.localizedDescription)"
-                    : "Grant Screen Recording permission in System Settings to capture your screen."
+                    : "Grant Screen Recording permission in System Settings to capture your screen.")
             }
         } else {
+            captured.displayID = nil
+            captured.window = nil
             await captureManager.stopScreenCapture()
         }
+    }
+
+    private func showScreenCaptureNotice(_ message: String) {
+        screenCaptureNotice = message
+        statusBanner = message
     }
 
     private func reconfigureCameraCapture() {
@@ -610,21 +755,33 @@ public final class StreamViewModel: ObservableObject {
         if sourceMode.usesCamera, let camID = selectedCameraID {
             let status = CaptureManager.cameraAuthorizationStatus()
             if status == .notDetermined {
+                captured.cameraID = nil
+                captureManager.stopCameraCapture()
                 if !hasAutoPromptedCamera {
                     requestCameraPermission()
                 }
                 return
             }
             guard status == .authorized else {
+                captured.cameraID = nil
+                captureManager.stopCameraCapture()
                 statusBanner = "Grant Camera permission to use your webcam."
                 return
             }
             do {
+                if captured.cameraID != camID { captured.hasCameraFrame = false }
                 try captureManager.startCameraCapture(deviceID: camID)
+                captured.cameraID = camID
             } catch {
+                captured.cameraID = nil
+                statusBanner = "Camera capture failed: \(error.localizedDescription)"
                 appendLog("Camera error: \(error.localizedDescription)")
             }
         } else {
+            if sourceMode.usesCamera, captured.cameraID != nil {
+                statusBanner = "The selected camera disconnected. Choose a camera in Sources."
+            }
+            captured.cameraID = nil
             captureManager.stopCameraCapture()
         }
     }
@@ -803,7 +960,11 @@ public final class StreamViewModel: ObservableObject {
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delaySeconds))
             guard !Task.isCancelled, let self, !self.userRequestedStreamStop else { return }
-            self.launchStreamerProcess()
+            if let issue = self.captureSetupIssue {
+                self.scheduleReconnect(lastError: issue)
+            } else {
+                self.launchStreamerProcess()
+            }
         }
     }
 
@@ -822,6 +983,11 @@ public final class StreamViewModel: ObservableObject {
 
         guard detectedFFmpegPath != nil else {
             recordingState = .error(LocalRecorderError.ffmpegNotFound.localizedDescription)
+            return
+        }
+
+        if let issue = captureSetupIssue {
+            recordingState = .error(issue)
             return
         }
 
@@ -880,6 +1046,10 @@ public final class StreamViewModel: ObservableObject {
     }
 
     private func beginRecordingImmediately(to fileURL: URL) {
+        if let issue = captureSetupIssue {
+            recordingState = .error(issue)
+            return
+        }
         recordingElapsedText = "00:00:00"
         recordingFileSizeText = "0 MB"
         recordingAccumulatedSeconds = 0
@@ -995,8 +1165,15 @@ public final class StreamViewModel: ObservableObject {
     // MARK: - Private Wiring
 
     private func wireCallbacks() {
-        captureManager.onScreenVideoFrame = { [weak compositor] pixelBuffer in
-            compositor?.updateScreenFrame(pixelBuffer)
+        compositor.onFrameAvailabilityChanged = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.captured.hasScreenFrame = self.compositor.hasScreenFrame
+                self.captured.hasCameraFrame = self.compositor.hasCameraFrame
+            }
+        }
+        captureManager.onScreenVideoFrame = { [weak compositor] pixelBuffer, contentRect in
+            compositor?.updateScreenFrame(pixelBuffer, contentRect: contentRect)
         }
         captureManager.onCameraVideoFrame = { [weak compositor] pixelBuffer in
             compositor?.updateCameraFrame(pixelBuffer)
@@ -1018,7 +1195,7 @@ public final class StreamViewModel: ObservableObject {
         compositor.onPreviewFrame = { [weak self] cgImage in
             guard preview.offer(cgImage) else { return }
             Task { @MainActor in
-                self?.previewImage = preview.take()
+                self?.previewDisplay.value = preview.take()
             }
         }
         compositor.onEncodedVideoFrame = { [weak streamer, weak recorder] frameBuffer in
@@ -1035,7 +1212,9 @@ public final class StreamViewModel: ObservableObject {
         audioMixer.onLevelsUpdated = { [weak self] levels in
             guard meters.offer(levels) else { return }
             Task { @MainActor in
-                if let latest = meters.take() { self?.audioLevels = latest }
+                if let latest = meters.take(), let self, self.meterDisplay.value != latest {
+                    self.meterDisplay.value = latest
+                }
             }
         }
 
@@ -1105,7 +1284,7 @@ public final class StreamViewModel: ObservableObject {
                     self.appendLog(errorMessage)
                 } else {
                     self.recordingState = .idle
-                    if let savedURL, FileManager.default.fileExists(atPath: savedURL.path) {
+                    if let savedURL {
                         self.lastRecordingURL = savedURL
                         self.appendLog("Recording saved: \(savedURL.path)")
                     } else {
@@ -1170,10 +1349,17 @@ public final class StreamViewModel: ObservableObject {
                 let total = Int(self.recordingAccumulatedSeconds + segment)
                 self.recordingElapsedText = Self.formatDuration(total)
 
-                if let url = self.recorder.inProgressURL,
-                   let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-                   let size = attrs[.size] as? NSNumber {
-                    self.recordingFileSizeText = LocalRecorder.formatByteCount(size.int64Value)
+                // A removable or network recording volume can stall a metadata read.
+                // Leave the UI responsive and allow at most one outstanding query.
+                guard !self.readingRecordingFileSize, let url = self.recorder.inProgressURL else { return }
+                self.readingRecordingFileSize = true
+                let size = await Task.detached(priority: .utility) {
+                    try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                }.value
+                self.readingRecordingFileSize = false
+                if let size, self.recorder.inProgressURL == url,
+                   self.recordingState.isRecording || self.recordingState.isPaused {
+                    self.recordingFileSizeText = LocalRecorder.formatByteCount(Int64(size))
                 }
             }
         }
@@ -1315,6 +1501,22 @@ public final class StreamViewModel: ObservableObject {
     }
 }
 
+
+/// A configured session may not yet have delivered its first usable frame.
+struct CaptureReadiness {
+    var displayID: CGDirectDisplayID?
+    var window: WindowOption?
+    var cameraID: String?
+    var hasScreenFrame = false
+    var hasCameraFrame = false
+}
+
+/// Limit preview and meter redraws to the views that display those values.
+@MainActor
+final class DisplayValue<Value>: ObservableObject {
+    @Published var value: Value
+    init(_ value: Value) { self.value = value }
+}
 
 /// Coalesce a realtime producer's display updates while the main actor is busy.
 /// The first offer schedules delivery. Subsequent offers replace the pending value.

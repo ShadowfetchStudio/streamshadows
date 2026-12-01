@@ -115,11 +115,15 @@ struct ContentView: View {
                 .fixedSize()
                 .help(viewModel.recordingState.isActive
                       ? "Stop local recording (⌘⇧R)"
-                      : "Choose save location & record locally (⌘⇧R)")
+                      : viewModel.captureSetupIssue ?? "Choose save location & record locally (⌘⇧R)")
 
                 Button {
                     if !viewModel.streamState.isActive, let issue = viewModel.streamSetupIssue {
-                        inspectorTab = viewModel.detectedFFmpegPath == nil ? .output : .destinations
+                        if viewModel.detectedFFmpegPath == nil {
+                            inspectorTab = .output
+                        } else {
+                            inspectorTab = viewModel.captureSetupIssue == nil ? .destinations : .sources
+                        }
                         viewModel.statusBanner = issue
                     } else {
                         viewModel.toggleStream()
@@ -234,24 +238,8 @@ struct ContentView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.black)
 
-            if let cgImage = viewModel.previewImage {
-                Image(decorative: cgImage, scale: 1.0, orientation: .up)
-                    .resizable()
-                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "tv.and.mediabox")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.secondary)
-                    Text("Preview Ready")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    Text("Select a display, window, or camera on the right to begin.")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-            }
+            PreviewPicture(preview: viewModel.previewDisplay, setupIssue: viewModel.captureSetupIssue)
+                .background(PreviewWindowObserver(viewModel: viewModel))
 
             // Countdown overlay
             if case .countdown(let remaining, _) = viewModel.recordingState {
@@ -280,12 +268,15 @@ struct ContentView: View {
 
                     if viewModel.sourceMode.usesScreen && viewModel.screenTargetMode == .display && !viewModel.displays.isEmpty {
                         Picker("Screen", selection: Binding(
-                            get: { viewModel.selectedDisplayID ?? viewModel.displays.first?.id ?? 0 },
+                            get: { viewModel.selectedDisplayID },
                             set: { viewModel.selectDisplay($0) }
                         )) {
+                            if viewModel.selectedDisplayID == nil {
+                                Text("Choose a display…").tag(nil as CGDirectDisplayID?)
+                            }
                             ForEach(viewModel.displays) { display in
                                 Text("\(display.name) (\(display.resolutionLabel))")
-                                    .tag(display.id)
+                                    .tag(Optional(display.id))
                             }
                         }
                         .pickerStyle(.menu)
@@ -298,12 +289,13 @@ struct ContentView: View {
                         .help("Choose which screen to capture")
                     } else if viewModel.sourceMode.usesScreen && viewModel.screenTargetMode == .window && !viewModel.windows.isEmpty {
                         Picker("Window", selection: Binding(
-                            get: { viewModel.selectedWindowID ?? viewModel.windows.first?.id ?? 0 },
+                            get: { viewModel.selectedWindowID },
                             set: { viewModel.selectWindow($0) }
                         )) {
+                            Text("Choose a window…").tag(nil as CGWindowID?)
                             ForEach(viewModel.windows) { win in
-                                Text(win.displayLabel)
-                                    .tag(win.id)
+                                Text(win.pickerLabel)
+                                    .tag(Optional(win.id))
                             }
                         }
                         .pickerStyle(.menu)
@@ -362,5 +354,75 @@ struct ContentView: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill((isError ? Color.red : Color.orange).opacity(0.15))
         )
+    }
+}
+
+private struct PreviewPicture: View {
+    @ObservedObject var preview: DisplayValue<CGImage?>
+    let setupIssue: String?
+
+    var body: some View {
+        if setupIssue == nil, let cgImage = preview.value {
+            Image(decorative: cgImage, scale: 1.0, orientation: .up)
+                .resizable()
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "tv.and.mediabox")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.secondary)
+                Text("Preview")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                Text(setupIssue ?? "Waiting for the first preview frame.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+}
+
+
+// Bind preview work to the window that actually contains it. The app can remain
+// active through its menu bar while the main window is closed or fully covered.
+private struct PreviewWindowObserver: NSViewRepresentable {
+    let viewModel: StreamViewModel
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.viewModel = viewModel
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverView, context: Context) {}
+
+    final class ObserverView: NSView {
+        weak var viewModel: StreamViewModel?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            if let window {
+                center.addObserver(self, selector: #selector(visibilityChanged(_:)),
+                                   name: NSWindow.didChangeOcclusionStateNotification, object: window)
+                center.addObserver(self, selector: #selector(closing(_:)),
+                                   name: NSWindow.willCloseNotification, object: window)
+            }
+            updateVisibility()
+        }
+
+        @objc private func visibilityChanged(_ notification: Notification) {
+            updateVisibility()
+        }
+
+        private func updateVisibility() {
+            viewModel?.setPreviewWindowVisible(window?.occlusionState.contains(.visible) == true)
+        }
+
+        @objc private func closing(_ notification: Notification) {
+            viewModel?.setPreviewWindowVisible(false)
+        }
     }
 }

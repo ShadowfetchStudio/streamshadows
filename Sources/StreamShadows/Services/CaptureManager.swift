@@ -15,7 +15,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
     private var availableWindows: [SCWindow] = []
     private var availableApplications: [SCRunningApplication] = []
     private var activeDisplayID: CGDirectDisplayID?
-    private var activeWindowID: CGWindowID?
+    private var activeWindow: WindowOption?
     private var activeDisplayWidth: Int = 0
     private var activeDisplayHeight: Int = 0
     private var activeDisplayFPS: Int = 0
@@ -23,19 +23,46 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
     private var cameraSession: AVCaptureSession?
     private var activeCameraID: String?
+    private var cameraOutput: AVCaptureVideoDataOutput?
     private var micSession: AVCaptureSession?
     private var activeMicID: String?
+    private var micOutput: AVCaptureAudioDataOutput?
 
     private let screenVideoQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.screen.video", qos: .userInteractive)
     private let screenAudioQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.screen.audio", qos: .userInteractive)
     private let cameraQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.camera.video", qos: .userInteractive)
     private let micQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.mic.audio", qos: .userInteractive)
 
-    public var onScreenVideoFrame: (@Sendable (CVPixelBuffer) -> Void)?
+    public var onScreenVideoFrame: (@Sendable (CVPixelBuffer?, CGRect?) -> Void)?
     public var onScreenAudioBuffer: (@Sendable (CMSampleBuffer) -> Void)?
-    public var onCameraVideoFrame: (@Sendable (CVPixelBuffer) -> Void)?
+    public var onCameraVideoFrame: (@Sendable (CVPixelBuffer?) -> Void)?
     public var onMicAudioBuffer: (@Sendable (CMSampleBuffer) -> Void)?
     public var onCaptureError: (@Sendable (String) -> Void)?
+
+    public override init() {
+        super.init()
+        for notification in [AVCaptureSession.didStopRunningNotification, AVCaptureSession.runtimeErrorNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(deviceSessionStopped(_:)),
+                                                   name: notification, object: nil)
+        }
+    }
+
+    @objc private func deviceSessionStopped(_ notification: Notification) {
+        guard let session = notification.object as? AVCaptureSession else { return }
+        let source = stateLock.withLock { () -> String? in
+            if session === cameraSession {
+                cameraQueue.async { [weak self] in
+                    guard let self, stateLock.withLock({ cameraSession === session }) else { return }
+                    onCameraVideoFrame?(nil)
+                }
+                return "Camera"
+            }
+            return session === micSession ? "Microphone" : nil
+        }
+        if let source, let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError {
+            onCaptureError?("\(source) capture stopped: \(error.localizedDescription)")
+        }
+    }
 
     // MARK: - Permissions
 
@@ -66,6 +93,11 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
     // MARK: - Device Discovery
 
+    private static func displayUUID(_ id: CGDirectDisplayID) -> String? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
     /// Lists all connected physical displays immediately via NSScreen (does not require Screen Recording permission).
     @MainActor
     public static func listConnectedDisplays() -> [DisplayOption] {
@@ -82,7 +114,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
             let pixelWidth = Int((screen.frame.width * scale).rounded())
             let pixelHeight = Int((screen.frame.height * scale).rounded())
             return DisplayOption(
-                id: displayID,
+                persistentID: Self.displayUUID(displayID), id: displayID,
                 name: label,
                 width: pixelWidth,
                 height: pixelHeight
@@ -93,53 +125,54 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
     public func refreshDisplays() async throws -> [DisplayOption] {
         let screenDisplays = await MainActor.run { Self.listConnectedDisplays() }
 
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            stateLock.withLock {
-                self.availableDisplays = content.displays
-                self.availableWindows = content.windows
-                self.availableApplications = content.applications
-            }
-
-            if !screenDisplays.isEmpty {
-                return screenDisplays
-            }
-
-            return content.displays.enumerated().map { idx, display in
-                let isMain = CGDisplayIsMain(display.displayID) != 0
-                let name = isMain ? "Main Display (\(idx + 1))" : "Display \(idx + 1)"
-                return DisplayOption(
-                    id: display.displayID,
-                    name: name,
-                    width: display.width,
-                    height: display.height
-                )
-            }
-        } catch {
-            if !screenDisplays.isEmpty {
-                return screenDisplays
-            }
-            throw error
+        let content = try await Self.shareableWindowContent()
+        stateLock.withLock {
+            self.availableDisplays = content.displays
+            self.availableWindows = content.windows
+            self.availableApplications = content.applications
         }
+
+        if !screenDisplays.isEmpty {
+            return screenDisplays
+        }
+
+        return content.displays.enumerated().map { idx, display in
+            let isMain = CGDisplayIsMain(display.displayID) != 0
+            let name = isMain ? "Main Display (\(idx + 1))" : "Display \(idx + 1)"
+            return DisplayOption(
+                persistentID: Self.displayUUID(display.displayID), id: display.displayID,
+                name: name,
+                width: display.width,
+                height: display.height
+            )
+        }
+    }
+
+    // Switching back to Sources can put a fullscreen game on another Space.
+    private static func shareableWindowContent() async throws -> SCShareableContent {
+        try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+    }
+
+    static func eligibleWindow(layer: Int, size: CGSize, regularApp: Bool) -> Bool {
+        size.width >= 200 && size.height >= 120 && (layer == 0 || (layer > 0 && regularApp))
     }
 
     public func listShareableWindows() -> [WindowOption] {
         let myPID = ProcessInfo.processInfo.processIdentifier
         let windows = stateLock.withLock { availableWindows }
         return windows.compactMap { win in
-            guard win.isOnScreen,
-                  win.windowLayer == 0,
-                  win.frame.width >= 200,
-                  win.frame.height >= 120,
-                  let app = win.owningApplication,
-                  app.processID != myPID else {
-                return nil
-            }
-            let appName = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let app = win.owningApplication, app.processID != myPID else { return nil }
+            let owner = NSRunningApplication(processIdentifier: app.processID)
+            guard Self.eligibleWindow(layer: win.windowLayer, size: win.frame.size,
+                                      regularApp: owner?.activationPolicy == .regular) else { return nil }
+            let reported = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let appName = reported.isEmpty ? (owner?.localizedName ?? app.bundleIdentifier) : reported
             guard !appName.isEmpty else { return nil }
             let title = (win.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return WindowOption(
                 id: win.windowID,
+                bundleIdentifier: app.bundleIdentifier,
+                processID: app.processID,
                 appName: appName,
                 title: title,
                 width: Int(win.frame.width),
@@ -181,7 +214,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
     public func startScreenCapture(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, excludeSelf: Bool) async throws {
         let alreadyMatching = stateLock.withLock {
             scStream != nil
-                && activeWindowID == nil
+                && activeWindow == nil
                 && activeDisplayID == displayID
                 && activeDisplayWidth == width
                 && activeDisplayHeight == height
@@ -243,27 +276,15 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         config.channelCount = 2
 
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: screenVideoQueue)
-        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: screenAudioQueue)
-
-        try await stream.startCapture()
-
-        stateLock.withLock {
-            self.scStream = stream
-            self.activeDisplayID = targetDisplay.displayID
-            self.activeWindowID = nil
-            self.activeDisplayWidth = width
-            self.activeDisplayHeight = height
-            self.activeDisplayFPS = fps
-            self.activeExcludeSelf = excludeSelf
-        }
+        try await startCapture(stream, displayID: displayID, window: nil, width: width, height: height,
+                               fps: fps, excludeSelf: excludeSelf)
     }
 
     /// Captures a single application window via ScreenCaptureKit.
-    public func startWindowCapture(windowID: CGWindowID, width: Int, height: Int, fps: Int) async throws {
+    public func startWindowCapture(window: WindowOption, width: Int, height: Int, fps: Int) async throws {
         let alreadyMatching = stateLock.withLock {
             scStream != nil
-                && activeWindowID == windowID
+                && window.identifies(activeWindow)
                 && activeDisplayWidth == width
                 && activeDisplayHeight == height
                 && activeDisplayFPS == fps
@@ -272,29 +293,28 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
         await stopScreenCapture()
 
-        let needsRefresh = stateLock.withLock {
-            !availableWindows.contains(where: { $0.windowID == windowID })
+        // IDs can be reused after a window closes. Validate the user's selection against
+        // fresh system data immediately before creating the filter.
+        let content = try await Self.shareableWindowContent()
+        stateLock.withLock {
+            availableDisplays = content.displays
+            availableWindows = content.windows
+            availableApplications = content.applications
         }
-        if needsRefresh {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            stateLock.withLock {
-                self.availableDisplays = content.displays
-                self.availableWindows = content.windows
-                self.availableApplications = content.applications
-            }
-        }
-
-        let targetWindow = stateLock.withLock {
-            availableWindows.first(where: { $0.windowID == windowID })
-        }
-        guard let targetWindow else {
+        guard let targetWindow = content.windows.first(where: { $0.windowID == window.id }),
+              let app = targetWindow.owningApplication,
+              app.processID == window.processID,
+              app.bundleIdentifier == window.bundleIdentifier else {
             throw NSError(domain: "StreamShadows", code: 8, userInfo: [
-                NSLocalizedDescriptionKey: "Selected window is no longer available."
+                NSLocalizedDescriptionKey: "The selected window changed or closed. Select it again in Sources."
             ])
         }
 
         let filter = SCContentFilter(desktopIndependentWindow: targetWindow)
         let config = SCStreamConfiguration()
+        config.scalesToFit = true
+        config.preservesAspectRatio = true
+        config.ignoreShadowsSingleWindow = true
         config.width = width
         config.height = height
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
@@ -306,31 +326,50 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         config.channelCount = 2
 
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try await startCapture(stream, displayID: nil, window: window, width: width, height: height,
+                               fps: fps, excludeSelf: false)
+    }
+
+    private func startCapture(_ stream: SCStream, displayID: CGDirectDisplayID?, window: WindowOption?,
+                              width: Int, height: Int, fps: Int, excludeSelf: Bool) async throws {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: screenVideoQueue)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: screenAudioQueue)
-
-        try await stream.startCapture()
-
+        // A static window may only produce one complete frame, before startCapture returns.
         stateLock.withLock {
-            self.scStream = stream
-            self.activeDisplayID = nil
-            self.activeWindowID = targetWindow.windowID
-            self.activeDisplayWidth = width
-            self.activeDisplayHeight = height
-            self.activeDisplayFPS = fps
+            scStream = stream
+            activeDisplayID = displayID
+            activeWindow = window
+            activeDisplayWidth = width
+            activeDisplayHeight = height
+            activeDisplayFPS = fps
+            activeExcludeSelf = excludeSelf
+        }
+        do {
+            try await stream.startCapture()
+        } catch {
+            _ = detachScreenStream(matching: stream)
+            throw error
+        }
+        guard stateLock.withLock({ scStream === stream }) else {
+            try? await stream.stopCapture()
+            throw CancellationError()
+        }
+    }
+
+    private func detachScreenStream(matching expected: SCStream? = nil) -> SCStream? {
+        stateLock.withLock {
+            guard let current = scStream, expected == nil || expected === current else { return nil }
+            scStream = nil
+            activeDisplayID = nil
+            activeWindow = nil
+            // Queue the clear after in-flight video callbacks and before the next stream is installed.
+            screenVideoQueue.async { [weak self] in self?.onScreenVideoFrame?(nil, nil) }
+            return current
         }
     }
 
     public func stopScreenCapture() async {
-        let stream: SCStream? = stateLock.withLock {
-            let current = scStream
-            scStream = nil
-            activeDisplayID = nil
-            activeWindowID = nil
-            return current
-        }
-
-        if let stream {
+        if let stream = detachScreenStream() {
             try? await stream.stopCapture()
         }
     }
@@ -385,6 +424,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
         stateLock.lock()
         self.cameraSession = session
+        self.cameraOutput = output
         self.activeCameraID = deviceID
         stateLock.unlock()
 
@@ -397,11 +437,13 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         stateLock.lock()
         let session = cameraSession
         cameraSession = nil
+        cameraOutput = nil
         activeCameraID = nil
         stateLock.unlock()
 
         if let session {
-            cameraQueue.async {
+            cameraQueue.async { [weak self] in
+                self?.onCameraVideoFrame?(nil)
                 if session.isRunning {
                     session.stopRunning()
                 }
@@ -459,6 +501,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
         stateLock.lock()
         self.micSession = session
+        self.micOutput = output
         self.activeMicID = deviceID
         stateLock.unlock()
 
@@ -471,6 +514,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         stateLock.lock()
         let session = micSession
         micSession = nil
+        micOutput = nil
         activeMicID = nil
         stateLock.unlock()
 
@@ -495,10 +539,27 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 extension CaptureManager: SCStreamOutput, SCStreamDelegate {
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
+        let source = stateLock.withLock { (current: scStream === stream, window: activeWindow != nil) }
+        guard source.current else { return }
         switch type {
         case .screen:
-            if let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
-                onScreenVideoFrame?(pixelBuffer)
+            guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
+                    as? [[SCStreamFrameInfo: Any]],
+                  let frameInfo = attachments.first,
+                  let rawStatus = frameInfo[.status] as? Int,
+                  let status = SCFrameStatus(rawValue: rawStatus) else { return }
+            switch status {
+            case .complete, .started:
+                if let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+                    let contentRect = source.window ? Self.windowContentRect(frameInfo, pixelBuffer: pixelBuffer) : nil
+                    onScreenVideoFrame?(pixelBuffer, contentRect)
+                }
+            case .blank, .suspended, .stopped:
+                onScreenVideoFrame?(nil, nil)
+            case .idle:
+                break
+            @unknown default:
+                break
             }
         case .audio:
             onScreenAudioBuffer?(sampleBuffer)
@@ -509,15 +570,22 @@ extension CaptureManager: SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// ScreenCaptureKit puts aspect-fitted window pixels at the top left of its surface.
+    /// The content size and display scale can change on each frame as the window moves or resizes.
+    static func windowContentRect(_ info: [SCStreamFrameInfo: Any], pixelBuffer: CVPixelBuffer) -> CGRect? {
+        guard let dict = info[.contentRect] as? NSDictionary,
+              let points = CGRect(dictionaryRepresentation: dict),
+              let scale = info[.scaleFactor] as? CGFloat, scale.isFinite, scale > 0 else { return nil }
+        let surface = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+        let rect = points.applying(CGAffineTransform(scaleX: scale, y: scale))
+        // Convert the surface's top-down coordinates to Core Image's bottom-up coordinates.
+        let imageRect = CGRect(x: rect.minX.rounded(), y: (surface.height - rect.maxY).rounded(),
+                               width: rect.width.rounded(), height: rect.height.rounded()).intersection(surface)
+        return imageRect.isEmpty ? nil : imageRect
+    }
+
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        let wasCurrent = stateLock.withLock {
-            guard self.scStream === stream else { return false }
-            self.scStream = nil
-            self.activeDisplayID = nil
-            self.activeWindowID = nil
-            return true
-        }
-        guard wasCurrent else { return }
+        guard detachScreenStream(matching: stream) != nil else { return }
         onCaptureError?("Screen capture stopped: \(error.localizedDescription)")
     }
 }
@@ -528,10 +596,12 @@ extension CaptureManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
         if output is AVCaptureVideoDataOutput {
+            guard stateLock.withLock({ cameraOutput === output }) else { return }
             if let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
                 onCameraVideoFrame?(pixelBuffer)
             }
         } else if output is AVCaptureAudioDataOutput {
+            guard stateLock.withLock({ micOutput === output }) else { return }
             onMicAudioBuffer?(sampleBuffer)
         }
     }
