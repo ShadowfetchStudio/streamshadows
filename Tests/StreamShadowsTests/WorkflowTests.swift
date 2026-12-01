@@ -316,4 +316,77 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(value("-framerate"), "60")
         XCTAssertEqual(RTMPStreamer.failedOutputIndex("[tee] Slave muxer #2 failed: Connection reset"), 2)
     }
+
+    func testDisplaySpatialLabelsAndReconciliation() {
+        let leftFrame = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let mainFrame = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+        let rightFrame = CGRect(x: 2560, y: 0, width: 1920, height: 1080)
+        let all = [leftFrame, mainFrame, rightFrame]
+        XCTAssertEqual(CaptureManager.spatialPositionLabel(for: leftFrame, among: all), "Left")
+        XCTAssertEqual(CaptureManager.spatialPositionLabel(for: mainFrame, among: all), "Center")
+        XCTAssertEqual(CaptureManager.spatialPositionLabel(for: rightFrame, among: all), "Right")
+        XCTAssertNil(CaptureManager.spatialPositionLabel(for: mainFrame, among: [mainFrame]))
+
+        let d1 = DisplayOption(persistentID: "a", id: 1, name: "Studio Display (Main)", width: 5120, height: 2880, isMain: true, positionLabel: "Left")
+        let d2 = DisplayOption(persistentID: "b", id: 2, name: "Mirrored Virtual", width: 1920, height: 1080, isMain: false, positionLabel: "Right")
+        let fallback3 = DisplayOption(persistentID: "c", id: 3, name: "Display 3", width: 1920, height: 1080, isMain: false)
+        let reconciled = CaptureManager.reconcileDisplays(
+            screenDisplays: [d1, d2],
+            captureableIDs: [1, 3],
+            fallbackDisplays: [fallback3]
+        )
+        XCTAssertEqual(reconciled.map(\.id), [1, 3])
+        XCTAssertEqual(d1.subtitleLabel, "5120 × 2880 · Left")
+    }
+
+    @MainActor
+    func testWindowFilteringSystemChromeSearchAndSorting() throws {
+        XCTAssertTrue(CaptureManager.isSystemChromeBundle("com.apple.dock"))
+        XCTAssertTrue(CaptureManager.isSystemChromeBundle("com.apple.controlcenter"))
+        XCTAssertFalse(CaptureManager.isSystemChromeBundle("com.apple.Safari"))
+        XCTAssertFalse(CaptureManager.isSystemChromeBundle(nil))
+
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+
+        let otherSpace = WindowOption(id: 1, bundleIdentifier: "com.valvesoftware.game", processID: 10, appName: "Alpha Game", title: "Fullscreen", width: 2560, height: 1440, isOnScreen: false)
+        let onScreenB = WindowOption(id: 2, bundleIdentifier: "com.apple.Safari", processID: 11, appName: "Safari", title: "YouTube Studio", width: 1440, height: 900, isOnScreen: true)
+        let onScreenA = WindowOption(id: 3, bundleIdentifier: "com.apple.dt.Xcode", processID: 12, appName: "Xcode", title: "StreamShadows", width: 1600, height: 1000, isOnScreen: true)
+
+        vm.updateDiscoveredWindows([otherSpace, onScreenA, onScreenB])
+        // On-screen windows sort before Other Space windows
+        XCTAssertEqual(vm.windows.map(\.id), [2, 3, 1])
+        XCTAssertTrue(onScreenB.matchesSearch("youtube"))
+        XCTAssertTrue(onScreenB.matchesSearch("safari"))
+        XCTAssertFalse(onScreenB.matchesSearch("xcode"))
+        XCTAssertTrue(onScreenB.matchesSearch("   "))
+    }
+
+    @MainActor
+    func testSelectPrimaryDisplayRecoveryAndCycleDisplay() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("missing-uuid", forKey: "preferredDisplayUUID")
+
+        let secondary = DisplayOption(persistentID: "sec", id: 2, name: "Side Monitor", width: 1920, height: 1080, isMain: false, positionLabel: "Left")
+        let main = DisplayOption(persistentID: "main", id: 1, name: "Built-in (Main)", width: 2560, height: 1600, isMain: true, positionLabel: "Right")
+
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        vm.updateDiscoveredDisplays([secondary, main])
+        // Preferred display is unplugged -> selectedDisplayID is nil until user confirms recovery
+        XCTAssertNil(vm.selectedDisplayID)
+
+        // One-click recovery picks the Main display
+        vm.selectPrimaryDisplay()
+        XCTAssertEqual(vm.selectedDisplayID, 1)
+
+        // Cycling moves to the other display and wraps cleanly
+        vm.cycleDisplay()
+        XCTAssertEqual(vm.selectedDisplayID, 2)
+        vm.cycleDisplay()
+        XCTAssertEqual(vm.selectedDisplayID, 1)
+    }
 }

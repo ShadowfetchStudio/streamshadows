@@ -39,7 +39,13 @@ public final class StreamViewModel: ObservableObject {
     @Published public var screenTargetMode: ScreenCaptureTargetMode = .display {
         didSet {
             savePreferences()
-            Task { await reconfigureScreenCapture() }
+            Task {
+                if screenTargetMode == .window && hasScreenPermission && isBootstrapped {
+                    await refreshScreenSources()
+                } else {
+                    await reconfigureScreenCapture()
+                }
+            }
         }
     }
 
@@ -347,6 +353,8 @@ public final class StreamViewModel: ObservableObject {
                     self.refreshPermissionStatus()
                     if !hadScreen && self.hasScreenPermission {
                         await self.refreshAllDevices()
+                    } else if self.hasScreenPermission && self.sourceMode.usesScreen {
+                        await self.refreshScreenSources()
                     }
                 }
             }
@@ -574,6 +582,9 @@ public final class StreamViewModel: ObservableObject {
 
     func updateDiscoveredWindows(_ discovered: [WindowOption]) {
         windows = discovered.sorted {
+            if $0.isOnScreen != $1.isOnScreen {
+                return $0.isOnScreen && !$1.isOnScreen
+            }
             let order = $0.pickerLabel.localizedStandardCompare($1.pickerLabel)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
@@ -617,13 +628,61 @@ public final class StreamViewModel: ObservableObject {
 
     public func selectDisplay(_ id: CGDirectDisplayID?) {
         defaults.set(displays.first(where: { $0.id == id })?.persistentID, forKey: "preferredDisplayUUID")
-        guard selectedDisplayID != id else { return }
+        if selectedDisplayID == id {
+            if id != nil && (!captured.hasScreenFrame || captured.displayID != id) {
+                Task { await reconfigureScreenCapture(forceRestart: true) }
+            }
+            return
+        }
         selectedDisplayID = id
         Task { await reconfigureScreenCapture() }
     }
 
+    public func selectPrimaryDisplay() {
+        guard let target = displays.first(where: \.isMain) ?? displays.first else { return }
+        if screenTargetMode != .display {
+            screenTargetMode = .display
+        }
+        selectDisplay(target.id)
+    }
+
+    public func cycleDisplay() {
+        guard displays.count > 1 else {
+            selectPrimaryDisplay()
+            return
+        }
+        if screenTargetMode != .display {
+            screenTargetMode = .display
+        }
+        if let currentID = selectedDisplayID,
+           let idx = displays.firstIndex(where: { $0.id == currentID }) {
+            let next = displays[(idx + 1) % displays.count]
+            selectDisplay(next.id)
+        } else {
+            selectPrimaryDisplay()
+        }
+    }
+
+    public func toggleScreenTargetMode() {
+        guard sourceMode.usesScreen else { return }
+        selectScreenTargetMode(screenTargetMode == .display ? .window : .display)
+    }
+
+    public func retryActiveCapture() {
+        if sourceMode == .cameraOnly {
+            reconfigureCameraCapture()
+        } else {
+            Task { await reconfigureScreenCapture(forceRestart: true) }
+        }
+    }
+
     public func selectWindow(_ id: CGWindowID?) {
-        guard selectedWindowID != id else { return }
+        if selectedWindowID == id {
+            if id != nil && (!captured.hasScreenFrame || !selectedWindow!.identifies(captured.window)) {
+                Task { await reconfigureScreenCapture(forceRestart: true) }
+            }
+            return
+        }
         let chosen = windows.first { $0.id == id }
         selectedWindow = chosen
         canRestoreWindow = false
@@ -678,20 +737,24 @@ public final class StreamViewModel: ObservableObject {
 
     private var updatingScreenCapture = false
     private var screenCaptureNeedsUpdate = false
+    private var screenCaptureForceRestart = false
 
-    private func reconfigureScreenCapture() async {
+    private func reconfigureScreenCapture(forceRestart: Bool = false) async {
         guard isBootstrapped else { return }
         screenCaptureNeedsUpdate = true
+        if forceRestart { screenCaptureForceRestart = true }
         guard !updatingScreenCapture else { return }
         updatingScreenCapture = true
         while screenCaptureNeedsUpdate {
             screenCaptureNeedsUpdate = false
-            await applyScreenSelection()
+            let shouldForce = screenCaptureForceRestart
+            screenCaptureForceRestart = false
+            await applyScreenSelection(forceRestart: shouldForce)
         }
         updatingScreenCapture = false
     }
 
-    private func applyScreenSelection() async {
+    private func applyScreenSelection(forceRestart: Bool = false) async {
         if sourceMode.usesScreen {
             do {
                 switch screenTargetMode {
@@ -702,15 +765,17 @@ public final class StreamViewModel: ObservableObject {
                         await captureManager.stopScreenCapture()
                         return
                     }
-                    if captured.displayID != displayID { captured.hasScreenFrame = false }
+                    if forceRestart || captured.displayID != displayID { captured.hasScreenFrame = false }
                     try await captureManager.startScreenCapture(
                         displayID: displayID,
                         width: qualityPreset.width,
                         height: qualityPreset.height,
                         fps: qualityPreset.fps,
-                        excludeSelf: excludeSelfFromCapture
+                        excludeSelf: excludeSelfFromCapture,
+                        forceRestart: forceRestart
                     )
                     captured.displayID = displayID
+                    captured.hasScreenFrame = compositor.hasScreenFrame
                 case .window:
                     captured.displayID = nil
                     guard let window = selectedWindow else {
@@ -718,14 +783,16 @@ public final class StreamViewModel: ObservableObject {
                         await captureManager.stopScreenCapture()
                         return
                     }
-                    if !window.identifies(captured.window) { captured.hasScreenFrame = false }
+                    if forceRestart || !window.identifies(captured.window) { captured.hasScreenFrame = false }
                     try await captureManager.startWindowCapture(
                         window: window,
                         width: qualityPreset.width,
                         height: qualityPreset.height,
-                        fps: qualityPreset.fps
+                        fps: qualityPreset.fps,
+                        forceRestart: forceRestart
                     )
                     captured.window = window
+                    captured.hasScreenFrame = compositor.hasScreenFrame
                 }
                 hasScreenPermission = true
                 if let screenCaptureNotice, statusBanner == screenCaptureNotice { statusBanner = nil }
@@ -772,6 +839,7 @@ public final class StreamViewModel: ObservableObject {
                 if captured.cameraID != camID { captured.hasCameraFrame = false }
                 try captureManager.startCameraCapture(deviceID: camID)
                 captured.cameraID = camID
+                captured.hasCameraFrame = compositor.hasCameraFrame
             } catch {
                 captured.cameraID = nil
                 statusBanner = "Camera capture failed: \(error.localizedDescription)"
@@ -1156,6 +1224,14 @@ public final class StreamViewModel: ObservableObject {
 
     public func clearLogs() {
         logs.removeAll()
+    }
+
+    public func copyLogsToClipboard() {
+        guard !logs.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(logs.joined(separator: "\n"), forType: .string)
+        statusBanner = "Copied \(logs.count) log lines to clipboard."
     }
 
     public func refreshFFmpegDetection() {

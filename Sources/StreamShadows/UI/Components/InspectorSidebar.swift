@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 enum InspectorTab: String, CaseIterable, Identifiable {
     case sources = "Sources"
@@ -12,6 +13,7 @@ struct InspectorSidebar: View {
     @ObservedObject var viewModel: StreamViewModel
     @Binding var selectedTab: InspectorTab
     @State private var revealedKeys: Set<StreamingPlatform> = []
+    @State private var windowSearchText: String = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -102,29 +104,59 @@ struct InspectorSidebar: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             } else {
+                                if viewModel.selectedDisplayID == nil {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .foregroundStyle(.orange)
+                                            .font(.caption)
+                                        Text("Saved display unavailable.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                        Button("Use Main") {
+                                            viewModel.selectPrimaryDisplay()
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(.purple)
+                                        .controlSize(.mini)
+                                    }
+                                    .padding(8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color.orange.opacity(0.12))
+                                    )
+                                }
+
                                 VStack(spacing: 6) {
                                     ForEach(viewModel.displays) { display in
                                         let isSelected = display.id == viewModel.selectedDisplayID
+                                        let isLiveFrame = isSelected && viewModel.captured.displayID == display.id && viewModel.captured.hasScreenFrame
                                         Button {
                                             viewModel.selectDisplay(display.id)
                                         } label: {
                                             HStack(spacing: 10) {
-                                                Image(systemName: "display")
+                                                Image(systemName: display.isMain ? "laptopcomputer" : "display")
                                                     .font(.body)
                                                     .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                                                    .frame(width: 20)
                                                 VStack(alignment: .leading, spacing: 2) {
                                                     Text(display.name)
                                                         .font(.callout.weight(isSelected ? .semibold : .regular))
                                                         .foregroundStyle(isSelected ? .white : .primary)
                                                         .lineLimit(1)
-                                                    Text(display.resolutionLabel)
+                                                    Text(display.subtitleLabel)
                                                         .font(.caption2.monospacedDigit())
-                                                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+                                                        .foregroundStyle(isSelected ? Color.white.opacity(0.82) : Color.secondary)
                                                 }
                                                 Spacer()
                                                 if isSelected {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .foregroundStyle(.white)
+                                                    HStack(spacing: 4) {
+                                                        Circle()
+                                                            .fill(isLiveFrame ? Color.green : Color.orange)
+                                                            .frame(width: 7, height: 7)
+                                                        Image(systemName: "checkmark.circle.fill")
+                                                            .foregroundStyle(.white)
+                                                    }
                                                 }
                                             }
                                             .padding(.horizontal, 10)
@@ -136,6 +168,7 @@ struct InspectorSidebar: View {
                                             )
                                         }
                                         .buttonStyle(.plain)
+                                        .help(isSelected ? "Active display (click again to retry capture if stalled)" : "Switch capture to \(display.name)")
                                     }
                                 }
                             }
@@ -144,25 +177,68 @@ struct InspectorSidebar: View {
                                 .font(.callout)
                                 .help("Prevents infinite preview recursion when streaming the same screen StreamShadows is on")
                         } else {
-                            Text("If your game switches fullscreen, refresh here to reconnect its window. For exclusive fullscreen, choose the game’s display.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
                             if viewModel.windows.isEmpty {
-                                Text("No shareable windows found. Click refresh or grant Screen Recording access.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("No shareable windows found. Open an app or game, then click Refresh.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Button {
+                                        Task { await viewModel.refreshScreenSources() }
+                                    } label: {
+                                        Label("Refresh Windows", systemImage: "arrow.clockwise")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(viewModel.refreshingScreenSources)
+                                }
                             } else {
-                                Picker("Window", selection: Binding(
-                                    get: { viewModel.selectedWindowID },
-                                    set: { viewModel.selectWindow($0) }
-                                )) {
-                                    Text("Choose a window…").tag(nil as CGWindowID?)
-                                    ForEach(viewModel.windows) { win in
-                                        Text(win.pickerLabel).tag(Optional(win.id))
+                                // Search filter for fast window selection
+                                HStack(spacing: 6) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    TextField("Filter windows…", text: $windowSearchText)
+                                        .textFieldStyle(.plain)
+                                        .font(.caption)
+                                    if !windowSearchText.isEmpty {
+                                        Button {
+                                            windowSearchText = ""
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
-                                .labelsHidden()
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(Color.white.opacity(0.06))
+                                )
+
+                                let filteredWindows = viewModel.windows.filter { $0.matchesSearch(windowSearchText) }
+                                if filteredWindows.isEmpty {
+                                    Text("No windows match \"\(windowSearchText)\".")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.vertical, 4)
+                                } else {
+                                    ScrollView {
+                                        LazyVStack(spacing: 5) {
+                                            ForEach(filteredWindows) { win in
+                                                windowCard(for: win)
+                                            }
+                                        }
+                                    }
+                                    .frame(maxHeight: 220)
+                                }
                             }
+
+                            Text("Fullscreen games on another Space appear with an \"Other Space\" badge. For exclusive fullscreen, choose Full Screen.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
 
                         if !viewModel.hasScreenPermission {
@@ -265,6 +341,76 @@ struct InspectorSidebar: View {
                 .padding(4)
             }
         }
+    }
+
+    private func windowCard(for win: WindowOption) -> some View {
+        let isSelected = viewModel.selectedWindow?.identifies(win) == true
+        let isLiveFrame = isSelected && viewModel.captured.window?.identifies(win) == true && viewModel.captured.hasScreenFrame
+        let appIcon = NSRunningApplication(processIdentifier: win.processID)?.icon
+        return Button {
+            viewModel.selectWindow(win.id)
+        } label: {
+            HStack(spacing: 8) {
+                if let appIcon {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .frame(width: 22, height: 22)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                } else {
+                    Image(systemName: "macwindow")
+                        .font(.body)
+                        .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                        .frame(width: 22, height: 22)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(win.appName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isSelected ? .white : .primary)
+                            .lineLimit(1)
+                        if !win.isOnScreen {
+                            Text("Other Space")
+                                .font(.system(size: 9, weight: .medium))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule().fill(isSelected ? Color.white.opacity(0.22) : Color.white.opacity(0.1))
+                                )
+                                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                        }
+                    }
+
+                    Text(win.title.isEmpty ? win.resolutionLabel : "\(win.title) · \(win.resolutionLabel)")
+                        .font(.caption2)
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.82) : Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 4)
+
+                if isSelected {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(isLiveFrame ? Color.green : Color.orange)
+                            .frame(width: 6, height: 6)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? Color.purple : Color.white.opacity(0.05))
+            )
+        }
+        .buttonStyle(.plain)
+        .help(isSelected ? "Active window (click again to retry capture)" : "Capture \(win.displayLabel)")
     }
 
     private func permissionRow(
@@ -592,11 +738,18 @@ struct InspectorSidebar: View {
                         Text("Stream Logs")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
+                        Button("Copy") {
+                            viewModel.copyLogsToClipboard()
+                        }
+                        .font(.caption)
+                        .buttonStyle(.borderless)
+                        .disabled(viewModel.logs.isEmpty)
                         Button("Clear") {
                             viewModel.clearLogs()
                         }
                         .font(.caption)
                         .buttonStyle(.borderless)
+                        .disabled(viewModel.logs.isEmpty)
                     }
 
                     ScrollView {

@@ -78,6 +78,26 @@ struct StreamShadowsApp: App {
 
                 Divider()
 
+                Button(viewModel.screenTargetMode == .display ? "Switch to Single Window" : "Switch to Full Screen") {
+                    viewModel.toggleScreenTargetMode()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(!viewModel.sourceMode.usesScreen)
+
+                Button("Cycle Display") {
+                    viewModel.cycleDisplay()
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(!viewModel.sourceMode.usesScreen || viewModel.displays.count < 2)
+
+                Button("Refresh Displays & Windows") {
+                    Task { await viewModel.refreshScreenSources() }
+                }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .disabled(viewModel.refreshingScreenSources)
+
+                Divider()
+
                 Button(viewModel.micAudioMuted ? "Unmute Microphone" : "Mute Microphone") {
                     viewModel.micAudioMuted.toggle()
                 }

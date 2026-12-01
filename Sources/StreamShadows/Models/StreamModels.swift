@@ -281,9 +281,19 @@ public struct DisplayOption: Identifiable, Hashable, Sendable {
     public let name: String
     public let width: Int
     public let height: Int
+    public var isMain: Bool = false
+    public var positionLabel: String? = nil
 
     public var resolutionLabel: String {
         "\(width) × \(height)"
+    }
+
+    public var subtitleLabel: String {
+        var parts = [resolutionLabel]
+        if let positionLabel, !positionLabel.isEmpty {
+            parts.append(positionLabel)
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -295,6 +305,7 @@ public struct WindowOption: Identifiable, Hashable, Sendable {
     public let title: String
     public let width: Int
     public let height: Int
+    public var isOnScreen: Bool = true
 
     func identifies(_ other: WindowOption?) -> Bool {
         guard let other else { return false }
@@ -310,6 +321,18 @@ public struct WindowOption: Identifiable, Hashable, Sendable {
             return appName
         }
         return "\(appName) — \(title)"
+    }
+
+    public var resolutionLabel: String {
+        "\(width) × \(height)"
+    }
+
+    public func matchesSearch(_ query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return appName.localizedCaseInsensitiveContains(trimmed)
+            || title.localizedCaseInsensitiveContains(trimmed)
+            || (bundleIdentifier?.localizedCaseInsensitiveContains(trimmed) ?? false)
     }
 }
 

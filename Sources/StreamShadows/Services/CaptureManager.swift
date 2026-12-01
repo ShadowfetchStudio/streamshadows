@@ -98,28 +98,104 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         return CFUUIDCreateString(nil, uuid) as String
     }
 
+    private static let systemChromeBundleIDs: Set<String> = [
+        "com.apple.dock",
+        "com.apple.controlcenter",
+        "com.apple.notificationcenterui",
+        "com.apple.WindowManager",
+        "com.apple.Spotlight",
+        "com.apple.wallpaper.agent",
+        "com.apple.loginwindow",
+        "com.apple.screencaptureui",
+        "com.apple.systemuiserver"
+    ]
+
+    static func isSystemChromeBundle(_ bundleID: String?) -> Bool {
+        guard let bundleID, !bundleID.isEmpty else { return false }
+        return systemChromeBundleIDs.contains(bundleID)
+    }
+
+    static func spatialPositionLabel(for frame: CGRect, among allFrames: [CGRect]) -> String? {
+        guard allFrames.count > 1 else { return nil }
+        let minX = allFrames.map(\.midX).min() ?? frame.midX
+        let maxX = allFrames.map(\.midX).max() ?? frame.midX
+        let minY = allFrames.map(\.midY).min() ?? frame.midY
+        let maxY = allFrames.map(\.midY).max() ?? frame.midY
+
+        let horizontalSpread = maxX - minX
+        let verticalSpread = maxY - minY
+
+        if horizontalSpread >= verticalSpread && horizontalSpread > 100 {
+            if abs(frame.midX - minX) < 1 { return "Left" }
+            if abs(frame.midX - maxX) < 1 { return "Right" }
+            return "Center"
+        } else if verticalSpread > 100 {
+            // AppKit screen coordinates have Y increasing upward.
+            if abs(frame.midY - maxY) < 1 { return "Top" }
+            if abs(frame.midY - minY) < 1 { return "Bottom" }
+            return "Middle"
+        }
+        return nil
+    }
+
     /// Lists all connected physical displays immediately via NSScreen (does not require Screen Recording permission).
     @MainActor
     public static func listConnectedDisplays() -> [DisplayOption] {
-        NSScreen.screens.enumerated().compactMap { idx, screen in
+        let screens = NSScreen.screens
+        let frames = screens.map(\.frame)
+
+        // Count duplicate base names so identical monitors get numbered cleanly.
+        var nameCounts: [String: Int] = [:]
+        let baseNames: [String] = screens.enumerated().map { idx, screen in
+            let rawName = screen.localizedName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let base = rawName.isEmpty ? "Display \(idx + 1)" : rawName
+            nameCounts[base, default: 0] += 1
+            return base
+        }
+        var seenCounts: [String: Int] = [:]
+
+        return screens.enumerated().compactMap { idx, screen in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
                 return nil
             }
             let displayID = CGDirectDisplayID(number.uint32Value)
             let isMain = CGDisplayIsMain(displayID) != 0
-            let rawName = screen.localizedName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let baseName = rawName.isEmpty ? "Display \(idx + 1)" : rawName
-            let label = isMain ? "\(baseName) (Main)" : baseName
+            let baseName = baseNames[idx]
+            let disambiguated: String
+            if (nameCounts[baseName] ?? 0) > 1 {
+                let occurrence = (seenCounts[baseName] ?? 0) + 1
+                seenCounts[baseName] = occurrence
+                disambiguated = "\(baseName) #\(occurrence)"
+            } else {
+                disambiguated = baseName
+            }
+            let label = isMain ? "\(disambiguated) (Main)" : disambiguated
             let scale = screen.backingScaleFactor
             let pixelWidth = Int((screen.frame.width * scale).rounded())
             let pixelHeight = Int((screen.frame.height * scale).rounded())
+            let position = Self.spatialPositionLabel(for: screen.frame, among: frames)
             return DisplayOption(
-                persistentID: Self.displayUUID(displayID), id: displayID,
+                persistentID: Self.displayUUID(displayID),
+                id: displayID,
                 name: label,
                 width: pixelWidth,
-                height: pixelHeight
+                height: pixelHeight,
+                isMain: isMain,
+                positionLabel: position
             )
         }
+    }
+
+    static func reconcileDisplays(screenDisplays: [DisplayOption], captureableIDs: Set<CGDirectDisplayID>, fallbackDisplays: [DisplayOption]) -> [DisplayOption] {
+        guard !captureableIDs.isEmpty else {
+            return screenDisplays.isEmpty ? fallbackDisplays : screenDisplays
+        }
+        var result = screenDisplays.filter { captureableIDs.contains($0.id) }
+        let includedIDs = Set(result.map(\.id))
+        for fallback in fallbackDisplays where !includedIDs.contains(fallback.id) {
+            result.append(fallback)
+        }
+        return result.isEmpty ? screenDisplays : result
     }
 
     public func refreshDisplays() async throws -> [DisplayOption] {
@@ -132,20 +208,24 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
             self.availableApplications = content.applications
         }
 
-        if !screenDisplays.isEmpty {
-            return screenDisplays
-        }
-
-        return content.displays.enumerated().map { idx, display in
+        let fallbackDisplays = content.displays.enumerated().map { idx, display in
             let isMain = CGDisplayIsMain(display.displayID) != 0
             let name = isMain ? "Main Display (\(idx + 1))" : "Display \(idx + 1)"
             return DisplayOption(
-                persistentID: Self.displayUUID(display.displayID), id: display.displayID,
+                persistentID: Self.displayUUID(display.displayID),
+                id: display.displayID,
                 name: name,
                 width: display.width,
-                height: display.height
+                height: display.height,
+                isMain: isMain
             )
         }
+
+        return Self.reconcileDisplays(
+            screenDisplays: screenDisplays,
+            captureableIDs: Set(content.displays.map(\.displayID)),
+            fallbackDisplays: fallbackDisplays
+        )
     }
 
     // Switching back to Sources can put a fullscreen game on another Space.
@@ -162,6 +242,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         let windows = stateLock.withLock { availableWindows }
         return windows.compactMap { win in
             guard let app = win.owningApplication, app.processID != myPID else { return nil }
+            guard !Self.isSystemChromeBundle(app.bundleIdentifier) else { return nil }
             let owner = NSRunningApplication(processIdentifier: app.processID)
             guard Self.eligibleWindow(layer: win.windowLayer, size: win.frame.size,
                                       regularApp: owner?.activationPolicy == .regular) else { return nil }
@@ -176,7 +257,8 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
                 appName: appName,
                 title: title,
                 width: Int(win.frame.width),
-                height: Int(win.frame.height)
+                height: Int(win.frame.height),
+                isOnScreen: win.isOnScreen
             )
         }
     }
@@ -211,9 +293,10 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
     // MARK: - Screen Capture
 
     /// Always captures system audio alongside screen video so enabling/muting Desktop Sound in AudioMixer never glitches video.
-    public func startScreenCapture(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, excludeSelf: Bool) async throws {
+    public func startScreenCapture(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, excludeSelf: Bool, forceRestart: Bool = false) async throws {
         let alreadyMatching = stateLock.withLock {
-            scStream != nil
+            !forceRestart
+                && scStream != nil
                 && activeWindow == nil
                 && activeDisplayID == displayID
                 && activeDisplayWidth == width
@@ -228,16 +311,17 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
         await stopScreenCapture()
 
-        let needsRefresh = stateLock.withLock {
+        let needsRefresh = forceRestart || stateLock.withLock {
             availableDisplays.isEmpty
                 || !availableDisplays.contains(where: { $0.displayID == displayID })
                 || (excludeSelf && availableApplications.isEmpty)
         }
 
         if needsRefresh {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let content = try await Self.shareableWindowContent()
             stateLock.withLock {
                 self.availableDisplays = content.displays
+                self.availableWindows = content.windows
                 self.availableApplications = content.applications
             }
         }
@@ -281,9 +365,10 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
     }
 
     /// Captures a single application window via ScreenCaptureKit.
-    public func startWindowCapture(window: WindowOption, width: Int, height: Int, fps: Int) async throws {
+    public func startWindowCapture(window: WindowOption, width: Int, height: Int, fps: Int, forceRestart: Bool = false) async throws {
         let alreadyMatching = stateLock.withLock {
-            scStream != nil
+            !forceRestart
+                && scStream != nil
                 && window.identifies(activeWindow)
                 && activeDisplayWidth == width
                 && activeDisplayHeight == height
