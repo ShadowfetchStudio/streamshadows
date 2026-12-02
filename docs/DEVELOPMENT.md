@@ -12,7 +12,7 @@ ffprobe -version
 open dist/StreamShadows.app
 ```
 
-The app searches a configured executable path first, then its resources, common installation directories and the process PATH. Finder-launched apps can have a different PATH from a shell. **Output → FFmpeg Engine** displays the executable StreamShadows will use. For RTMPS the publisher honors an inherited `SSL_CERT_FILE` or `SSL_CERT_DIR` and otherwise uses the system CA bundle when readable.
+An explicit FFmpeg path must point to an executable file. Clear the path to resume automatic discovery in app resources, common installation directories and the process PATH. Finder-launched apps can have a different PATH from a shell. **Output → FFmpeg Engine** displays the executable StreamShadows will use. For RTMPS the publisher honors an inherited `SSL_CERT_FILE` or `SSL_CERT_DIR` and otherwise uses the system CA bundle when readable.
 
 ## Source map
 

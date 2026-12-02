@@ -1,5 +1,13 @@
 # StreamShadows 1.5.0 engineering and verification record
 
+## Final release verification
+
+The public ZIP and its SHA-256 file are attached to [v1.5.0](https://github.com/ShadowfetchStudio/streamshadows/releases/tag/v1.5.0). The downloaded executable matched the one running from `/Applications/StreamShadows.app` byte for byte. The ZIP SHA-256 is `4b4d71a7f9e4f8a3c5203a986718d675ff80c728c3c3c847b9bdd00d747b8d3e`.
+
+GitHub verified 46 unit and workflow tests, nine media integration tests, and archive packaging. The [pull request](https://github.com/ShadowfetchStudio/streamshadows/actions/runs/46921518816), [merged commit](https://github.com/ShadowfetchStudio/streamshadows/actions/runs/46923067025) and [release tag](https://github.com/ShadowfetchStudio/streamshadows/actions/runs/46923602661) checks passed.
+
+The installed app also recorded a native Chess window for 70 minutes 58 seconds. The finalized MP4 contained 1920 × 1080 H.264 and 48 kHz stereo AAC. Samples near the beginning and end decoded successfully. The studio finished offline with recording stopped and the original main display selected. All saved preferences matched the pre-upgrade backup except the studio window position and size.
+
 ## Starting point
 
 December 2, 2026. The scope is the native macOS screen, game-window and camera broadcast studio. The public main branch, v1.4.0 tag and installed Apple Development–signed build 10 matched. The verified rollback executable SHA-256 is `d61f7fe777d2c1a44b8baf0a3530a83ae4c3b71a4bf7654507bae0818ec83f38`. A strict-signature-verified copy and a validated preferences backup were made before installation. Destination keys stay in the user's Keychain. Recordings remain at their selected locations. The private baseline screenshot and test recording are excluded from source control.
@@ -12,7 +20,7 @@ The main workflows are to select a monitor or game window, mix desktop and micro
 - One empty window-discovery refresh during a broadcast discarded the intended game identity. Selecting an already running but frozen input could return early. A camera stop notification could similarly leave the stopped session selected.
 - Cutting one established loopback RTMP receiver produced EOF and disabled that output in two 1.4.0 trials. The healthy receiver and recording continued. Isolating a bounded FIFO recovery change yielded a decodable 7.1-second recovery sample.
 - The recorder could report a generic exit line instead of the encoder failure. The built-in Twitch preset used plaintext, and the README download pointed to 1.2.0.
-- Preserve macOS 14, bundle identity, entitlements, recording formats and existing user-chosen endpoints. The release candidate is 1.5.0 build 11. The signed bundle was installed and launched from Applications, and it restored the original permissions and configured destinations.
+- Preserve macOS 14, bundle identity, entitlements, recording formats and existing user-chosen endpoints. The published release is 1.5.0 build 11. The signed bundle was installed and launched from Applications, and it restored the original permissions and configured destinations.
 
 ## Coverage and verification
 
