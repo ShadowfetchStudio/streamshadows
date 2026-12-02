@@ -105,7 +105,20 @@ public final class FrameCompositor: @unchecked Sendable {
     private let ciContext: CIContext?
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private let lock = NSLock()
-    private let bufferPool = FrameBufferPool(maxPoolSize: 4)
+    private let bufferPool = FrameBufferPool(maxPoolSize: 6)
+
+    private struct PiPMaskKey: Equatable {
+        let width: Int
+        let height: Int
+        let position: PiPPosition
+        let size: PiPSize
+        let shape: PiPShape
+    }
+    private var cachedPiPMaskKey: PiPMaskKey?
+    private var cachedPiPBorderImage: CIImage?
+    private var cachedPiPMaskImage: CIImage?
+    private var quartzContext: CGContext?
+    private var quartzContextSize: (width: Int, height: Int) = (0, 0)
 
     private var config = CompositorConfig()
     private var latestScreenBuffer: CVPixelBuffer?
@@ -239,6 +252,11 @@ public final class FrameCompositor: @unchecked Sendable {
             self?.cachedEncodedFrame = nil
             self?.encodedRevision = nil
             self?.previewRevision = nil
+            self?.cachedPiPMaskKey = nil
+            self?.cachedPiPBorderImage = nil
+            self?.cachedPiPMaskImage = nil
+            self?.quartzContext = nil
+            self?.quartzContextSize = (0, 0)
         }
     }
 
@@ -337,7 +355,9 @@ public final class FrameCompositor: @unchecked Sendable {
                     shape: cfg.pipShape
                 )
                 let pipImg = Self.aspectFillImage(camImg, into: pipRect)
-                composite = Self.compositePiP(pipImg, in: pipRect, shape: cfg.pipShape, over: composite)
+                let key = PiPMaskKey(width: canvasWidth, height: canvasHeight,
+                                     position: cfg.pipPosition, size: cfg.pipSize, shape: cfg.pipShape)
+                composite = compositePiP(pipImg, in: pipRect, shape: cfg.pipShape, key: key, over: composite)
             }
         }
 
@@ -387,7 +407,9 @@ public final class FrameCompositor: @unchecked Sendable {
         let scale = encode ? 1 : previewScale
         let width = Int((CGFloat(config.width) * scale).rounded())
         let height = Int((CGFloat(config.height) * scale).rounded())
-        guard let context = bitmapContext(width: width, height: height) else { return }
+        guard let context = reusableQuartzContext(width: width, height: height) else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
         let canvas = CGRect(x: 0, y: 0, width: config.width, height: config.height)
         context.scaleBy(x: CGFloat(width) / canvas.width, y: CGFloat(height) / canvas.height)
         context.setFillColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1)
@@ -432,6 +454,16 @@ public final class FrameCompositor: @unchecked Sendable {
             previewRevision = revision
             onPreviewFrame(image)
         }
+    }
+
+    private func reusableQuartzContext(width: Int, height: Int) -> CGContext? {
+        if let existing = quartzContext, quartzContextSize.width == width, quartzContextSize.height == height {
+            return existing
+        }
+        let created = bitmapContext(width: width, height: height)
+        quartzContext = created
+        quartzContextSize = created == nil ? (0, 0) : (width, height)
+        return created
     }
 
     private func bitmapContext(width: Int, height: Int) -> CGContext? {
@@ -536,7 +568,7 @@ public final class FrameCompositor: @unchecked Sendable {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
-    private static func compositePiP(_ pipImg: CIImage, in pipRect: CGRect, shape: PiPShape, over background: CIImage) -> CIImage {
+    private func compositePiP(_ pipImg: CIImage, in pipRect: CGRect, shape: PiPShape, key: PiPMaskKey, over background: CIImage) -> CIImage {
         let borderInset: CGFloat = -3
         let borderRect = pipRect.insetBy(dx: borderInset, dy: borderInset)
 
@@ -546,30 +578,37 @@ public final class FrameCompositor: @unchecked Sendable {
             return pipImg.composited(over: border.composited(over: background))
 
         case .rounded, .circle:
-            let radius: CGFloat = (shape == .circle) ? (pipRect.width / 2.0) : min(22, pipRect.height * 0.14)
-            let borderRadius = radius + abs(borderInset)
+            if cachedPiPMaskKey != key {
+                let radius: CGFloat = (shape == .circle) ? (pipRect.width / 2.0) : min(22, pipRect.height * 0.14)
+                let borderRadius = radius + abs(borderInset)
 
-            guard let maskFilter = CIFilter(name: "CIRoundedRectangleGenerator"),
-                  let borderFilter = CIFilter(name: "CIRoundedRectangleGenerator"),
+                if let maskFilter = CIFilter(name: "CIRoundedRectangleGenerator"),
+                   let borderFilter = CIFilter(name: "CIRoundedRectangleGenerator") {
+                    borderFilter.setValue(CIVector(cgRect: borderRect), forKey: "inputExtent")
+                    borderFilter.setValue(borderRadius, forKey: "inputRadius")
+                    borderFilter.setValue(CIColor(red: 1, green: 1, blue: 1, alpha: 0.30), forKey: "inputColor")
+
+                    maskFilter.setValue(CIVector(cgRect: pipRect), forKey: "inputExtent")
+                    maskFilter.setValue(radius, forKey: "inputRadius")
+                    maskFilter.setValue(CIColor.white, forKey: "inputColor")
+
+                    cachedPiPBorderImage = borderFilter.outputImage
+                    cachedPiPMaskImage = maskFilter.outputImage
+                    cachedPiPMaskKey = key
+                } else {
+                    cachedPiPBorderImage = nil
+                    cachedPiPMaskImage = nil
+                    cachedPiPMaskKey = nil
+                }
+            }
+
+            guard let maskImg = cachedPiPMaskImage,
                   let blendFilter = CIFilter(name: "CIBlendWithAlphaMask") else {
                 let border = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.28)).cropped(to: borderRect)
                 return pipImg.composited(over: border.composited(over: background))
             }
 
-            borderFilter.setValue(CIVector(cgRect: borderRect), forKey: "inputExtent")
-            borderFilter.setValue(borderRadius, forKey: "inputRadius")
-            borderFilter.setValue(CIColor(red: 1, green: 1, blue: 1, alpha: 0.30), forKey: "inputColor")
-
-            let bgWithBorder = borderFilter.outputImage?.composited(over: background) ?? background
-
-            maskFilter.setValue(CIVector(cgRect: pipRect), forKey: "inputExtent")
-            maskFilter.setValue(radius, forKey: "inputRadius")
-            maskFilter.setValue(CIColor.white, forKey: "inputColor")
-
-            guard let maskImg = maskFilter.outputImage else {
-                return pipImg.composited(over: bgWithBorder)
-            }
-
+            let bgWithBorder = cachedPiPBorderImage?.composited(over: background) ?? background
             blendFilter.setValue(pipImg, forKey: kCIInputImageKey)
             blendFilter.setValue(bgWithBorder, forKey: kCIInputBackgroundImageKey)
             blendFilter.setValue(maskImg, forKey: kCIInputMaskImageKey)

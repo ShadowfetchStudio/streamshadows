@@ -345,7 +345,7 @@ struct InspectorSidebar: View {
     private func windowCard(for win: WindowOption) -> some View {
         let isSelected = viewModel.selectedWindow?.identifies(win) == true
         let isLiveFrame = isSelected && viewModel.captured.window?.identifies(win) == true && viewModel.captured.hasScreenFrame
-        let appIcon = NSRunningApplication(processIdentifier: win.processID)?.icon
+        let appIcon = viewModel.cachedAppIcon(for: win.processID)
         return Button {
             viewModel.selectWindow(win.id)
         } label: {
@@ -507,12 +507,15 @@ struct InspectorSidebar: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Reset") {
-                            viewModel.resetIngestURL(for: dest.platform)
+                        if !dest.platform.defaultIngestURL.isEmpty && dest.ingestURL != dest.platform.defaultIngestURL {
+                            Button("Reset") {
+                                viewModel.resetIngestURL(for: dest.platform)
+                            }
+                            .font(.caption2)
+                            .buttonStyle(.borderless)
+                            .disabled(viewModel.streamState.isActive)
+                            .help("Restore default encrypted RTMPS server")
                         }
-                        .font(.caption2)
-                        .buttonStyle(.borderless)
-                        .disabled(viewModel.streamState.isActive)
                     }
 
                     TextField("rtmps://…", text: Binding(
@@ -527,6 +530,16 @@ struct InspectorSidebar: View {
                     .font(.callout.monospaced())
                     .accessibilityLabel("\(dest.platform.displayName) ingest server")
                     .disabled(viewModel.streamState.isActive)
+
+                    if dest.isEnabled && !dest.hasValidIngestURL {
+                        Label("Enter a valid rtmp:// or rtmps:// server URL.", systemImage: "exclamationmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                    } else if dest.isEnabled && !dest.isEncryptedIngestURL && !dest.platform.defaultIngestURL.isEmpty {
+                        Label("Unencrypted RTMP — click Reset for encrypted RTMPS.", systemImage: "lock.open.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -657,6 +670,13 @@ struct InspectorSidebar: View {
                         .disabled(viewModel.recordingState.isActive)
                         .help("Preserve more detail in the local file. Uses more disk space at the selected resolution and frame rate.")
 
+                    Text(viewModel.qualityPreset.recordingEstimateLabel(
+                        encoder: viewModel.encoderPreference,
+                        highQuality: viewModel.highQualityRecording
+                    ))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+
                     Toggle("Ask where to save when clicking Record", isOn: $viewModel.askRecordingLocationOnRecord)
                         .font(.callout)
 
@@ -736,9 +756,33 @@ struct InspectorSidebar: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    TextField("Custom FFmpeg path (optional)", text: $viewModel.customFFmpegPath)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
+                    HStack(spacing: 6) {
+                        TextField("Custom FFmpeg path (optional)", text: $viewModel.customFFmpegPath)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospaced())
+                            .accessibilityLabel("Custom FFmpeg executable path")
+                            .disabled(viewModel.isEncodingActive)
+
+                        Button("Browse…") {
+                            viewModel.chooseCustomFFmpegPath()
+                        }
+                        .controlSize(.small)
+                        .disabled(viewModel.isEncodingActive)
+                        .help("Choose an FFmpeg executable file")
+
+                        if !viewModel.customFFmpegPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button {
+                                viewModel.clearCustomFFmpegPath()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(viewModel.isEncodingActive)
+                            .accessibilityLabel("Clear custom FFmpeg path")
+                            .help("Resume automatic FFmpeg detection")
+                        }
+                    }
                 }
             }
 
@@ -761,22 +805,29 @@ struct InspectorSidebar: View {
                         .disabled(viewModel.logs.isEmpty)
                     }
 
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            if viewModel.logs.isEmpty {
-                                Text("No log messages yet.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                ForEach(Array(viewModel.logs.enumerated()), id: \.offset) { _, line in
-                                    Text(line)
-                                        .font(.caption2.monospaced())
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 4) {
+                                if viewModel.logs.isEmpty {
+                                    Text("No log messages yet.")
+                                        .font(.caption2)
                                         .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
+                                } else {
+                                    ForEach(Array(viewModel.logs.enumerated()), id: \.offset) { index, line in
+                                        Text(line)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                            .id(index)
+                                    }
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onChange(of: viewModel.logs.count) { _, count in
+                            guard count > 0 else { return }
+                            proxy.scrollTo(count - 1, anchor: .bottom)
+                        }
                     }
                     .frame(height: 150)
                     .padding(8)

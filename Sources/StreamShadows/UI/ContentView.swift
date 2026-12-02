@@ -228,11 +228,25 @@ struct ContentView: View {
                     .foregroundStyle(StudioStyle.accentInk)
                     .accessibilityHidden(true)
                 Text("Preview").font(.headline)
+                if viewModel.streamState.isLive || viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
+                    HStack(spacing: 5) {
+                        if viewModel.streamState.isLive {
+                            monitorBadge("ON AIR", color: .red)
+                        }
+                        if viewModel.recordingState.isRecording {
+                            monitorBadge("REC", color: .red)
+                        } else if viewModel.recordingState.isPaused {
+                            monitorBadge("PAUSED", color: .orange)
+                        }
+                    }
+                }
                 Spacer()
                 HStack(spacing: 8) {
                     Text(verbatim: "\(viewModel.qualityPreset.width) × \(viewModel.qualityPreset.height)")
                     Divider().frame(height: 12)
                     Text("\(viewModel.qualityPreset.fps) fps")
+                    Divider().frame(height: 12)
+                    Text(viewModel.encoderPreference == .hardwareVideoToolbox ? "VideoToolbox" : "x264")
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -276,6 +290,19 @@ struct ContentView: View {
         }
     }
 
+    private func monitorBadge(_ text: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 5, height: 5)
+            Text(text)
+                .font(.caption2.weight(.bold))
+                .tracking(0.5)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(color.opacity(0.14), in: Capsule())
+        .foregroundStyle(color)
+    }
+
     private var sourceToolbar: some View {
         HStack(spacing: 8) {
             Menu {
@@ -301,6 +328,22 @@ struct ContentView: View {
                 .controlSize(.small)
                 .help("Switch between full screen and single window (⌘⇧T)")
                 sourcePicker
+                if viewModel.sourceMode == .screenWithCameraPiP {
+                    Menu {
+                        ForEach(PiPPosition.allCases) { pos in
+                            Button { viewModel.pipPosition = pos } label: {
+                                Label(pos.title, systemImage: viewModel.pipPosition == pos ? "checkmark" : "rectangle.inset.bottomright.filled")
+                            }
+                        }
+                    } label: {
+                        Label(viewModel.pipPosition.title, systemImage: "pip.enter")
+                            .font(.caption)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .accessibilityLabel("Picture-in-Picture corner")
+                    .help("Change camera Picture-in-Picture corner")
+                }
                 Spacer(minLength: 0)
                 Button {
                     Task { await viewModel.refreshScreenSources() }
@@ -312,7 +355,38 @@ struct ContentView: View {
                 .accessibilityLabel("Refresh capture sources")
                 .help("Refresh displays and windows (⌘⇧U)")
             } else {
-                Spacer()
+                Divider().frame(height: 14)
+                if !viewModel.cameras.isEmpty {
+                    Picker("Camera", selection: Binding(
+                        get: { viewModel.selectedCameraID ?? "" },
+                        set: { viewModel.selectCamera($0.isEmpty ? nil : $0) }
+                    )) {
+                        ForEach(viewModel.cameras) { cam in
+                            Text(cam.name).tag(cam.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 240)
+                    .help("Choose which camera to capture")
+                } else {
+                    Text("No camera detected")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    viewModel.mirrorCamera.toggle()
+                } label: {
+                    Label("Mirror", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                }
+                .buttonStyle(.bordered)
+                .tint(viewModel.mirrorCamera ? StudioStyle.accent : nil)
+                .controlSize(.small)
+                .accessibilityLabel("Mirror camera horizontally")
+                .accessibilityValue(viewModel.mirrorCamera ? "On" : "Off")
+                .help("Flip camera horizontally")
             }
         }
     }

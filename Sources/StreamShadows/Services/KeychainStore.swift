@@ -37,6 +37,7 @@ public final class KeychainStore: StreamKeyStorage {
         if status == errSecItemNotFound {
             var newItem = query
             newItem[kSecValueData as String] = data
+            newItem[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             return SecItemAdd(newItem as CFDictionary, nil)
         }
         return status

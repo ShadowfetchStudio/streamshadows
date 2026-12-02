@@ -65,11 +65,24 @@ public final class LocalRecorder: @unchecked Sendable {
             .appendingPathComponent("StreamShadows", isDirectory: true)
     }
 
-    public static func makeRecordingURL(in directory: URL, format: RecordingFormat, date: Date = Date()) -> URL {
+    private static let filenameDateLock = NSLock()
+    private static let filenameDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
-        let stamp = formatter.string(from: date)
+        return formatter
+    }()
+
+    public static func makeRecordingURL(in directory: URL, format: RecordingFormat, date: Date = Date()) -> URL {
+        let stamp = filenameDateLock.withLock { filenameDateFormatter.string(from: date) }
         return directory.appendingPathComponent("StreamShadows_\(stamp).\(format.fileExtension)")
+    }
+
+    static func normalizedOutputURL(_ url: URL, format: RecordingFormat) -> URL {
+        let ext = url.pathExtension.lowercased()
+        if ext.isEmpty {
+            return url.appendingPathExtension(format.fileExtension)
+        }
+        return url
     }
 
     public static func availableDiskSpaceBytes(for directory: URL) -> Int64? {
@@ -97,17 +110,7 @@ public final class LocalRecorder: @unchecked Sendable {
         outputPath: String,
         highQuality: Bool = false
     ) -> [String] {
-        let recordBitrateKbps: Int
-        if highQuality {
-            switch preset {
-            case .p720_30: recordBitrateKbps = 12_000
-            case .p720_60: recordBitrateKbps = 20_000
-            case .p1080_30: recordBitrateKbps = 24_000
-            case .p1080_60: recordBitrateKbps = 40_000
-            }
-        } else {
-            recordBitrateKbps = max(preset.videoBitrateKbps, preset.width >= 1920 ? 8000 : 5000)
-        }
+        let recordBitrateKbps = preset.recordingVideoBitrateKbps(highQuality: highQuality)
 
         var args: [String] = [
             "-hide_banner",
@@ -166,13 +169,14 @@ public final class LocalRecorder: @unchecked Sendable {
         customFFmpegPath: String = "",
         highQuality: Bool = false
     ) throws -> URL {
+        let resolvedOutputURL = Self.normalizedOutputURL(outputURL, format: format)
         try lifecycle.withLock {
             guard lock.withLock({ process == nil }) else { throw LocalRecorderError.alreadyRecording }
-            try launch(outputURL: outputURL, format: format, preset: preset, encoder: encoder,
+            try launch(outputURL: resolvedOutputURL, format: format, preset: preset, encoder: encoder,
                        customFFmpegPath: customFFmpegPath, highQuality: highQuality)
         }
-        onLogLine?("Recording started → \(outputURL.path)")
-        return outputURL
+        onLogLine?("Recording started → \(resolvedOutputURL.path)")
+        return resolvedOutputURL
     }
 
     private func launch(outputURL: URL, format: RecordingFormat, preset: VideoQualityPreset,
@@ -208,6 +212,7 @@ public final class LocalRecorder: @unchecked Sendable {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ffmpegPath)
         proc.arguments = args
+        proc.environment = RTMPStreamer.encoderEnvironment(ProcessInfo.processInfo.environment)
 
         let input = Pipe()
         proc.standardInput = input
@@ -272,11 +277,16 @@ public final class LocalRecorder: @unchecked Sendable {
         do {
             try proc.run()
         } catch {
+            try? input.fileHandleForReading.close()
+            try? stderrPipe.fileHandleForWriting.close()
             diagnostics.finish()
             completion.leave()
             cleanupInput()
             throw LocalRecorderError.processFailedToStart(error.localizedDescription)
         }
+        // Close parent's unused ends of the pipes so EOF propagates reliably.
+        try? input.fileHandleForReading.close()
+        try? stderrPipe.fileHandleForWriting.close()
 
         let handle = input.fileHandleForWriting
         lock.withLock {

@@ -20,7 +20,7 @@ struct LevelMeterView: View {
                 let threshold = floorDB + Double(index) * -floorDB / Double(count)
                 let color: Color
                 if decibels < threshold {
-                    color = StudioStyle.border
+                    color = StudioStyle.border.opacity(0.65)
                 } else if threshold >= -3 {
                     color = .red
                 } else if threshold >= -12 {
@@ -29,10 +29,10 @@ struct LevelMeterView: View {
                     color = StudioStyle.accent
                 }
                 let rect = CGRect(x: CGFloat(index) * pitch, y: 0, width: segmentWidth, height: size.height)
-                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
+                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
             }
         }
-        .frame(height: 7)
+        .frame(height: 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name) peak level")
         .accessibilityValue(isMuted ? "Muted" : hasSignal ? "\(Int(decibels.rounded())) dBFS" : "Silent")
