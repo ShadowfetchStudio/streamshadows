@@ -27,9 +27,13 @@ enum TimestampedCapture {
 
         // BITMAPINFOHEADER, little-endian BI_RGB with negative height for top-down BGRA.
         func little(_ value: Int32) -> [UInt8] { withUnsafeBytes(of: value.littleEndian) { Array($0) } }
-        let bitmap = little(40) + little(Int32(preset.width)) + little(-Int32(preset.height))
-            + [1, 0, 32, 0] + little(0) + little(Int32(preset.width * preset.height * 4))
-            + [UInt8](repeating: 0, count: 16)
+        var bitmap = little(40)
+        bitmap += little(Int32(preset.width))
+        bitmap += little(-Int32(preset.height))
+        bitmap += [1, 0, 32, 0] // One plane, 32 bits per pixel.
+        bitmap += little(0)
+        bitmap += little(Int32(preset.width * preset.height * 4))
+        bitmap += [UInt8](repeating: 0, count: 16)
         let dimensions = element(0xB0, number(UInt64(preset.width))) + element(0xBA, number(UInt64(preset.height)))
         var video = element(0xD7, [1]) + element(0x73C5, [1]) + element(0x83, [1])
         video += element(0x86, Array("V_MS/VFW/FOURCC".utf8)) + element(0x63A2, bitmap)

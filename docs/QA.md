@@ -49,11 +49,46 @@ With both offline mixer channels muted, three eight-second samples used a median
 
 The baseline headless compositor produced one distinct image in eight samples taken one second apart. The 1.5.0 Quartz fallback produced eight distinct images from the same source sequence. The hour-long workloads exercise different amounts of encoder work as a result. The matching-input test above isolates the recorder with identical video and audio on both revisions. The endurance workload's mixed audio tracks contain timer-generated silence. Tone amplitude was measured separately.
 
+## One hour of repeated streaming and recording
+
+Both runs passed every assertion. The candidate completed 19 recordings in each of MP4, MKV and MOV and 114 RTMP receiver files. Each cycle decoded one local file and both receivers and removed its files. Session setup, stopping, probes and starting the next cycle count toward wall time. The candidate's first receiver contained 52 minutes 31 seconds across those sessions. It met each budget for the hour-long repeated-session workload.
+
+| Measured over the whole process | 1.4.0 reference | 1.5.0 mixed-session candidate |
+| --- | ---: | ---: |
+| Wall duration | 3,602.0 s | 3,602.9 s |
+| Completed sessions / decoded files | 63 / 189 | 57 / 171 |
+| Aggregate test-family CPU | 39.5% | 83.3% |
+| XCTest peak / largest child peak | 45.3 / 134.4 MiB | 48.7 / 143.8 MiB |
+| Median resident memory after five sessions / final resident memory | 32.3 / 27.9 MiB | 29.9 / 27.4 MiB |
+| First media p95 / maximum | 238 / 272 ms | 236 / 246 ms |
+| Absolute decoded A/V duration difference p95 / maximum | 54.7 / 64.0 ms | 52.0 / 76.0 ms |
+| Publisher input drops / frames decoded at first receiver | 452 / 104,800 (0.43%) | 232 / 94,483 (0.25%) |
+| Maximum media in one cycle / cumulative media | 1.30 / 80.37 MiB | 66.43 / 3,485.63 MiB |
+
+The mixed-session candidate included the Quartz, reconnect and audio-processing fixes. The later optimization for X-compatible 1080p60 was separately exercised by the preset matrix. It does not cap the 720p30 workload used here.
+
 ## Presets, latency and failures
 
-The software matrix exercised 720p30, 720p60, 1080p30 and 1080p60 with three live destinations and a high-quality local recording. All sixteen files decoded at their expected dimensions and cadence. With X enabled, the shared 1080p60 publisher produced 30 fps for all three destinations while the local recording retained 60 fps. The eight-pulse software latency test measured a median of 89.5 ms and maximum of 99.5 ms from producer color change to a decoded loopback pixel.
+The software matrix exercised 720p30, 720p60, 1080p30 and 1080p60 with three live destinations and a high-quality local recording. All sixteen files decoded at their expected dimensions and cadence. With X enabled, the shared 1080p60 publisher produced 30 fps for all three destinations while the local recording retained 60 fps. A first pass counted 172 raw publisher input drops in this six-second workload. Selecting the 30 fps cadence before the FIFO reduced that count to four in the final independent run. The eight-pulse software latency test measured a median of 92.3 ms and maximum of 105.9 ms from producer color change to a decoded loopback pixel on the integrated candidate.
 
 An encoder fixture wrote part of a file and exited with a simulated disk-full error. The recorder preserved both the previous take and the staged partial, and surfaced the disk error with the recovery path. A second case used an existing file where a destination directory was required. The recorder rejected the request before creating a staging file and preserved the existing bytes.
+
+## Ten-minute continuous session under contention
+
+One 600-second run held both receivers open while the machine also ran the preset matrix and other endurance jobs. The MP4 contained 600.488 seconds of media. The receivers contained 601.121 and 601.087 seconds, including the recording pause. All three outputs decoded. The publisher counted 363 input drops relative to 18,033 frames at the first receiver, or 2.01%, above the 1% target. Constant-rate encoded frame counts can include repeats when the bounded input queue drops work. The three files occupied 709.5 MiB. Including shutdown and three full decoder probes, the test took 685.25 seconds, consumed 88.2% of one core on average and used 49.6 MiB peak XCTest RSS. The largest child peaked at 143.5 MiB.
+
+## One uninterrupted hour on the integrated candidate
+
+Both loopback receivers stayed connected throughout a single 3,600-second 720p30 session with simultaneous high-quality MP4 recording. All three outputs showed eight different decoded images in each eight-sample window starting at 0, 1,800 and 3,590 seconds. A scan of every packet found zero backward decoding timestamps on all six tracks. The largest video packet interval was 34 ms live and 54.7 ms in the recording. The largest audio packet interval was 22 ms. Live keyframes were never more than two seconds apart. The files totaled 4,250.68 MiB.
+
+The full run passed in 4,046.5 seconds including teardown and complete decoding. The MP4 contained 3,600.555 seconds and 108,016 video frames. Each receiver contained 3,601.130 seconds and 108,033 video frames. The publisher counted 285 input drops (0.26%), and first media arrived in 228 ms. Family CPU averaged 87.1% of one core. XCTest peaked at 52.5 MiB and finished at 19.1 MiB. The largest individual child peaked at 143.1 MiB.
+
+From minute 7.5 through minute 59.5, 53 one-minute samples counted five active processes each. Their summed resident sizes ranged from 214.5 to 294.4 MiB. Shared pages can be counted in multiple processes. XCTest itself used 22.0–30.3 MiB in those samples. The command below reproduces the single-session timing.
+
+```sh
+STREAMSHADOWS_ENDURANCE_SECONDS=3600 STREAMSHADOWS_ENDURANCE_SESSION_SECONDS=3600 \
+  swift test -c release --filter testEnduranceMixedMedia
+```
 
 ## Coverage boundaries
 
