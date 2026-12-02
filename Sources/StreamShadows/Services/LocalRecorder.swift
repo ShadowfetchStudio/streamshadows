@@ -124,13 +124,20 @@ public final class LocalRecorder: @unchecked Sendable {
             "-fps_mode", "cfr",
             // Video encoding
             "-c:v", encoder.rawValue,
-            "-pix_fmt", "yuv420p",
+            "-pix_fmt", encoder == .hardwareVideoToolbox ? "nv12" : "yuv420p",
             "-r", "\(preset.fps)",
             "-g", "\(preset.fps * 2)"
         ]
 
         if encoder == .hardwareVideoToolbox {
-            args.append(contentsOf: ["-b:v", "\(recordBitrateKbps)k", "-realtime", "true", "-bf", "0"])
+            args.append(contentsOf: [
+                "-profile:v", "high",
+                "-coder", "cabac",
+                "-prio_speed", "true",
+                "-b:v", "\(recordBitrateKbps)k",
+                "-realtime", "true",
+                "-bf", "0"
+            ])
         } else {
             args.append(contentsOf: ["-preset", "veryfast", "-tune", "zerolatency", "-crf", highQuality ? "16" : "20"])
         }

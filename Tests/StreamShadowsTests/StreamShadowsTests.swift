@@ -361,4 +361,33 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertEqual(scratch, [70, 0, 0])
         XCTAssertEqual(ring.count, 0)
     }
+
+    func testHardwareAndSoftwareCBRArgumentsAndBuffering() {
+        let vtArgs = RTMPStreamer.buildFFmpegArguments(
+            videoPipePath: "/tmp/v.fifo",
+            audioPipePath: "/tmp/a.fifo",
+            preset: .p1080_30,
+            encoder: .hardwareVideoToolbox,
+            destinationURLs: ["rtmps://a.rtmps.youtube.com/live2/key1"]
+        )
+        XCTAssertTrue(vtArgs.contains("-constant_bit_rate"))
+        XCTAssertTrue(vtArgs.contains("nv12"))
+        XCTAssertTrue(vtArgs.contains("-prio_speed"))
+        XCTAssertFalse(vtArgs.contains("-maxrate"), "VideoToolbox disables CBR when -maxrate is combined with -constant_bit_rate")
+
+        let x264Args = RTMPStreamer.buildFFmpegArguments(
+            videoPipePath: "/tmp/v.fifo",
+            audioPipePath: "/tmp/a.fifo",
+            preset: .p1080_30,
+            encoder: .softwareX264,
+            destinationURLs: [
+                "rtmps://a.rtmps.youtube.com/live2/key1",
+                "rtmps://a.live.x.com/x/key2"
+            ]
+        )
+        XCTAssertTrue(x264Args.contains("-minrate"))
+        XCTAssertTrue(x264Args.contains("-maxrate"))
+        XCTAssertTrue(x264Args.contains { $0.contains("nal-hrd=cbr") })
+        XCTAssertTrue(x264Args.contains { $0.contains("queue_size=240") })
+    }
 }

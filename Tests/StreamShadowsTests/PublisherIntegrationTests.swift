@@ -609,6 +609,96 @@ final class PublisherIntegrationTests: XCTestCase {
         try runPipeline([.youtube], preset: .p720_30, encoder: .softwareX264, format: .mp4, seconds: 3)
     }
 
+    func testSoftwareGameplayLowMotionBitrateStaysConstant() throws {
+        try assertConstantBitrateOnLowMotionScene(encoder: .softwareX264)
+    }
+
+    func testHardwareGameplayLowMotionBitrateStaysConstant() throws {
+        try assertConstantBitrateOnLowMotionScene(encoder: .hardwareVideoToolbox)
+    }
+
+    private func assertConstantBitrateOnLowMotionScene(encoder: VideoEncoderPreference) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-cbr-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ffmpeg = try executable("ffmpeg")
+        let ffprobe = try executable("ffprobe")
+        let preset: VideoQualityPreset = .p720_30
+        let dest = StreamDestinationConfig(platform: .youtube, isEnabled: true,
+                                           ingestURL: "rtmp://127.0.0.1:\(try port())/live", streamKey: "cbr-test")
+        let outputURL = folder.appendingPathComponent("cbr.flv")
+        let receiver = Process()
+        receiver.executableURL = URL(fileURLWithPath: ffmpeg)
+        receiver.arguments = ["-nostdin", "-loglevel", "error", "-rw_timeout", "3000000", "-listen", "1",
+                              "-probesize", "32768", "-analyzeduration", "1",
+                              "-i", try XCTUnwrap(dest.fullRTMPURL), "-c", "copy", "-flush_packets", "1", outputURL.path]
+        receiver.standardError = FileHandle.nullDevice
+        try receiver.run()
+        defer { if receiver.isRunning { kill(receiver.processIdentifier, SIGKILL) } }
+        Thread.sleep(forTimeInterval: 0.3)
+
+        let streamer = RTMPStreamer()
+        let compositor = FrameCompositor()
+        let mixer = AudioMixer()
+        let streamDone = expectation(description: "cbr publisher closed")
+        streamer.onTerminated = { _, error in
+            XCTAssertNil(error)
+            streamDone.fulfill()
+        }
+        compositor.onEncodedVideoFrame = { buffer in streamer.writeVideoFrame(buffer) }
+        mixer.onMixedPCMFrame = { data in streamer.writeAudioFrame(data) }
+
+        var config = CompositorConfig()
+        config.width = preset.width
+        config.height = preset.height
+        config.fps = preset.fps
+        config.mode = .screenOnly
+        config.isStreaming = true
+        config.isPreviewPaused = true
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, preset.width, preset.height, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+        let staticFrame = try XCTUnwrap(pixel)
+        CVPixelBufferLockBaseAddress(staticFrame, [])
+        memset(CVPixelBufferGetBaseAddress(staticFrame), 0x24,
+               CVPixelBufferGetBytesPerRow(staticFrame) * CVPixelBufferGetHeight(staticFrame))
+        CVPixelBufferUnlockBaseAddress(staticFrame, [])
+        compositor.updateScreenFrame(staticFrame)
+        compositor.updateConfig(config)
+        var mix = AudioMixerSettings()
+        mix.isStreaming = true
+        mixer.updateSettings(mix)
+
+        try streamer.start(destinations: [dest], preset: preset, encoder: encoder, customFFmpegPath: ffmpeg)
+        compositor.start()
+        mixer.start()
+        Thread.sleep(forTimeInterval: 5.0)
+        compositor.stop()
+        mixer.stop()
+        streamer.stop()
+        wait(for: [streamDone], timeout: 10)
+
+        let deadline = Date().addingTimeInterval(8)
+        while receiver.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertFalse(receiver.isRunning, "CBR receiver did not observe disconnect")
+
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: ffprobe)
+        probe.arguments = ["-v", "error", "-show_entries", "stream=codec_name:format=duration", "-of", "json", outputURL.path]
+        let pipe = Pipe()
+        probe.standardOutput = pipe
+        try probe.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        probe.waitUntilExit()
+        XCTAssertEqual(probe.terminationStatus, 0)
+        let parsed = try JSONDecoder().decode(Probe.self, from: data)
+        let duration = try XCTUnwrap(Double(parsed.format["duration"] ?? ""))
+        let bytes = try XCTUnwrap(outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        let kbps = (Double(bytes) * 8.0 / 1000.0) / max(0.1, duration)
+        print("CBR \(encoder.rawValue) low-motion kbps=\(Int(kbps.rounded())) target=\(preset.videoBitrateKbps) drops=\(streamer.droppedVideoFrames)")
+        XCTAssertGreaterThan(kbps, Double(preset.videoBitrateKbps) * 0.75,
+                             "Bitrate collapsed to \(Int(kbps)) kbps on low-motion scene (target \(preset.videoBitrateKbps) kbps)")
+    }
+
     func testExtendedMatrix() throws {
         guard ProcessInfo.processInfo.environment["STREAMSHADOWS_STRESS"] == "1" else {
             throw XCTSkip("Set STREAMSHADOWS_STRESS=1 for the full local receiver matrix.")

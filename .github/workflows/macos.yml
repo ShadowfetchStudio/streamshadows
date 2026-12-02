@@ -29,7 +29,7 @@ jobs:
       - name: Run unit and workflow tests
         run: swift test -c release --filter '(^|\.)(StreamShadowsTests|WorkflowTests|AudioTimingTests|CapturePipelineTests)/'
       - name: Exercise software streaming and recording over loopback
-        run: swift test -c release --filter 'PublisherIntegrationTests/test(ActiveEncoders|PublisherKeeps|RecorderKeeps|StartupFailure|SoftwareMultistream|SimultaneousStreamAndRecording|RecordingClockAfterVideoGapAndPause)'
+        run: swift test -c release --filter 'PublisherIntegrationTests/test(ActiveEncoders|PublisherKeeps|RecorderKeeps|StartupFailure|SoftwareMultistream|SoftwareGameplayLowMotionBitrateStaysConstant|SimultaneousStreamAndRecording|RecordingClockAfterVideoGapAndPause)'
       - name: Verify release bundle and archive
         env:
           CODESIGN_IDENTITY: '-'
