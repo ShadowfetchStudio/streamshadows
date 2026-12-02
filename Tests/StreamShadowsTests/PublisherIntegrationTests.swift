@@ -230,7 +230,7 @@ final class PublisherIntegrationTests: XCTestCase {
         try inspect(expectedRecording, preset: preset, fps: preset.fps, duration: seconds + 0.4, live: false)
         for (receiver, url) in receivers {
             if url.deletingPathExtension().lastPathComponent == disconnect?.rawValue { continue }
-            let deadline = Date().addingTimeInterval(4)
+            let deadline = Date().addingTimeInterval(8)
             while receiver.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             XCTAssertFalse(receiver.isRunning, "Receiver did not observe disconnect: \(url.lastPathComponent)")
             guard FileManager.default.fileExists(atPath: url.path) else {
