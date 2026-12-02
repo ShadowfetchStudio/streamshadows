@@ -1,0 +1,224 @@
+import AppKit
+import ImageIO
+import Security
+import SwiftUI
+import UniformTypeIdentifiers
+import XCTest
+@testable import StreamShadows
+
+/// Regenerate the README screenshots with UPDATE_STUDIO_IMAGES=1 swift test --filter StudioSnapshotTests.
+final class StudioSnapshotTests: XCTestCase {
+    @MainActor
+    func testGenerateStudioScreenshots() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["UPDATE_STUDIO_IMAGES"] == "1",
+                          "Opt in to updating the documentation images.")
+        let suite = "StreamShadowsSnapshots-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        let display = DisplayOption(id: 1, name: "Game Display", width: 1920, height: 1080, isMain: true)
+        model.displays = [display]
+        model.selectedDisplayID = display.id
+        model.hasScreenPermission = true
+        model.hasMicPermission = true
+        model.hasCameraPermission = true
+        model.captured.displayID = display.id
+        model.captured.hasScreenFrame = true
+        model.microphones = [CaptureDeviceOption(id: "sample-mic", name: "Studio Microphone")]
+        model.selectedMicID = model.microphones.first?.id
+        model.cameras = [CaptureDeviceOption(id: "sample-camera", name: "Studio Camera")]
+        model.selectedCameraID = model.cameras.first?.id
+        model.detectedFFmpegPath = "/usr/local/bin/ffmpeg"
+        model.qualityPreset = .p1080_60
+        model.destinations = StreamingPlatform.allCases.map {
+            StreamDestinationConfig(platform: $0, isEnabled: $0 == .youtube, streamKey: $0 == .youtube ? "example" : "")
+        }
+        model.micAudioVolume = 0.86
+        model.systemAudioVolume = 0.72
+        model.meterDisplay.value = AudioLevels(systemPeak: 0.38, micPeak: 0.55, masterPeak: 0.63)
+        model.previewDisplay.value = try mountainLakeFrame()
+        let output = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/images")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+
+        model.streamState = .live(startedAt: Date(timeIntervalSince1970: 0))
+        model.elapsedTimeText = "00:12:48"
+        model.telemetry.fps = "60"
+        model.telemetry.bitrate = "6000 kbps"
+        try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
+                         to: output.appendingPathComponent("studio-dark.png"))
+        model.streamState = .idle
+        try await render(model, tab: .destinations, appearance: .light, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-light.png"))
+    }
+
+    @MainActor
+    private func render(_ model: StreamViewModel, tab: InspectorTab, appearance: ColorScheme,
+                        size: CGSize, to url: URL) async throws {
+        _ = NSApplication.shared
+        let bounds = CGRect(origin: .zero, size: size)
+        let content = ContentView(viewModel: model, inspectorTab: tab)
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, appearance)
+            .environment(\.controlActiveState, .key)
+        let hosting = NSHostingView(rootView: content)
+        let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
+        window.contentView = hosting
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        hosting.frame = bounds
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        hosting.displayIfNeeded()
+        let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: bounds))
+        hosting.cacheDisplay(in: bounds, to: bitmap)
+        let image = try XCTUnwrap(bitmap.cgImage)
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        let filters = IMAGEIO_PNG_FILTER_NONE | IMAGEIO_PNG_FILTER_SUB | IMAGEIO_PNG_FILTER_UP
+            | IMAGEIO_PNG_FILTER_AVG | IMAGEIO_PNG_FILTER_PAETH
+        let settings = [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: filters]]
+        CGImageDestinationAddImage(destination, image, settings as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination), "Could not save \(url.lastPathComponent)")
+    }
+
+    private struct SampleKeys: StreamKeyStorage {
+        func loadStreamKey(for platform: StreamingPlatform) -> String { "" }
+        func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus { errSecSuccess }
+    }
+
+    /// A deterministic, original sample frame; it has no dependency on a game, device or media library.
+    private func mountainLakeFrame() throws -> CGImage {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 1280, height: 720, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        func color(_ rgb: UInt32) -> CGColor {
+            CGColor(srgbRed: CGFloat(rgb >> 16 & 255) / 255,
+                    green: CGFloat(rgb >> 8 & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+        func gradient(_ top: UInt32, _ bottom: UInt32, from: CGFloat, to: CGFloat) {
+            let fill = CGGradient(colorsSpace: space, colors: [color(top), color(bottom)] as CFArray, locations: nil)!
+            ctx.drawLinearGradient(fill, start: CGPoint(x: 0, y: from), end: CGPoint(x: 0, y: to),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        func polygon(_ points: [CGPoint], _ fill: UInt32) {
+            ctx.setFillColor(color(fill))
+            ctx.beginPath()
+            ctx.addLines(between: points)
+            ctx.closePath()
+            ctx.fillPath()
+        }
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        var seed: UInt64 = 295
+        func unit() -> CGFloat {
+            seed = seed &* 6364136223846793005 &+ 1
+            return CGFloat(seed >> 40) / 16777216
+        }
+        gradient(0x294961, 0xFFC293, from: 720, to: 337)
+        // Wisps catch the last light over the alpine ridgeline.
+        for _ in 0..<24 {
+            let x = unit() * 1280
+            let y = 455 + unit() * 165
+            let width = 20 + unit() * 95
+            ctx.setFillColor(color(0xF7CFB2).copy(alpha: 0.03 + unit() * 0.10)!)
+            ctx.fillEllipse(in: CGRect(x: x, y: y, width: width, height: 1 + unit() * 2))
+        }
+        ctx.setFillColor(color(0xFFDCAC))
+        ctx.fillEllipse(in: CGRect(x: 832, y: 410, width: 106, height: 106))
+
+        // Silhouettes descend toward the right-hand gap in the valley.
+        func ridge(_ heights: [CGFloat], jaggedness: CGFloat, fill: UInt32) {
+            var path = [point(0, 0)]
+            let step = 1280 / CGFloat(heights.count - 1)
+            for (index, height) in heights.dropLast().enumerated() {
+                for segment in 0..<12 {
+                    let t = CGFloat(segment) / 12
+                    path.append(point(step * (CGFloat(index) + t),
+                                      height * (1 - t) + heights[index + 1] * t + unit() * jaggedness))
+                }
+            }
+            path += [point(1280, heights.last!), point(1280, 0)]
+            polygon(path, fill)
+        }
+        ridge([391, 420, 396, 460, 428, 436, 389, 418, 383, 409, 372, 410, 401], jaggedness: 8, fill: 0xBD9898)
+        ridge([419, 462, 438, 510, 448, 423, 444, 378, 349, 371, 385, 352, 386], jaggedness: 15, fill: 0x8C808F)
+        ridge([460, 490, 450, 418, 391, 374, 388, 340, 317, 323, 364, 384, 406], jaggedness: 10, fill: 0x566977)
+        ridge([397, 369, 352, 372, 331, 315, 333, 295, 301, 314, 333, 351, 392], jaggedness: 10, fill: 0x344F5A)
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: 0, y: 0, width: 1280, height: 280))
+        gradient(0xA3948F, 0x355461, from: 280, to: 0)
+        ctx.restoreGState()
+        // Low-angle highlights soften and lengthen toward the near shore.
+        for _ in 0..<430 {
+            let y = 20 + unit() * 258
+            let distance = 1 - y / 280
+            let x = 915 + (unit() - 0.5) * (330 + distance * 530)
+            ctx.setFillColor(color(0xECC5A6).copy(alpha: 0.12 + unit() * 0.26)!)
+            ctx.fill(CGRect(x: x, y: y, width: 2 + unit() * (6 + distance * 30), height: 0.5 + distance))
+        }
+
+        func pine(x: CGFloat, y: CGFloat, height: CGFloat, fill: UInt32) {
+            let width = height * 0.19
+            ctx.setFillColor(color(fill))
+            ctx.fill(CGRect(x: x - height * 0.012, y: y, width: height * 0.024, height: height * 0.6))
+            for level in 0..<4 {
+                let base = y + height * (0.09 + 0.17 * CGFloat(level))
+                let spread = width * (1 - 0.19 * CGFloat(level))
+                polygon([point(x - spread, base), point(x, base + height * (0.52 - 0.07 * CGFloat(level))),
+                         point(x + spread, base)], fill)
+            }
+        }
+        func bank(_ anchor: CGFloat, _ extent: CGFloat, _ low: CGFloat, _ high: CGFloat, _ fill: UInt32) {
+            var outline = [point(anchor, low)]
+            for index in 0...100 {
+                let t = CGFloat(index) / 100
+                let x = anchor + extent * t
+                let y = low + pow(t, 1.45) * (high - low)
+                outline.append(point(x, y))
+                pine(x: x, y: y - 3, height: 4 + (14 + 63 * t) * (0.3 + unit()), fill: fill)
+            }
+            for index in (1...75).reversed() {
+                let t = CGFloat(index) / 75
+                let shore = low - (high - low) * (0.6 * t + 0.28 * t * t)
+                let bends = sin(t * 9.5) * sin(t * .pi) * min(18, (high - low) * 0.15)
+                outline.append(point(anchor + extent * t, shore + bends + unit() * t * 1.6))
+            }
+            polygon(outline, fill)
+        }
+        bank(630, -630, 273, 366, 0x294650)
+        bank(910, 370, 275, 313, 0x3E555E)
+        // A fire lookout makes the foreground readable at thumbnail size.
+        let tower = color(0x1C353E)
+        ctx.setStrokeColor(tower)
+        ctx.setLineWidth(3)
+        for (a, b) in [(point(282, 308), point(289, 363)), (point(312, 308), point(307, 363)),
+                       (point(284, 319), point(307, 350)), (point(312, 319), point(288, 350))] {
+            ctx.strokeLineSegments(between: [a, b])
+        }
+        ctx.setFillColor(tower)
+        ctx.fill(CGRect(x: 283, y: 359, width: 30, height: 17))
+        ctx.setFillColor(color(0xF6C799))
+        ctx.fill(CGRect(x: 287, y: 365, width: 7, height: 6))
+        ctx.fill(CGRect(x: 296, y: 365, width: 8, height: 6))
+        polygon([point(278, 376), point(298, 386), point(318, 376)], 0x1C353E)
+        bank(485, -485, 133, 272, 0x193740)
+        bank(1035, 245, 82, 207, 0x23414A)
+        bank(188, -188, 46, 141, 0x112932)
+        pine(x: 58, y: 132, height: 216, fill: 0x112932)
+        pine(x: 1174, y: 102, height: 135, fill: 0x1C353E)
+        // A quiet navigation compass identifies the image as a game feed.
+        ctx.setStrokeColor(color(0xFFF3DB).copy(alpha: 0.82)!)
+        ctx.setLineWidth(1.5)
+        for index in -6...6 where index != 0 {
+            let x = 640 + CGFloat(index) * 16
+            let height: CGFloat = index.isMultiple(of: 3) ? 8 : 4
+            ctx.strokeLineSegments(between: [point(x, 681), point(x, 681 - height)])
+        }
+        polygon([point(635, 681), point(645, 681), point(640, 674)], 0xFFF3DB)
+        return try XCTUnwrap(ctx.makeImage())
+    }
+}

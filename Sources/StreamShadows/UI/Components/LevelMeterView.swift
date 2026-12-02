@@ -2,28 +2,39 @@ import SwiftUI
 
 struct LevelMeterView: View {
     @ObservedObject var meters: DisplayValue<AudioLevels>
+    let name: String
     let peak: KeyPath<AudioLevels, Float>
     let isMuted: Bool
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.08))
+        let amplitude = meters.value[keyPath: peak]
+        let hasSignal = !isMuted && amplitude.isFinite && amplitude > 0
+        let decibels = hasSignal ? 20 * log10(Double(min(amplitude, 1))) : -.infinity
+        let floorDB = -48.0
 
-                let clamped = isMuted ? 0 : CGFloat(min(max(meters.value[keyPath: peak], 0), 1))
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [.green, .yellow, .orange, .red],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(0, geo.size.width * clamped))
-                    .animation(.linear(duration: 0.06), value: clamped)
+        Canvas { context, size in
+            let count = 24
+            let pitch = size.width / CGFloat(count)
+            let segmentWidth = max(0, pitch - 1.5)
+            for index in 0..<count {
+                let threshold = floorDB + Double(index) * -floorDB / Double(count)
+                let color: Color
+                if decibels < threshold {
+                    color = StudioStyle.border
+                } else if threshold >= -3 {
+                    color = .red
+                } else if threshold >= -12 {
+                    color = .orange
+                } else {
+                    color = StudioStyle.accent
+                }
+                let rect = CGRect(x: CGFloat(index) * pitch, y: 0, width: segmentWidth, height: size.height)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
             }
         }
-        .frame(height: 6)
+        .frame(height: 7)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name) peak level")
+        .accessibilityValue(isMuted ? "Muted" : hasSignal ? "\(Int(decibels.rounded())) dBFS" : "Silent")
     }
 }
