@@ -42,9 +42,16 @@ final class StudioSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
         model.streamState = .live(startedAt: Date(timeIntervalSince1970: 0))
+        model.activeSceneID = "gameplay"
         model.elapsedTimeText = "00:12:48"
         model.telemetry.fps = "60"
         model.telemetry.bitrate = "6000 kbps"
+        model.telemetry.speed = "1.00x"
+        model.telemetry.framesSent = 46080
+        model.bitrateHistory = [
+            5840, 5920, 6010, 5980, 6040, 5950, 6020, 6080, 5990, 6010,
+            5960, 6050, 6010, 5990, 6030, 6000, 5980, 6020, 6040, 6000
+        ]
         try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-dark.png"))
         model.streamState = .idle

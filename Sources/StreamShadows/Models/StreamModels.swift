@@ -109,6 +109,7 @@ public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Send
     case youtube = "youtube"
     case twitch = "twitch"
     case x = "x"
+    case custom = "custom"
 
     public var id: String { rawValue }
 
@@ -117,6 +118,7 @@ public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Send
         case .youtube: return "YouTube"
         case .twitch: return "Twitch"
         case .x: return "X (Twitter)"
+        case .custom: return "Custom RTMP"
         }
     }
 
@@ -125,6 +127,7 @@ public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Send
         case .youtube: return "rtmps://a.rtmps.youtube.com/live2/"
         case .twitch: return "rtmps://ingest.global-contribute.live-video.net:443/app/"
         case .x: return ""
+        case .custom: return ""
         }
     }
 
@@ -136,6 +139,8 @@ public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Send
             return "Twitch Creator Dashboard → Settings → Stream → Primary Stream Key"
         case .x:
             return "X Media Studio → Producer → Sources → Paste assigned RTMP/RTMPS URL & Stream Key"
+        case .custom:
+            return "Kick, Rumble, Facebook Live, Restream, or any custom RTMP/RTMPS server"
         }
     }
 
@@ -144,6 +149,7 @@ public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Send
         case .youtube: return "#FF0033"
         case .twitch: return "#9146FF"
         case .x: return "#1D9BF0"
+        case .custom: return "#48C9B5"
         }
     }
 }
@@ -236,6 +242,8 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
     case p720_60 = "720p60"
     case p1080_30 = "1080p30"
     case p1080_60 = "1080p60"
+    case p1440_30 = "1440p30"
+    case p1440_60 = "1440p60"
 
     public var id: String { rawValue }
 
@@ -245,6 +253,8 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         case .p720_60: return "720p • 60 fps (4,500 kbps)"
         case .p1080_30: return "1080p • 30 fps (4,500 kbps)"
         case .p1080_60: return "1080p • 60 fps (6,000 kbps)"
+        case .p1440_30: return "1440p • 30 fps (8,000 kbps)"
+        case .p1440_60: return "1440p • 60 fps (12,000 kbps)"
         }
     }
 
@@ -252,6 +262,7 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         switch self {
         case .p720_30, .p720_60: return 1280
         case .p1080_30, .p1080_60: return 1920
+        case .p1440_30, .p1440_60: return 2560
         }
     }
 
@@ -259,17 +270,18 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         switch self {
         case .p720_30, .p720_60: return 720
         case .p1080_30, .p1080_60: return 1080
+        case .p1440_30, .p1440_60: return 1440
         }
     }
 
     func publishingFPS(includesX: Bool) -> Int {
-        includesX && self == .p1080_60 ? 30 : fps
+        includesX && (self == .p1080_60 || self == .p1440_60) ? 30 : fps
     }
 
     public var fps: Int {
         switch self {
-        case .p720_30, .p1080_30: return 30
-        case .p720_60, .p1080_60: return 60
+        case .p720_30, .p1080_30, .p1440_30: return 30
+        case .p720_60, .p1080_60, .p1440_60: return 60
         }
     }
 
@@ -279,13 +291,15 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         case .p720_60: return 4500
         case .p1080_30: return 4500
         case .p1080_60: return 6000
+        case .p1440_30: return 8000
+        case .p1440_60: return 12000
         }
     }
 
     public var audioBitrateKbps: Int {
         switch self {
         case .p720_30: return 128
-        case .p720_60, .p1080_30, .p1080_60: return 160
+        case .p720_60, .p1080_30, .p1080_60, .p1440_30, .p1440_60: return 160
         }
     }
 
@@ -296,9 +310,11 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
             case .p720_60: return 20_000
             case .p1080_30: return 24_000
             case .p1080_60: return 40_000
+            case .p1440_30: return 36_000
+            case .p1440_60: return 60_000
             }
         }
-        return max(videoBitrateKbps, width >= 1920 ? 8_000 : 5_000)
+        return max(videoBitrateKbps, width >= 2560 ? 14_000 : (width >= 1920 ? 8_000 : 5_000))
     }
 
     public func recordingEstimateLabel(encoder: VideoEncoderPreference, highQuality: Bool) -> String {
@@ -400,11 +416,27 @@ public struct AudioLevels: Equatable, Sendable {
     public var systemPeak: Float = 0
     public var micPeak: Float = 0
     public var masterPeak: Float = 0
+    public var isDucking: Bool = false
 
-    public init(systemPeak: Float = 0, micPeak: Float = 0, masterPeak: Float = 0) {
+    public init(systemPeak: Float = 0, micPeak: Float = 0, masterPeak: Float = 0, isDucking: Bool = false) {
         self.systemPeak = systemPeak
         self.micPeak = micPeak
         self.masterPeak = masterPeak
+        self.isDucking = isDucking
+    }
+}
+
+public enum StreamHealthLevel: String, Equatable, Sendable {
+    case excellent
+    case fair
+    case poor
+
+    public var label: String {
+        switch self {
+        case .excellent: return "Healthy"
+        case .fair: return "Fair"
+        case .poor: return "Degraded"
+        }
     }
 }
 
@@ -414,6 +446,99 @@ public struct StreamTelemetry: Equatable, Sendable {
     public var speed: String = "0x"
     public var framesSent: Int = 0
     public var droppedFrames: Int = 0
+
+    public var bitrateKbps: Double? {
+        let lower = bitrate.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lower.isEmpty, lower != "n/a" else { return nil }
+        let numeric = lower.prefix(while: { $0.isNumber || $0 == "." })
+        guard let value = Double(numeric), value.isFinite else { return nil }
+        if lower.contains("mbits") || lower.contains("mbps") {
+            return value * 1000.0
+        }
+        return value
+    }
+
+    public var speedMultiplier: Double? {
+        let trimmed = speed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let numeric = trimmed.prefix(while: { $0.isNumber || $0 == "." })
+        guard let value = Double(numeric), value.isFinite, value > 0 else { return nil }
+        return value
+    }
+
+    public func healthLevel(targetBitrateKbps: Int, hasFailedDestination: Bool) -> StreamHealthLevel {
+        if hasFailedDestination { return .poor }
+        if let mult = speedMultiplier {
+            if mult < 0.88 { return .poor }
+            if mult < 0.96 { return .fair }
+        }
+        if let kbps = bitrateKbps, targetBitrateKbps > 0, framesSent > 30 {
+            let ratio = kbps / Double(targetBitrateKbps)
+            if ratio < 0.55 { return .poor }
+            if ratio < 0.78 { return .fair }
+        }
+        if framesSent > 60 {
+            let dropRatio = Double(droppedFrames) / Double(framesSent)
+            if dropRatio > 0.05 { return .poor }
+            if dropRatio > 0.015 { return .fair }
+        }
+        return .excellent
+    }
+}
+
+public struct ScenePreset: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var name: String
+    public var symbolName: String
+    public var sourceMode: StreamSourceMode
+    public var screenTargetMode: ScreenCaptureTargetMode
+    public var pipPosition: PiPPosition
+    public var pipSize: PiPSize
+    public var pipShape: PiPShape
+    public var mirrorCamera: Bool
+    public var systemAudioMuted: Bool
+    public var micAudioMuted: Bool
+
+    public static let defaults: [ScenePreset] = [
+        ScenePreset(
+            id: "gameplay",
+            name: "Gameplay",
+            symbolName: "gamecontroller.fill",
+            sourceMode: .screenOnly,
+            screenTargetMode: .display,
+            pipPosition: .bottomRight,
+            pipSize: .medium,
+            pipShape: .rounded,
+            mirrorCamera: true,
+            systemAudioMuted: false,
+            micAudioMuted: false
+        ),
+        ScenePreset(
+            id: "gameplay_cam",
+            name: "Game + Cam",
+            symbolName: "pip.enter",
+            sourceMode: .screenWithCameraPiP,
+            screenTargetMode: .display,
+            pipPosition: .bottomRight,
+            pipSize: .medium,
+            pipShape: .rounded,
+            mirrorCamera: true,
+            systemAudioMuted: false,
+            micAudioMuted: false
+        ),
+        ScenePreset(
+            id: "chatting",
+            name: "Just Chatting",
+            symbolName: "video.fill",
+            sourceMode: .cameraOnly,
+            screenTargetMode: .display,
+            pipPosition: .bottomRight,
+            pipSize: .medium,
+            pipShape: .rounded,
+            mirrorCamera: true,
+            systemAudioMuted: false,
+            micAudioMuted: false
+        )
+    ]
 }
 
 public enum StreamState: Equatable, Sendable {

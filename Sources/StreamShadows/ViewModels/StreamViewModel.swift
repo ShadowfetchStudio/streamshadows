@@ -131,6 +131,19 @@ public final class StreamViewModel: ObservableObject {
             pushAudioMixerSettings()
         }
     }
+    @Published public var audioDuckingAmount: Float = 0.0 {
+        didSet {
+            savePreferences()
+            pushAudioMixerSettings()
+        }
+    }
+    @Published public var micMonitoringEnabled: Bool = false {
+        didSet { pushAudioMixerSettings() }
+    }
+
+    // MARK: - Scene Presets
+    @Published public var scenes: [ScenePreset] = ScenePreset.defaults
+    @Published public var activeSceneID: String?
 
     @Published public var masterMuted: Bool = false {
         didSet { pushAudioMixerSettings() }
@@ -200,7 +213,15 @@ public final class StreamViewModel: ObservableObject {
     let previewDisplay = DisplayValue<CGImage?>(nil)
     @Published public private(set) var failedDestinations: Set<StreamingPlatform> = []
     @Published public var telemetry = StreamTelemetry()
+    @Published public var bitrateHistory: [Double] = []
     @Published public var elapsedTimeText: String = "00:00:00"
+
+    public var streamHealth: StreamHealthLevel {
+        telemetry.healthLevel(
+            targetBitrateKbps: qualityPreset.videoBitrateKbps,
+            hasFailedDestination: !failedDestinations.isEmpty
+        )
+    }
     @Published public var logs: [String] = []
     @Published public var statusBanner: String?
     private var screenCaptureNotice: String?
@@ -992,6 +1013,7 @@ public final class StreamViewModel: ObservableObject {
         failedDestinations.removeAll()
         streamState = .starting
         telemetry = StreamTelemetry()
+        bitrateHistory.removeAll()
         elapsedTimeText = "00:00:00"
 
         do {
@@ -1278,6 +1300,44 @@ public final class StreamViewModel: ObservableObject {
     public func resetMicProcessing() {
         micNoiseGateThreshold = 0.0
         micDelayMs = 0
+        audioDuckingAmount = 0.0
+    }
+
+    // MARK: - Scene Presets
+
+    public func applyScene(_ scene: ScenePreset) {
+        activeSceneID = scene.id
+        sourceMode = scene.sourceMode
+        if scene.sourceMode.usesScreen && screenTargetMode != scene.screenTargetMode {
+            screenTargetMode = scene.screenTargetMode
+        }
+        pipPosition = scene.pipPosition
+        pipSize = scene.pipSize
+        pipShape = scene.pipShape
+        mirrorCamera = scene.mirrorCamera
+        systemAudioMuted = scene.systemAudioMuted
+        micAudioMuted = scene.micAudioMuted
+        appendLog("Switched to scene “\(scene.name)”.")
+    }
+
+    public func applyScene(at index: Int) {
+        guard scenes.indices.contains(index) else { return }
+        applyScene(scenes[index])
+    }
+
+    public func saveCurrentLayoutToScene(_ sceneID: String) {
+        guard let idx = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
+        scenes[idx].sourceMode = sourceMode
+        scenes[idx].screenTargetMode = screenTargetMode
+        scenes[idx].pipPosition = pipPosition
+        scenes[idx].pipSize = pipSize
+        scenes[idx].pipShape = pipShape
+        scenes[idx].mirrorCamera = mirrorCamera
+        scenes[idx].systemAudioMuted = systemAudioMuted
+        scenes[idx].micAudioMuted = micAudioMuted
+        activeSceneID = sceneID
+        savePreferences()
+        statusBanner = "Saved current layout to “\(scenes[idx].name)”."
     }
 
     func cachedAppIcon(for processID: pid_t) -> NSImage? {
@@ -1381,6 +1441,12 @@ public final class StreamViewModel: ObservableObject {
                 guard let self, self.streamState == .starting || self.streamState.isLive else { return }
                 if case .live(let start) = self.streamState, Date().timeIntervalSince(start) >= 30 { self.reconnectAttempt = 0 }
                 self.telemetry = stats
+                if let kbps = stats.bitrateKbps {
+                    self.bitrateHistory.append(kbps)
+                    if self.bitrateHistory.count > 32 {
+                        self.bitrateHistory.removeFirst(self.bitrateHistory.count - 32)
+                    }
+                }
                 if self.streamState == .starting && stats.framesSent > 0 {
                     let startTime = Date()
                     self.streamState = .live(startedAt: startTime)
@@ -1481,6 +1547,8 @@ public final class StreamViewModel: ObservableObject {
         s.micAudioVolume = micAudioVolume
         s.micNoiseGateThreshold = micNoiseGateThreshold
         s.micDelayMs = micDelayMs
+        s.audioDuckingAmount = audioDuckingAmount
+        s.micMonitoringEnabled = micMonitoringEnabled
         s.masterMuted = masterMuted
         s.masterVolume = masterVolume
         s.isStreaming = isPipelineProducingFrames
@@ -1585,7 +1653,13 @@ public final class StreamViewModel: ObservableObject {
         micAudioVolume = Float(mixerPreference("micAudioVolume", maximum: 2, fallback: 1))
         micNoiseGateThreshold = Float(mixerPreference("micNoiseGateThreshold", maximum: 0.15, fallback: 0))
         micDelayMs = Int(mixerPreference("micDelayMs", maximum: 300, fallback: 0))
+        audioDuckingAmount = Float(mixerPreference("audioDuckingAmount", maximum: 0.70, fallback: 0))
         masterVolume = Float(mixerPreference("masterVolume", maximum: 1.5, fallback: 1))
+        if let sceneData = defaults.data(forKey: "scenePresets"),
+           let decoded = try? JSONDecoder().decode([ScenePreset].self, from: sceneData),
+           !decoded.isEmpty {
+            scenes = decoded
+        }
         if let raw = defaults.string(forKey: "qualityPreset"), let preset = VideoQualityPreset(rawValue: raw) {
             qualityPreset = preset
         }
@@ -1638,7 +1712,11 @@ public final class StreamViewModel: ObservableObject {
         defaults.set(micAudioVolume, forKey: "micAudioVolume")
         defaults.set(micNoiseGateThreshold, forKey: "micNoiseGateThreshold")
         defaults.set(micDelayMs, forKey: "micDelayMs")
+        defaults.set(audioDuckingAmount, forKey: "audioDuckingAmount")
         defaults.set(masterVolume, forKey: "masterVolume")
+        if let sceneData = try? JSONEncoder().encode(scenes) {
+            defaults.set(sceneData, forKey: "scenePresets")
+        }
         defaults.set(qualityPreset.rawValue, forKey: "qualityPreset")
         defaults.set(encoderPreference.rawValue, forKey: "encoderPreference")
         defaults.set(autoReconnectEnabled, forKey: "autoReconnectEnabled")

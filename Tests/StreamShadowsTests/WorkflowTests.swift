@@ -480,4 +480,28 @@ final class WorkflowTests: XCTestCase {
         vm.clearCustomFFmpegPath()
         XCTAssertEqual(vm.customFFmpegPath, "")
     }
+
+    @MainActor
+    func testScenePresetsCustomRTMPAnd1440pPresets() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+
+        XCTAssertTrue(vm.destinations.contains { $0.platform == .custom })
+        XCTAssertEqual(VideoQualityPreset.p1440_60.width, 2560)
+        XCTAssertEqual(VideoQualityPreset.p1440_60.height, 1440)
+        XCTAssertEqual(VideoQualityPreset.p1440_60.videoBitrateKbps, 12000)
+
+        vm.applyScene(at: 1) // Game + Cam
+        XCTAssertEqual(vm.sourceMode, .screenWithCameraPiP)
+        vm.pipPosition = .topLeft
+        vm.pipShape = .circle
+        vm.saveCurrentLayoutToScene("gameplay_cam")
+
+        let reloaded = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        reloaded.applyScene(at: 1)
+        XCTAssertEqual(reloaded.pipPosition, .topLeft)
+        XCTAssertEqual(reloaded.pipShape, .circle)
+    }
 }

@@ -42,8 +42,8 @@ The extended suite uses synthetic frames and audio, local RTMP receivers, ffprob
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v1.6.1
-(cd dist && shasum -a 256 -c StreamShadows-1.6.1-mac-arm64.zip.sha256)
+./scripts/package-release.sh v2.0.0
+(cd dist && shasum -a 256 -c StreamShadows-2.0.0-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 

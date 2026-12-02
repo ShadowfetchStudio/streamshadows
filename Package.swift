@@ -20,6 +20,7 @@ let package = Package(
                 .linkedFramework("CoreVideo"),
                 .linkedFramework("CoreImage"),
                 .linkedFramework("CoreAudio"),
+                .linkedFramework("Accelerate"),
                 .linkedFramework("Security"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("IOKit")

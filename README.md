@@ -2,7 +2,7 @@
 
 A native macOS livestreaming and recording studio built with SwiftUI, ScreenCaptureKit, AVFoundation, Metal-backed CoreImage, and hardware-accelerated H.264/AAC encoding.
 
-Stream your desktop, a single application window, your camera, or both (with rounded or circular Picture-in-Picture) to **YouTube**, **Twitch**, and **X (Twitter)** — individually or simultaneously — and record locally to **MP4**, **MKV**, or **MOV**.
+Stream your desktop, a single application window, your camera, or both (with rounded or circular Picture-in-Picture) to **YouTube**, **Twitch**, **X (Twitter)**, and **Custom RTMP(S)** (Kick, Rumble, Restream, etc.) — individually or simultaneously — up to **1440p60**, and record locally to **MP4**, **MKV**, or **MOV**.
 
 ![StreamShadows in dark mode showing the studio preview, mixer and Sources inspector with sample content](docs/images/studio-dark.png)
 

@@ -593,8 +593,8 @@ struct InspectorSidebar: View {
                     }
                 }
 
-                if dest.platform == .x && dest.isEnabled && viewModel.qualityPreset == .p1080_60 {
-                    Text("X supports 1080p at 30 fps. All live destinations will receive 30 fps. Local recording uses your selected preset.")
+                if dest.platform == .x && dest.isEnabled && (viewModel.qualityPreset == .p1080_60 || viewModel.qualityPreset == .p1440_60) {
+                    Text("X supports up to 30 fps at this resolution. All live destinations will receive 30 fps. Local recording uses your selected preset.")
                         .font(.caption2)
                 }
                 Text(dest.platform.setupHint)
@@ -609,6 +609,7 @@ struct InspectorSidebar: View {
         case .youtube: return Color(red: 1.0, green: 0.0, blue: 0.2)
         case .twitch: return Color(red: 0.57, green: 0.27, blue: 1.0)
         case .x: return .primary
+        case .custom: return StudioStyle.accent
         }
     }
 

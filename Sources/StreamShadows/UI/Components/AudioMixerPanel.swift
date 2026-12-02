@@ -16,6 +16,20 @@ struct AudioMixerPanel: View {
                 Spacer(minLength: 4)
 
                 Button {
+                    viewModel.micMonitoringEnabled.toggle()
+                } label: {
+                    Label(viewModel.micMonitoringEnabled ? "Monitor on" : "Monitor", systemImage: "headphones")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .tint(viewModel.micMonitoringEnabled ? StudioStyle.accent : nil)
+                .controlSize(.small)
+                .disabled(!viewModel.hasMicPermission || viewModel.microphones.isEmpty)
+                .accessibilityLabel("Headphone microphone monitor")
+                .accessibilityValue(viewModel.micMonitoringEnabled ? "On" : "Off")
+                .help("Listen to your processed microphone in headphones (excluded from Desktop Sound)")
+
+                Button {
                     showMicProcessingPopover.toggle()
                 } label: {
                     Label(micProcessingActive ? "Mic FX on" : "Mic FX", systemImage: "waveform.badge.mic")
@@ -58,7 +72,8 @@ struct AudioMixerPanel: View {
                     volume: $viewModel.systemAudioVolume,
                     maxVolume: 1.5,
                     peak: \.systemPeak,
-                    unavailableMessage: viewModel.sourceMode.usesScreen ? nil : "Screen capture only"
+                    unavailableMessage: viewModel.sourceMode.usesScreen ? nil : "Screen capture only",
+                    showsDuckingBadge: true
                 )
                 mixerStrip(
                     title: "Microphone",
@@ -94,12 +109,17 @@ struct AudioMixerPanel: View {
         return threshold > 0.0001 ? threshold.formatted(.percent.precision(.fractionLength(0...2))) : "Off"
     }
 
+    private var duckingLabel: String {
+        let amount = viewModel.audioDuckingAmount
+        return amount > 0.01 ? "-\(Int((amount * 100).rounded()))%" : "Off"
+    }
+
     private var micProcessingActive: Bool {
-        viewModel.micNoiseGateThreshold > 0.0001 || viewModel.micDelayMs > 0
+        viewModel.micNoiseGateThreshold > 0.0001 || viewModel.micDelayMs > 0 || viewModel.audioDuckingAmount > 0.01
     }
 
     private var micProcessingStatus: String {
-        "Noise gate \(gateLabel.lowercased()), sync delay \(viewModel.micDelayMs) ms"
+        "Noise gate \(gateLabel.lowercased()), sync delay \(viewModel.micDelayMs) ms, ducking \(duckingLabel.lowercased())"
     }
 
     private var micUnavailableMessage: String? {
@@ -177,6 +197,32 @@ struct AudioMixerPanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Auto audio ducking")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(duckingLabel)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(
+                    value: Binding(
+                        get: { Double(viewModel.audioDuckingAmount) },
+                        set: { viewModel.audioDuckingAmount = Float($0) }
+                    ),
+                    in: 0...0.70,
+                    step: 0.05
+                )
+                .accessibilityLabel("Auto audio ducking")
+                .accessibilityValue(duckingLabel)
+                Text("Smoothly lower Desktop Sound while you speak.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .frame(width: 275)
@@ -191,7 +237,8 @@ struct AudioMixerPanel: View {
         volume: Binding<Float>,
         maxVolume: Float,
         peak: KeyPath<AudioLevels, Float>,
-        unavailableMessage: String? = nil
+        unavailableMessage: String? = nil,
+        showsDuckingBadge: Bool = false
     ) -> some View {
         let isActive = (isEnabled?.wrappedValue ?? true) && unavailableMessage == nil
         let gainLabel = volume.wrappedValue.formatted(.percent.precision(.fractionLength(0)))
@@ -210,6 +257,9 @@ struct AudioMixerPanel: View {
                 .lineLimit(1)
                 .accessibilityLabel(title)
                 .accessibilityAddTraits(.isHeader)
+                if showsDuckingBadge {
+                    DuckingBadgeView(meters: viewModel.meterDisplay)
+                }
                 Spacer(minLength: 0)
                 if let isEnabled {
                     Toggle("Enable \(title)", isOn: isEnabled)
@@ -274,6 +324,23 @@ struct AudioMixerPanel: View {
             RoundedRectangle(cornerRadius: 9)
                 .strokeBorder(StudioStyle.border.opacity(0.55), lineWidth: 0.5)
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct DuckingBadgeView: View {
+    @ObservedObject var meters: DisplayValue<AudioLevels>
+
+    var body: some View {
+        if meters.value.isDucking {
+            Text("DUCK")
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.4)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(Color.orange.opacity(0.18), in: Capsule())
+                .foregroundStyle(.orange)
+                .accessibilityLabel("Auto-ducking active")
         }
     }
 }

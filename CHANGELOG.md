@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0
+
+Build 14 for Apple silicon, macOS 14 or later.
+
+- **Custom RTMP(S) destination**: Stream to Kick, Rumble, Facebook Live, Restream, or any custom `rtmp://` / `rtmps://` server alongside YouTube, Twitch, and X, with full Keychain storage and secret redaction.
+- **Scene presets with hotkeys (`⌘1`–`⌘3`)**: Built-in **Gameplay**, **Game + Cam**, and **Just Chatting** scenes in a dedicated strip under the preview monitor. Save your current source, PiP layout, and mute states back into any scene with one click or right-click.
+- **Auto Audio Ducking & Headphone Mic Monitor**: Smoothly lower Desktop Sound while speaking (0%–70% configurable in Mic FX, with a live `DUCK` badge on the Desktop strip), and toggle low-latency local headphone mic monitoring with `excludesCurrentProcessAudio` enabled in ScreenCaptureKit to prevent audio echo loops.
+- **Live Stream Health & Bitrate Sparkline**: Color-coded stream health indicator (`Healthy` / `Fair` / `Degraded`) and a live 32-sample bitrate sparkline with target reference line in the broadcast header.
+- **SIMD NV12 live pipe & 1440p30/1440p60 presets**: Added an Apple `Accelerate` (`vImage`) BGRA → NV12 BT.709 converter in `RTMPStreamer` that cuts live pipe bandwidth by 62.5% and feeds NV12 directly to VideoToolbox, plus new **1440p30 (8,000 kbps)** and **1440p60 (12,000 kbps)** presets.
+
 ## 1.6.1
 
 Build 13 for Apple silicon, macOS 14 or later.
