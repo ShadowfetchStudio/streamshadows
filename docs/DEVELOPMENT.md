@@ -2,7 +2,7 @@
 
 ## Build and run
 
-Use an Apple silicon Mac, a Swift 6 toolchain with the macOS SDK, and FFmpeg with AAC, VideoToolbox, libx264, RTMP and TLS support. Install ffprobe with FFmpeg for the media tests. The project targets macOS 14, uses system frameworks, and declares no external Swift package dependencies.
+Use an Apple silicon Mac, Xcode 27.1 with Swift 6.4 and the macOS SDK, and FFmpeg with AAC, VideoToolbox, libx264, RTMP and TLS support. Install ffprobe with FFmpeg for the media tests. The project targets macOS 14, uses system frameworks, and declares no external Swift package dependencies.
 
 ```bash
 swift --version
@@ -58,4 +58,4 @@ Apple Development signing and Developer ID distribution serve different workflow
 - On December 2, 2026, upstream listed FFmpeg 9.1 Gauss as its newest stable series and 9.0.3 as the latest 9.0 maintenance release. The release audit used the machine's existing FFmpeg 9.0.2. Review fixes and rerun the media checks when upgrading the external binary. [FFmpeg downloads](https://ffmpeg.org/download.html) · [Security advisories](https://ffmpeg.org/security.html)
 - The FFmpeg FIFO muxer defines retry limits, recovery delays and handling of failed outputs. [FIFO options](https://ffmpeg.org/ffmpeg-formats.html#fifo)
 - Check API availability before raising deployment requirements. [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit) · [Swift releases](https://www.swift.org/install/)
-- Verify toolchain changes against the hosted macOS image and the Swift package manifest. [macOS runner inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md)
+- Verify toolchain changes against the hosted macOS image and the Swift package manifest. [macOS runner inventory](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
