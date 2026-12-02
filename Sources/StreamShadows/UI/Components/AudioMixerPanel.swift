@@ -22,6 +22,7 @@ struct AudioMixerPanel: View {
                         .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.bordered)
+                .tint(micProcessingActive ? StudioStyle.accent : nil)
                 .controlSize(.small)
                 .popover(isPresented: $showMicProcessingPopover, arrowEdge: .top) {
                     micProcessingPopover
@@ -66,7 +67,8 @@ struct AudioMixerPanel: View {
                     isMuted: $viewModel.micAudioMuted,
                     volume: $viewModel.micAudioVolume,
                     maxVolume: 2,
-                    peak: \.micPeak
+                    peak: \.micPeak,
+                    unavailableMessage: micUnavailableMessage
                 )
                 mixerStrip(
                     title: "Master Output",
@@ -100,11 +102,32 @@ struct AudioMixerPanel: View {
         "Noise gate \(gateLabel.lowercased()), sync delay \(viewModel.micDelayMs) ms"
     }
 
+    private var micUnavailableMessage: String? {
+        if !viewModel.hasMicPermission {
+            return "Mic permission needed"
+        }
+        if viewModel.microphones.isEmpty {
+            return "No mic detected"
+        }
+        return nil
+    }
+
     private var micProcessingPopover: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Microphone processing", systemImage: "waveform.badge.mic")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Label("Microphone processing", systemImage: "waveform.badge.mic")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if micProcessingActive {
+                    Button("Reset") {
+                        viewModel.resetMicProcessing()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .accessibilityLabel("Reset microphone processing")
+                }
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -246,6 +269,11 @@ struct AudioMixerPanel: View {
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 9))
+        .background(StudioStyle.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(StudioStyle.border.opacity(0.55), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
     }
 }

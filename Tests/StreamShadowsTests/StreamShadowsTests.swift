@@ -295,4 +295,70 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertTrue(RTMPStreamer.isMeaningfulErrorLine("No space left on device"))
         XCTAssertFalse(RTMPStreamer.isMeaningfulErrorLine("Stream #0:0: Video: h264"))
     }
+
+    func testDestinationRejectsInternalWhitespaceControlCharsAndExtractsURLSecrets() {
+        let newlineKey = StreamDestinationConfig(
+            platform: .youtube,
+            isEnabled: true,
+            ingestURL: "rtmps://a.rtmps.youtube.com/live2/",
+            streamKey: "abc\ndef"
+        )
+        XCTAssertTrue(newlineKey.hasValidIngestURL)
+        XCTAssertNil(newlineKey.fullRTMPURL)
+        XCTAssertFalse(newlineKey.isReadyToStream)
+
+        let spaceURL = StreamDestinationConfig(
+            platform: .twitch,
+            isEnabled: true,
+            ingestURL: "rtmps://ingest.example.com/app live",
+            streamKey: "key123"
+        )
+        XCTAssertFalse(spaceURL.hasValidIngestURL)
+        XCTAssertNil(spaceURL.fullRTMPURL)
+
+        let plain = StreamDestinationConfig(
+            platform: .twitch,
+            isEnabled: true,
+            ingestURL: "rtmp://user:topsecret@live.twitch.tv/app/",
+            streamKey: "key123"
+        )
+        XCTAssertTrue(plain.hasValidIngestURL)
+        XCTAssertFalse(plain.isEncryptedIngestURL)
+        XCTAssertTrue(plain.urlSecretsToRedact.contains("topsecret"))
+        let redacted = RTMPStreamer.redactSecrets(
+            in: "Connecting to rtmp://user:topsecret@live.twitch.tv/app/key123",
+            secrets: plain.urlSecretsToRedact + ["key123"]
+        )
+        XCTAssertFalse(redacted.contains("topsecret"))
+        XCTAssertFalse(redacted.contains("key123"))
+
+        let encrypted = StreamDestinationConfig(platform: .youtube, isEnabled: true, streamKey: "k")
+        XCTAssertTrue(encrypted.isEncryptedIngestURL)
+    }
+
+    func testRecordingEstimateLabelAndNormalizedOutputURL() {
+        XCTAssertEqual(VideoQualityPreset.p1080_30.recordingVideoBitrateKbps(highQuality: false), 8_000)
+        XCTAssertEqual(VideoQualityPreset.p1080_30.recordingVideoBitrateKbps(highQuality: true), 24_000)
+        XCTAssertTrue(VideoQualityPreset.p1080_60.recordingEstimateLabel(encoder: .hardwareVideoToolbox, highQuality: true).contains("40 Mbps"))
+        XCTAssertTrue(VideoQualityPreset.p720_30.recordingEstimateLabel(encoder: .softwareX264, highQuality: false).contains("CRF 20"))
+
+        let missingExt = URL(fileURLWithPath: "/tmp/my-take")
+        XCTAssertEqual(LocalRecorder.normalizedOutputURL(missingExt, format: .mkv).pathExtension, "mkv")
+        let explicitExt = URL(fileURLWithPath: "/tmp/my-take.mp4")
+        XCTAssertEqual(LocalRecorder.normalizedOutputURL(explicitExt, format: .mp4).path, "/tmp/my-take.mp4")
+    }
+
+    func testFloatRingBufferPopIntoReuseAndWraparound() {
+        var ring = FloatRingBuffer(capacity: 5)
+        ring.push([10, 20, 30, 40])
+        var scratch = [Float](repeating: -1, count: 3)
+        ring.pop(into: &scratch)
+        XCTAssertEqual(scratch, [10, 20, 30])
+        ring.push([50, 60, 70])
+        ring.pop(into: &scratch)
+        XCTAssertEqual(scratch, [40, 50, 60])
+        ring.pop(into: &scratch)
+        XCTAssertEqual(scratch, [70, 0, 0])
+        XCTAssertEqual(ring.count, 0)
+    }
 }

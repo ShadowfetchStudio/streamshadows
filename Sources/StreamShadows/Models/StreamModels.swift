@@ -170,7 +170,10 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
 
     public var hasValidIngestURL: Bool {
         let base = ingestURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: base),
+        guard !base.isEmpty,
+              base.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              base.rangeOfCharacter(from: .controlCharacters) == nil,
+              let url = URL(string: base),
               let scheme = url.scheme?.lowercased(),
               (scheme == "rtmp" || scheme == "rtmps"),
               let host = url.host, !host.isEmpty else {
@@ -179,10 +182,32 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
         return true
     }
 
+    public var isEncryptedIngestURL: Bool {
+        let base = ingestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: base) else { return false }
+        return url.scheme?.lowercased() == "rtmps"
+    }
+
+    public var urlSecretsToRedact: [String] {
+        let base = ingestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: base) else { return [] }
+        var secrets: [String] = []
+        if let password = url.password, !password.isEmpty {
+            secrets.append(password)
+        }
+        if let user = url.user, !user.isEmpty, url.password != nil {
+            secrets.append("\(user):\(url.password ?? "")")
+        }
+        return secrets
+    }
+
     public var fullRTMPURL: String? {
         let base = ingestURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = streamKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard hasValidIngestURL, !key.isEmpty else { return nil }
+        guard hasValidIngestURL,
+              !key.isEmpty,
+              key.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              key.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
         if base.hasSuffix("/") {
             return base + key
         } else {
@@ -261,6 +286,32 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         switch self {
         case .p720_30: return 128
         case .p720_60, .p1080_30, .p1080_60: return 160
+        }
+    }
+
+    public func recordingVideoBitrateKbps(highQuality: Bool) -> Int {
+        if highQuality {
+            switch self {
+            case .p720_30: return 12_000
+            case .p720_60: return 20_000
+            case .p1080_30: return 24_000
+            case .p1080_60: return 40_000
+            }
+        }
+        return max(videoBitrateKbps, width >= 1920 ? 8_000 : 5_000)
+    }
+
+    public func recordingEstimateLabel(encoder: VideoEncoderPreference, highQuality: Bool) -> String {
+        let audioKbps = highQuality ? 320 : 192
+        switch encoder {
+        case .hardwareVideoToolbox:
+            let videoKbps = recordingVideoBitrateKbps(highQuality: highQuality)
+            let totalMbps = Double(videoKbps) / 1_000.0
+            let gbPerHour = Double(videoKbps + audioKbps) * 3600.0 / (8.0 * 1_000_000.0)
+            return String(format: "%.0f Mbps · ~%.1f GB/hr · %d kbps AAC", totalMbps, gbPerHour, audioKbps)
+        case .softwareX264:
+            let crf = highQuality ? 16 : 20
+            return "x264 CRF \(crf) · \(audioKbps) kbps AAC"
         }
     }
 }

@@ -226,6 +226,7 @@ public final class StreamViewModel: ObservableObject {
     private var reconnectAttempt: Int = 0
     private let maxReconnectAttempts: Int = 5
     private var userRequestedStreamStop: Bool = false
+    private var appIconCache: [pid_t: NSImage] = [:]
 
     private var restoringPreferences = true
     private var pendingKeyWrites: Set<StreamingPlatform> = []
@@ -1222,12 +1223,14 @@ public final class StreamViewModel: ObservableObject {
 
     public func chooseRecordingFolder() {
         let panel = NSOpenPanel()
+        panel.title = "Choose Default Recordings Folder"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = URL(fileURLWithPath: recordingDirectoryPath, isDirectory: true)
         panel.prompt = "Choose Folder"
+        NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url {
             recordingDirectoryPath = url.path
         }
@@ -1241,7 +1244,54 @@ public final class StreamViewModel: ObservableObject {
 
     public func revealLastRecordingInFinder() {
         guard let url = lastRecordingURL else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            lastRecordingURL = nil
+            statusBanner = "The last recording could not be found at \(url.lastPathComponent). It may have been moved or deleted."
+            return
+        }
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    public func chooseCustomFFmpegPath() {
+        let panel = NSOpenPanel()
+        panel.title = "Select FFmpeg Executable"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Select FFmpeg"
+        let current = customFFmpegPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: current).deletingLastPathComponent()
+        } else if let detected = detectedFFmpegPath {
+            panel.directoryURL = URL(fileURLWithPath: detected).deletingLastPathComponent()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            customFFmpegPath = url.path
+        }
+    }
+
+    public func clearCustomFFmpegPath() {
+        customFFmpegPath = ""
+    }
+
+    public func resetMicProcessing() {
+        micNoiseGateThreshold = 0.0
+        micDelayMs = 0
+    }
+
+    func cachedAppIcon(for processID: pid_t) -> NSImage? {
+        if let cached = appIconCache[processID] {
+            return cached
+        }
+        if let icon = NSRunningApplication(processIdentifier: processID)?.icon {
+            if appIconCache.count > 64 {
+                appIconCache.removeAll(keepingCapacity: true)
+            }
+            appIconCache[processID] = icon
+            return icon
+        }
+        return nil
     }
 
     private func updateSleepAssertion() {
@@ -1328,7 +1378,7 @@ public final class StreamViewModel: ObservableObject {
 
         streamer.onTelemetry = { [weak self] stats in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.streamState == .starting || self.streamState.isLive else { return }
                 if case .live(let start) = self.streamState, Date().timeIntervalSince(start) >= 30 { self.reconnectAttempt = 0 }
                 self.telemetry = stats
                 if self.streamState == .starting && stats.framesSent > 0 {
@@ -1341,7 +1391,7 @@ public final class StreamViewModel: ObservableObject {
         }
         streamer.onDestinationFailure = { [weak self] platform in
             Task { @MainActor in
-                guard let self, self.streamState.isActive else { return }
+                guard let self, self.streamState == .starting || self.streamState.isLive else { return }
                 self.failedDestinations.insert(platform)
                 self.statusBanner = "\(platform.displayName) disconnected. Check its server and key before restarting the stream."
             }

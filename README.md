@@ -133,4 +133,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build and GitHub checks, see the [release audit](docs/RELEASE-1.5.0-AUDIT.md). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build and GitHub checks, see the [release audit](docs/RELEASE-1.6.0-AUDIT.md). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.

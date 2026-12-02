@@ -49,22 +49,48 @@ public struct FloatRingBuffer: Sendable {
             count -= overflow
         }
 
-        for i in sliceStart..<samples.count {
-            storage[tail] = samples[i]
-            tail = (tail + 1) % capacity
+        let firstCopy = min(incomingCount, capacity - tail)
+        storage.withUnsafeMutableBufferPointer { dst in
+            samples.withUnsafeBufferPointer { src in
+                guard let dstBase = dst.baseAddress, let srcBase = src.baseAddress else { return }
+                dstBase.advanced(by: tail).update(from: srcBase.advanced(by: sliceStart), count: firstCopy)
+                let remaining = incomingCount - firstCopy
+                if remaining > 0 {
+                    dstBase.update(from: srcBase.advanced(by: sliceStart + firstCopy), count: remaining)
+                }
+            }
         }
+        tail = (tail + incomingCount) % capacity
         count += incomingCount
     }
 
     public mutating func pop(count requested: Int) -> [Float] {
         var result = [Float](repeating: 0, count: requested)
-        let available = min(requested, count)
-        for i in 0..<available {
-            result[i] = storage[head]
-            head = (head + 1) % capacity
-        }
-        count -= available
+        pop(into: &result)
         return result
+    }
+
+    public mutating func pop(into destination: inout [Float]) {
+        let requested = destination.count
+        let available = min(requested, count)
+        let firstCopy = min(available, capacity - head)
+        destination.withUnsafeMutableBufferPointer { dst in
+            storage.withUnsafeBufferPointer { src in
+                guard let dstBase = dst.baseAddress, let srcBase = src.baseAddress else { return }
+                if firstCopy > 0 {
+                    dstBase.update(from: srcBase.advanced(by: head), count: firstCopy)
+                }
+                let remaining = available - firstCopy
+                if remaining > 0 {
+                    dstBase.advanced(by: firstCopy).update(from: srcBase, count: remaining)
+                }
+                if available < requested {
+                    dstBase.advanced(by: available).initialize(repeating: 0, count: requested - available)
+                }
+            }
+        }
+        head = (head + available) % capacity
+        count -= available
     }
 
     public mutating func clear() {
@@ -132,6 +158,8 @@ public final class AudioMixer: @unchecked Sendable {
     private var processedMicRevision: UInt64 = 0  // Owned by mixQueue.
     private var lastMicDelayMs: Int = 0
     private var micGateGain: Float = 1.0
+    private var sysChunkScratch = [Float](repeating: 0, count: chunkFrames * channels)  // Owned by mixQueue.
+    private var micChunkScratch = [Float](repeating: 0, count: chunkFrames * channels)  // Owned by mixQueue.
 
     private var currentSystemPeak: Float = 0
     private var currentMicPeak: Float = 0
@@ -272,7 +300,6 @@ public final class AudioMixer: @unchecked Sendable {
     }
 
     private func mixTick() {
-        let sampleCount = Self.chunkFrames * Self.channels
         let nowNs = DispatchTime.now().uptimeNanoseconds
 
         lock.lock()
@@ -326,17 +353,29 @@ public final class AudioMixer: @unchecked Sendable {
                 micGateGain = 1
                 processedMicRevision = micRevision
             }
-            let sysChunk = systemBuffer.pop(count: sampleCount)
-            let micChunk = micBuffer.pop(count: sampleCount)
+            systemBuffer.pop(into: &sysChunkScratch)
+            micBuffer.pop(into: &micChunkScratch)
             currentSystemPeak *= 0.85
             currentMicPeak *= 0.85
             latestSysPeak = min(currentSystemPeak, 1.0)
             latestMicPeak = min(currentMicPeak, 1.0)
             lock.unlock()
 
+            let processedMic: [Float]
+            if micGain > 0 {
+                processedMic = applyMicProcessing(micChunkScratch, delayMs: cfg.micDelayMs, gateThreshold: cfg.micNoiseGateThreshold)
+            } else {
+                if lastMicDelayMs != 0 {
+                    micDelayLine.clear()
+                    lastMicDelayMs = 0
+                }
+                micGateGain = 1.0
+                processedMic = micChunkScratch
+            }
+
             let (pcmData, masterPeak) = Self.mixToInt16PCM(
-                systemSamples: sysChunk,
-                micSamples: applyMicProcessing(micChunk, delayMs: cfg.micDelayMs, gateThreshold: cfg.micNoiseGateThreshold),
+                systemSamples: sysChunkScratch,
+                micSamples: processedMic,
                 systemGain: sysGain,
                 micGain: micGain,
                 masterGain: masterGain

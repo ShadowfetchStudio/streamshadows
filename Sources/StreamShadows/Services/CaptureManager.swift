@@ -50,6 +50,10 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         }
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     @objc private func deviceSessionStopped(_ notification: Notification) {
         guard let session = notification.object as? AVCaptureSession else { return }
         // A deliberate stop has already detached the session. Late notifications from an old

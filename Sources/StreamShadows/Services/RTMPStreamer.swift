@@ -242,8 +242,10 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
 
         let keys = activeDestinations.map { $0.streamKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let urlSecrets = activeDestinations.flatMap(\.urlSecretsToRedact)
+        let rawSecrets = keys + urlSecrets
         // The tee muxer can print either the escaped target or the original URL.
-        let secrets = Set(keys + keys.map(Self.escapeTeeTarget)).sorted { $0.count > $1.count }
+        let secrets = Set(rawSecrets + rawSecrets.map(Self.escapeTeeTarget)).sorted { $0.count > $1.count }
 
         let sessionDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("streamshadows-\(UUID().uuidString)", isDirectory: true)
@@ -331,11 +333,14 @@ public final class RTMPStreamer: @unchecked Sendable {
         do {
             try proc.run()
         } catch {
+            try? stderrPipe.fileHandleForWriting.close()
             diagnostics.finish()
             completion.leave()
             cleanupPipesAndTempDir()
             throw RTMPStreamerError.processFailedToStart(error.localizedDescription)
         }
+        // Close parent's write copy so EOF arrives immediately when FFmpeg exits.
+        try? stderrPipe.fileHandleForWriting.close()
 
         monitorProgress(of: proc)
 
@@ -603,10 +608,11 @@ public final class RTMPStreamer: @unchecked Sendable {
         EncoderDiagnostics.priority(of: line) != nil
     }
 
+    private static let progressRegex: NSRegularExpression? = try? NSRegularExpression(pattern: #"(\w+)=\s*([^\s]+)"#)
+
     public static func parseProgressLine(_ line: String) -> StreamTelemetry? {
         var telemetry = StreamTelemetry()
-        let pattern = #"(\w+)=\s*([^\s]+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let regex = progressRegex else { return nil }
         let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
         let matches = regex.matches(in: line, range: nsRange)
 

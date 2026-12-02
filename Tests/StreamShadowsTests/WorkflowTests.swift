@@ -449,4 +449,35 @@ final class WorkflowTests: XCTestCase {
         vm.cycleDisplay()
         XCTAssertEqual(vm.selectedDisplayID, 1)
     }
+
+    @MainActor
+    func testRevealMissingRecordingClearsURLAndNotifiesUser() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID()).mp4")
+        vm.lastRecordingURL = missing
+        vm.revealLastRecordingInFinder()
+        XCTAssertNil(vm.lastRecordingURL)
+        XCTAssertTrue(vm.statusBanner?.contains("could not be found") == true)
+    }
+
+    @MainActor
+    func testResetMicProcessingAndClearCustomFFmpegPath() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        vm.micNoiseGateThreshold = 0.08
+        vm.micDelayMs = 150
+        vm.resetMicProcessing()
+        XCTAssertEqual(vm.micNoiseGateThreshold, 0)
+        XCTAssertEqual(vm.micDelayMs, 0)
+
+        vm.customFFmpegPath = "/nonexistent/ffmpeg"
+        XCTAssertNil(vm.detectedFFmpegPath)
+        vm.clearCustomFFmpegPath()
+        XCTAssertEqual(vm.customFFmpegPath, "")
+    }
 }
