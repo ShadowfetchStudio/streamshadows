@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.1
+
+Build 13 for Apple silicon, macOS 14 or later.
+
+- **Fixed gameplay bitrate drops (VideoToolbox & x264)**: Enabled true constant bitrate (`-constant_bit_rate true`, `-profile:v high`, `-coder cabac`, `-prio_speed true`, native `-pix_fmt nv12`) for Apple VideoToolbox and removed the conflicting `-maxrate` flag that silently disabled CBR and caused bitrate to collapse during gameplay and low-motion scenes. Enabled `nal-hrd=cbr:force-cfr=1` with `-minrate` for software x264.
+- **Eliminated GPU contention during gameplay**: Added a zero-GPU direct BGRA copy fast path in `FrameCompositor` for 1:1 full-screen capture so encoding never stalls behind a saturated 3D game GPU, and raised `FrameBufferPool` capacity to 10 frames.
+- **Stronger capture & multistream buffering**: Increased ScreenCaptureKit `queueDepth` (3 → 5), FFmpeg input `-thread_queue_size` (video 4 → 16, audio 12 → 32), Swift pending write limits (video 2 → 6, audio 12 → 24), and multistream FIFO `queue_size` (60 → 240 packets, ~3 seconds) to absorb gameplay and network jitter without keyframe-drop bitrate cascades.
+
 ## 1.6.0
 
 Build 12 for Apple silicon, macOS 14 or later.

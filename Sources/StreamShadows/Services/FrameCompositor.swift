@@ -105,7 +105,7 @@ public final class FrameCompositor: @unchecked Sendable {
     private let ciContext: CIContext?
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private let lock = NSLock()
-    private let bufferPool = FrameBufferPool(maxPoolSize: 6)
+    private let bufferPool = FrameBufferPool(maxPoolSize: 10)
 
     private struct PiPMaskKey: Equatable {
         let width: Int
@@ -307,6 +307,21 @@ public final class FrameCompositor: @unchecked Sendable {
         let canvasHeight = cfg.height
         let canvasRect = CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight)
 
+        // Direct BGRA fast path: when capturing a 1:1 full-screen BGRA frame with no PiP or crop,
+        // copy straight from the ScreenCaptureKit surface to avoid Metal GPU contention during gameplay.
+        if shouldEmitStreamFrame,
+           let onEncodedVideoFrame,
+           cfg.mode == .screenOnly,
+           contentRect == nil,
+           let screenBuf,
+           let directBuffer = copyDirectBGRA(screenBuf, width: canvasWidth, height: canvasHeight) {
+            emitEncodedFrame(directBuffer, revision: revision, handler: onEncodedVideoFrame)
+            shouldEmitStreamFrame = false
+            if !needsPreview {
+                return
+            }
+        }
+
         guard let ciContext else {
             renderWithQuartz(config: cfg, screen: screenBuf, contentRect: contentRect, camera: cameraBuf,
                              revision: revision, encode: shouldEmitStreamFrame, preview: needsPreview)
@@ -389,6 +404,31 @@ public final class FrameCompositor: @unchecked Sendable {
                 onPreviewFrame(cgImage)
             }
         }
+    }
+
+    private func copyDirectBGRA(_ pixelBuffer: CVPixelBuffer, width: Int, height: Int) -> PooledFrameBuffer? {
+        guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferGetWidth(pixelBuffer) == width,
+              CVPixelBufferGetHeight(pixelBuffer) == height,
+              CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else {
+            return nil
+        }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let srcBase = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+        let srcRowBytes = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let dstRowBytes = width * 4
+        guard srcRowBytes >= dstRowBytes else { return nil }
+
+        let buffer = bufferPool.acquire(byteCount: dstRowBytes * height)
+        if srcRowBytes == dstRowBytes {
+            buffer.pointer.copyMemory(from: srcBase, byteCount: dstRowBytes * height)
+        } else {
+            for row in 0..<height {
+                buffer.pointer.advanced(by: row * dstRowBytes)
+                    .copyMemory(from: srcBase.advanced(by: row * srcRowBytes), byteCount: dstRowBytes)
+            }
+        }
+        return buffer
     }
 
     private func emitEncodedFrame(_ buffer: PooledFrameBuffer, revision: UInt64,

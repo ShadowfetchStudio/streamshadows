@@ -27,8 +27,8 @@ public enum RTMPStreamerError: LocalizedError, Sendable {
 
 /// Manages FFmpeg hardware/software encoding and RTMP(S) output to one or multiple platforms.
 public final class RTMPStreamer: @unchecked Sendable {
-    public static let maxPendingVideoFrames = 2
-    public static let maxPendingAudioFrames = 12
+    public static let maxPendingVideoFrames = 6
+    public static let maxPendingAudioFrames = 24
 
     private let lock = NSLock()
     private let lifecycle = NSLock()
@@ -138,20 +138,33 @@ public final class RTMPStreamer: @unchecked Sendable {
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-c:v", encoder.rawValue,
-            "-pix_fmt", "yuv420p",
+            "-pix_fmt", encoder == .hardwareVideoToolbox ? "nv12" : "yuv420p",
             "-vf", "setpts=(RTCTIME-RTCSTART)/(1000000*TB)",
             "-r", "\(fps)",
             "-bf", "0",
             "-g", "\(fps * (includesX && destinationURLs.count == 1 ? 3 : 2))",
-            "-b:v", "\(preset.videoBitrateKbps)k",
-            "-maxrate", "\(preset.videoBitrateKbps)k",
-            "-bufsize", "\(preset.videoBitrateKbps * 2)k"
+            "-b:v", "\(preset.videoBitrateKbps)k"
         ]
 
         if encoder == .hardwareVideoToolbox {
-            args.append(contentsOf: ["-realtime", "true"])
+            // VideoToolbox treats -constant_bit_rate and -maxrate (DataRateLimits) as mutually exclusive:
+            // passing -maxrate silently disables CBR and causes bitrate to collapse on low-motion scenes.
+            args.append(contentsOf: [
+                "-profile:v", "high",
+                "-coder", "cabac",
+                "-constant_bit_rate", "true",
+                "-prio_speed", "true",
+                "-realtime", "true"
+            ])
         } else {
-            args.append(contentsOf: ["-preset", "veryfast", "-tune", "zerolatency"])
+            args.append(contentsOf: [
+                "-minrate", "\(preset.videoBitrateKbps)k",
+                "-maxrate", "\(preset.videoBitrateKbps)k",
+                "-bufsize", "\(preset.videoBitrateKbps * 2)k",
+                "-preset", "veryfast",
+                "-tune", "zerolatency",
+                "-x264-params", "nal-hrd=cbr:force-cfr=1"
+            ])
         }
 
         // Audio encoding
@@ -168,9 +181,10 @@ public final class RTMPStreamer: @unchecked Sendable {
                 onlyURL
             ])
         } else {
-            // Each destination gets its own bounded encoded-packet queue. A congested
-            // receiver must not hold up a healthy broadcast or the capture pipeline.
-            var fifoOptions = "queue_size=60:drop_pkts_on_overflow=1:restart_with_keyframe=1"
+            // Each destination gets its own bounded encoded-packet queue (~3s of video+audio packets).
+            // A brief network hiccup should not trigger keyframe-drop cascades, while a stalled receiver
+            // still cannot hold up a healthy broadcast or the capture pipeline.
+            var fifoOptions = "queue_size=240:drop_pkts_on_overflow=1:restart_with_keyframe=1"
             if autoReconnect {
                 // Retry each interrupted output in its own FIFO worker. Bound retries so a
                 // permanently unavailable destination is still reported by the tee muxer.
