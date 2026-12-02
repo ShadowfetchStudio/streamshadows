@@ -87,7 +87,7 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertFalse(cadence.admitsFrame(at: 5_001_000_000))
         for preset in VideoQualityPreset.allCases {
             for includesX in [true, false] {
-                let fps = includesX && preset == .p1080_60 ? 30 : preset.fps
+                let fps = includesX && (preset == .p1080_60 || preset == .p1440_60) ? 30 : preset.fps
                 let args = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: preset,
                         encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/test"], includesX: includesX)
                 for flag in ["-framerate", "-r"] {
@@ -389,5 +389,60 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertTrue(x264Args.contains("-maxrate"))
         XCTAssertTrue(x264Args.contains { $0.contains("nal-hrd=cbr") })
         XCTAssertTrue(x264Args.contains { $0.contains("queue_size=240") })
+        XCTAssertTrue(vtArgs.contains("nv12"))
+    }
+
+    func testNV12ConverterProducesValidBT709Planes() throws {
+        let width = 64, height = 36
+        let converter = try XCTUnwrap(NV12Converter(width: width, height: height))
+        XCTAssertEqual(converter.nv12ByteCount, width * height * 3 / 2)
+
+        // Bright white BGRA frame -> Y near 235, Cb/Cr near 128
+        let white = [UInt8](repeating: 255, count: width * height * 4)
+        let whitePtr = white.withUnsafeBytes { raw in
+            converter.convertBGRA(raw.baseAddress!, byteCount: raw.count)
+        }
+        let yWhite = try XCTUnwrap(whitePtr).load(as: UInt8.self)
+        let cbWhite = try XCTUnwrap(whitePtr).load(fromByteOffset: width * height, as: UInt8.self)
+        XCTAssertGreaterThanOrEqual(yWhite, 230)
+        XCTAssertEqual(Int(cbWhite), 128, accuracy: 2)
+
+        // Black BGRA frame -> Y near 16
+        var black = [UInt8](repeating: 0, count: width * height * 4)
+        for i in stride(from: 3, to: black.count, by: 4) { black[i] = 255 }
+        let blackPtr = black.withUnsafeBytes { raw in
+            converter.convertBGRA(raw.baseAddress!, byteCount: raw.count)
+        }
+        let yBlack = try XCTUnwrap(blackPtr).load(as: UInt8.self)
+        XCTAssertLessThanOrEqual(yBlack, 20)
+    }
+
+    func testAutoAudioDuckingAttenuatesWhenSpeakingAndReleases() {
+        var gain: Float = 1.0
+        let speech = [Float](repeating: 0.35, count: 64)
+        for _ in 0..<10 {
+            _ = AudioMixer.stepDuckingGain(micSamples: speech, micGain: 1.0, duckingAmount: 0.5, currentGain: &gain)
+        }
+        XCTAssertLessThan(gain, 0.55)
+
+        let silence = [Float](repeating: 0, count: 64)
+        for _ in 0..<80 {
+            _ = AudioMixer.stepDuckingGain(micSamples: silence, micGain: 1.0, duckingAmount: 0.5, currentGain: &gain)
+        }
+        XCTAssertGreaterThan(gain, 0.95)
+    }
+
+    func testStreamHealthAndBitrateTelemetryParsing() {
+        let healthy = StreamTelemetry(fps: "60", bitrate: "5950.4kbits/s", speed: "1.00x", framesSent: 600, droppedFrames: 0)
+        XCTAssertEqual(healthy.bitrateKbps ?? 0, 5950.4, accuracy: 0.1)
+        XCTAssertEqual(healthy.speedMultiplier ?? 0, 1.0, accuracy: 0.01)
+        XCTAssertEqual(healthy.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: false), .excellent)
+
+        let fair = StreamTelemetry(fps: "58", bitrate: "4200kbits/s", speed: "0.94x", framesSent: 600, droppedFrames: 5)
+        XCTAssertEqual(fair.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: false), .fair)
+
+        let poor = StreamTelemetry(fps: "40", bitrate: "2000kbits/s", speed: "0.80x", framesSent: 600, droppedFrames: 40)
+        XCTAssertEqual(poor.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: false), .poor)
+        XCTAssertEqual(healthy.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: true), .poor)
     }
 }

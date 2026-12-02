@@ -52,6 +52,8 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var pendingAudioFrames: Int = 0
     private var droppedFrames = 0
     public var droppedVideoFrames: Int { lock.withLock { droppedFrames } }
+    private var nv12Converter: NV12Converter? // Owned by videoWriteQueue.
+    private var activeVideoSize: (width: Int, height: Int) = (0, 0)
 
     private let videoWriteQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.rtmp.video", qos: .userInteractive)
     private let audioWriteQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.rtmp.audio", qos: .userInteractive)
@@ -311,6 +313,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.pendingVideoFrames = 0
         self.pendingAudioFrames = 0
         self.droppedFrames = 0
+        self.activeVideoSize = (preset.width, preset.height)
         lock.unlock()
 
         let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self, weak proc] line in
@@ -470,9 +473,16 @@ public final class RTMPStreamer: @unchecked Sendable {
             let fd = self.videoFD
             let ready = (self.videoFD >= 0 && self.audioFD >= 0)
             let stopping = self.isStopping || self.process !== owner
+            let size = self.activeVideoSize
             self.lock.unlock()
             guard ready, fd >= 0, !stopping else { return }
-            Self.writeAll(fd: fd, base: buffer.pointer, count: buffer.byteCount)
+            if self.nv12Converter?.width != size.width || self.nv12Converter?.height != size.height {
+                self.nv12Converter = NV12Converter(width: size.width, height: size.height)
+            }
+            if let converter = self.nv12Converter,
+               let nv12Base = converter.convertBGRA(buffer.pointer, byteCount: buffer.byteCount) {
+                Self.writeAll(fd: fd, base: nv12Base, count: converter.nv12ByteCount)
+            }
         }
     }
 
@@ -527,7 +537,14 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
         guard shouldStop else { return proc }
 
-        if vfd >= 0 { videoWriteQueue.async { Darwin.close(vfd) } }
+        if vfd >= 0 {
+            videoWriteQueue.async { [weak self] in
+                Darwin.close(vfd)
+                self?.nv12Converter = nil
+            }
+        } else {
+            videoWriteQueue.async { [weak self] in self?.nv12Converter = nil }
+        }
         if afd >= 0 { audioWriteQueue.async { Darwin.close(afd) } }
 
         if let proc, proc.isRunning {
@@ -568,7 +585,14 @@ public final class RTMPStreamer: @unchecked Sendable {
         watchdog = nil
         lock.unlock()
 
-        if vfd >= 0 { videoWriteQueue.async { Darwin.close(vfd) } }
+        if vfd >= 0 {
+            videoWriteQueue.async { [weak self] in
+                Darwin.close(vfd)
+                self?.nv12Converter = nil
+            }
+        } else {
+            videoWriteQueue.async { [weak self] in self?.nv12Converter = nil }
+        }
         if afd >= 0 { audioWriteQueue.async { Darwin.close(afd) } }
         if let dir {
             try? FileManager.default.removeItem(at: dir)

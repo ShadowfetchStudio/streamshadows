@@ -121,7 +121,15 @@ struct ContentView: View {
                     }
                     Spacer(minLength: 8)
                     if viewModel.streamState.isLive {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
+                            streamHealthBadge
+                            if !viewModel.bitrateHistory.isEmpty {
+                                BitrateSparklineView(
+                                    samples: viewModel.bitrateHistory,
+                                    targetKbps: Double(viewModel.qualityPreset.videoBitrateKbps),
+                                    health: viewModel.streamHealth
+                                )
+                            }
                             Label(viewModel.elapsedTimeText, systemImage: "clock")
                             Text("\(viewModel.telemetry.fps) fps")
                             Text(viewModel.telemetry.bitrate)
@@ -194,6 +202,27 @@ struct ContentView: View {
         case .reconnecting: return "Cancel Retry"
         case .stopping: return "Stopping…"
         }
+    }
+
+    private var streamHealthBadge: some View {
+        let health = viewModel.streamHealth
+        let color: Color = {
+            switch health {
+            case .excellent: return StudioStyle.accent
+            case .fair: return .orange
+            case .poor: return .red
+            }
+        }()
+        return HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(health.label)
+                .font(.caption2.weight(.semibold))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(color.opacity(0.14), in: Capsule())
+        .foregroundStyle(color)
+        .accessibilityLabel("Stream health: \(health.label)")
     }
 
     private var statusPill: some View {
@@ -279,6 +308,13 @@ struct ContentView: View {
             sourceToolbar
                 .padding(.horizontal, 12)
                 .frame(height: 41)
+
+            Divider()
+
+            sceneStrip
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(StudioStyle.surfaceSubtle)
         }
         .background(StudioStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -287,6 +323,66 @@ struct ContentView: View {
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(active ? Color.red.opacity(0.75) : StudioStyle.border, lineWidth: active ? 2 : 1)
                 .allowsHitTesting(false)
+        }
+    }
+
+    private var sceneStrip: some View {
+        HStack(spacing: 6) {
+            Label("Scenes", systemImage: "square.stack.3d.up")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .labelStyle(.titleAndIcon)
+
+            ForEach(Array(viewModel.scenes.enumerated()), id: \.element.id) { index, scene in
+                let isActive = viewModel.activeSceneID == scene.id
+                Button {
+                    viewModel.applyScene(scene)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: scene.symbolName)
+                            .font(.caption2)
+                        Text(scene.name)
+                            .font(.caption.weight(isActive ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        isActive ? StudioStyle.accent.opacity(0.18) : StudioStyle.surface,
+                        in: Capsule()
+                    )
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(isActive ? StudioStyle.accent.opacity(0.7) : StudioStyle.border, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                    .foregroundStyle(isActive ? StudioStyle.accentInk : .primary)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Save Current Layout to “\(scene.name)”") {
+                        viewModel.saveCurrentLayoutToScene(scene.id)
+                    }
+                }
+                .accessibilityLabel("Scene \(scene.name)")
+                .accessibilityAddTraits(isActive ? .isSelected : [])
+                .help("Switch to \(scene.name) (⌘\(index + 1)) · Right-click to save current layout")
+            }
+
+            Spacer(minLength: 4)
+
+            if let activeID = viewModel.activeSceneID,
+               let activeScene = viewModel.scenes.first(where: { $0.id == activeID }) {
+                Button {
+                    viewModel.saveCurrentLayoutToScene(activeID)
+                } label: {
+                    Label("Save", systemImage: "square.and.arrow.down")
+                        .font(.caption2.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Save current source, PiP, and mute settings into “\(activeScene.name)”")
+            }
         }
     }
 

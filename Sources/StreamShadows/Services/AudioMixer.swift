@@ -14,6 +14,10 @@ public struct AudioMixerSettings: Sendable {
     public var micNoiseGateThreshold: Float = 0.0
     /// Sync delay applied to microphone audio (0...300 ms) to align with higher-latency cameras.
     public var micDelayMs: Int = 0
+    /// Auto-ducking attenuation applied to Desktop Sound when speaking (0.0 = off, up to 0.70 = 70% reduction).
+    public var audioDuckingAmount: Float = 0.0
+    /// Routes processed microphone audio to the default output device for headphone monitoring.
+    public var micMonitoringEnabled: Bool = false
 
     public var masterMuted: Bool = false
     public var masterVolume: Float = 1.0
@@ -158,6 +162,8 @@ public final class AudioMixer: @unchecked Sendable {
     private var processedMicRevision: UInt64 = 0  // Owned by mixQueue.
     private var lastMicDelayMs: Int = 0
     private var micGateGain: Float = 1.0
+    private var duckingGain: Float = 1.0  // Owned by mixQueue.
+    private let micMonitor = MicMonitorEngine()
     private var sysChunkScratch = [Float](repeating: 0, count: chunkFrames * channels)  // Owned by mixQueue.
     private var micChunkScratch = [Float](repeating: 0, count: chunkFrames * channels)  // Owned by mixQueue.
 
@@ -199,6 +205,8 @@ public final class AudioMixer: @unchecked Sendable {
             emittedStreamChunks = 0
         }
         lock.unlock()
+        let shouldMonitor = newSettings.micMonitoringEnabled && newSettings.micAudioEnabled && !newSettings.micAudioMuted
+        micMonitor.setEnabled(shouldMonitor)
     }
 
     public func start() {
@@ -217,6 +225,7 @@ public final class AudioMixer: @unchecked Sendable {
     }
 
     public func stop() {
+        micMonitor.stop()
         mixQueue.async { [weak self] in
             self?.stopTimerLocked()
             self?.clearBuffers()
@@ -237,6 +246,7 @@ public final class AudioMixer: @unchecked Sendable {
         lastMeterUpdateNs = 0
         streamStartUptimeNs = 0
         emittedStreamChunks = 0
+        duckingGain = 1.0
         lock.unlock()
     }
 
@@ -364,6 +374,9 @@ public final class AudioMixer: @unchecked Sendable {
             let processedMic: [Float]
             if micGain > 0 {
                 processedMic = applyMicProcessing(micChunkScratch, delayMs: cfg.micDelayMs, gateThreshold: cfg.micNoiseGateThreshold)
+                if cfg.micMonitoringEnabled {
+                    micMonitor.play(interleavedStereo: processedMic, gain: micGain)
+                }
             } else {
                 if lastMicDelayMs != 0 {
                     micDelayLine.clear()
@@ -373,10 +386,17 @@ public final class AudioMixer: @unchecked Sendable {
                 processedMic = micChunkScratch
             }
 
+            let effectiveSysGain = sysGain * Self.stepDuckingGain(
+                micSamples: processedMic,
+                micGain: micGain,
+                duckingAmount: cfg.audioDuckingAmount,
+                currentGain: &duckingGain
+            )
+
             let (pcmData, masterPeak) = Self.mixToInt16PCM(
                 systemSamples: sysChunkScratch,
                 micSamples: processedMic,
-                systemGain: sysGain,
+                systemGain: effectiveSysGain,
                 micGain: micGain,
                 masterGain: masterGain
             )
@@ -396,7 +416,8 @@ public final class AudioMixer: @unchecked Sendable {
         let levels = AudioLevels(
             systemPeak: latestSysPeak < 0.0001 ? 0 : latestSysPeak,
             micPeak: latestMicPeak < 0.0001 ? 0 : latestMicPeak,
-            masterPeak: latestMasterPeak < 0.0001 ? 0 : latestMasterPeak
+            masterPeak: latestMasterPeak < 0.0001 ? 0 : latestMasterPeak,
+            isDucking: cfg.audioDuckingAmount > 0.01 && duckingGain < 0.96 && sysGain > 0
         )
         guard levels != lastPublishedLevels else { return }
         lastMeterUpdateNs = nowNs
@@ -431,6 +452,32 @@ public final class AudioMixer: @unchecked Sendable {
             return delayed
         }
         return Self.applyNoiseGate(delayed, threshold: gateThreshold, currentGain: &micGateGain)
+    }
+
+    public static func stepDuckingGain(
+        micSamples: [Float],
+        micGain: Float,
+        duckingAmount: Float,
+        currentGain: inout Float
+    ) -> Float {
+        let clampedAmount = max(0, min(0.75, duckingAmount))
+        guard clampedAmount > 0.01, micGain > 0 else {
+            currentGain = 1.0
+            return 1.0
+        }
+        var micPeak: Float = 0
+        for sample in micSamples {
+            let v = abs(sample * micGain)
+            if v > micPeak { micPeak = v }
+        }
+        let target: Float = micPeak >= 0.025 ? (1.0 - clampedAmount) : 1.0
+        // Fast attack (~40ms) when speaking, smooth release (~450ms) when silent
+        let alpha: Float = target < currentGain ? 0.45 : 0.06
+        currentGain += (target - currentGain) * alpha
+        if abs(currentGain - 1.0) < 0.002 && target == 1.0 {
+            currentGain = 1.0
+        }
+        return currentGain
     }
 
     public static func applyNoiseGate(_ samples: [Float], threshold: Float, currentGain: inout Float) -> [Float] {

@@ -364,6 +364,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         config.showsCursor = true
         config.queueDepth = 5
         config.capturesAudio = true
+        config.excludesCurrentProcessAudio = true
         config.sampleRate = 48_000
         config.channelCount = 2
 
@@ -415,6 +416,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         config.showsCursor = true
         config.queueDepth = 5
         config.capturesAudio = true
+        config.excludesCurrentProcessAudio = true
         config.sampleRate = 48_000
         config.channelCount = 2
 

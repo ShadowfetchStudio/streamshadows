@@ -102,6 +102,15 @@ struct StreamShadowsApp: App {
                     viewModel.micAudioMuted.toggle()
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
+
+                Divider()
+
+                ForEach(Array(viewModel.scenes.prefix(3).enumerated()), id: \.element.id) { index, scene in
+                    Button("Scene: \(scene.name)") {
+                        viewModel.applyScene(scene)
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command])
+                }
             }
         }
 
