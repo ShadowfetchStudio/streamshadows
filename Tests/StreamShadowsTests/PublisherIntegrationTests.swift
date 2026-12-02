@@ -76,12 +76,13 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertLessThan(seconds, duration + 0.7)
         }
         XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04))
-        print("MEDIA \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
+        let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        print("MEDIA bytes=\(bytes) \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
     }
 
-    private func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
-                             format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
-                             disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false) throws {
+    func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
+                     format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
+                     disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -251,23 +252,55 @@ final class PublisherIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let publisher = RTMPStreamer()
-        let key = "private-fixture"
+        let key = "private|fixture"
         let dest = StreamDestinationConfig(platform: .youtube, isEnabled: true, ingestURL: "rtmp://127.0.0.1/live", streamKey: key)
         let encoder = folder.appendingPathComponent("encoder")
         let summary = "Error opening output files: Input/output error"
-        for cause in ["TLS certificate verify failed", "Server error: unauthorized private-fixture", summary] {
-            let script = "#!/bin/sh\nprintf '%s\\n' '\(cause)' '\(summary)' >&2\nsleep 0.1\nexit 1\n"
+        let sanitized = "Server error: unauthorized ••••••••"
+        let causes = [("TLS certificate verify failed", "TLS certificate verify failed"),
+                      ("Server error: unauthorized \(key)", sanitized),
+                      ("Server error: unauthorized \(RTMPStreamer.escapeTeeTarget(key))", sanitized),
+                      (summary, summary)]
+        for (cause, expected) in causes {
+            let script = "#!/bin/sh\nprintf '%s\\n%s' '\(cause)' '\(summary)' >&2\nexit 1\n"
             try Data(script.utf8).write(to: encoder)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
             let ended = expectation(description: "Received the current encoder's failure")
             publisher.onTerminated = { code, message in
                 XCTAssertNotEqual(code, 0)
-                XCTAssertEqual(message, "Stream failed: " + RTMPStreamer.redactSecrets(in: cause, secrets: [key]))
+                XCTAssertEqual(message, "Stream failed: " + expected)
                 ended.fulfill()
             }
             try publisher.start(destinations: [dest], preset: .p720_30, encoder: .softwareX264, customFFmpegPath: encoder.path)
             wait(for: [ended], timeout: 3)
         }
+    }
+
+    func testRecorderKeepsSplitEncoderCauseAheadOfExitSummary() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-recorder-diagnostics-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = """
+        #!/bin/sh
+        printf '%s' 'Cannot create compression ' >&2
+        sleep 0.05
+        printf '%s\\r%s' 'session: -12903' 'Nothing was written into output file' >&2
+        exit 1
+        """
+        let encoder = folder.appendingPathComponent("encoder")
+        try Data(script.utf8).write(to: encoder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+        let done = expectation(description: "Recorder reports the hardware failure")
+        let recorder = LocalRecorder()
+        recorder.onFinished = { url, code, message in
+            XCTAssertNil(url)
+            XCTAssertEqual(code, 1)
+            XCTAssertEqual(message, "Recording failed: Cannot create compression session: -12903")
+            done.fulfill()
+        }
+        try recorder.start(outputURL: folder.appendingPathComponent("record.mp4"), format: .mp4,
+                           preset: .p720_30, encoder: .hardwareVideoToolbox, customFFmpegPath: encoder.path)
+        wait(for: [done], timeout: 3)
     }
 
     func testActiveEncodersRejectASecondStart() throws {
@@ -341,6 +374,14 @@ final class PublisherIntegrationTests: XCTestCase {
     }
 
     func testDecodedLoopbackLatency() throws {
+        try verifyDecodedLoopbackLatency(encoder: .hardwareVideoToolbox)
+    }
+
+    func testSoftwareDecodedLoopbackLatency() throws {
+        try verifyDecodedLoopbackLatency(encoder: .softwareX264)
+    }
+
+    private func verifyDecodedLoopbackLatency(encoder: VideoEncoderPreference) throws {
         guard ProcessInfo.processInfo.environment["STREAMSHADOWS_STRESS"] == "1" else { throw XCTSkip("Extended timing test") }
         let binary = try executable("ffmpeg")
         let base = "rtmp://127.0.0.1:\(try port())/live"
@@ -389,7 +430,7 @@ final class PublisherIntegrationTests: XCTestCase {
         mixer.updateSettings(mix)
         mixer.onMixedPCMFrame = { publisher.writeAudioFrame($0) }
         Thread.sleep(forTimeInterval: 0.25)
-        try publisher.start(destinations: [destination], preset: .p720_30, encoder: .hardwareVideoToolbox, customFFmpegPath: binary)
+        try publisher.start(destinations: [destination], preset: .p720_30, encoder: encoder, customFFmpegPath: binary)
         compositor.start()
         mixer.start()
         Thread.sleep(forTimeInterval: 1.5)
@@ -466,6 +507,42 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertGreaterThan(result[0], 180, "Top of recorded image should be bright")
             XCTAssertLessThan(result[1], 75, "Bottom of recorded image should be dark")
         }
+
+        // Decode across the video gap and measure the original 1 kHz microphone tone.
+        let audio = Process()
+        audio.executableURL = decode.executableURL
+        audio.arguments = ["-v", "error", "-i", output.path, "-ss", "1.25", "-t", "0.4",
+                           "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]
+        let pcm = Pipe()
+        audio.standardOutput = pcm
+        try audio.run()
+        let decoded = pcm.fileHandleForReading.readDataToEndOfFile()
+        audio.waitUntilExit()
+        XCTAssertEqual(audio.terminationStatus, 0)
+        let samplesAfterEncoding = decoded.withUnsafeBytes { bytes in
+            (0..<(bytes.count / 2)).map {
+                Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))
+            }
+        }
+        XCTAssertEqual(samplesAfterEncoding.count, 3200)
+        XCTAssertGreaterThan(samplesAfterEncoding.max() ?? 0, 5000)
+        let cycles = zip(samplesAfterEncoding, samplesAfterEncoding.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+        XCTAssertEqual(Double(cycles) / 0.4, 1000, accuracy: 8)
+    }
+
+    func testSoftwareMultistreamRecoversAfterReceiverDisconnects() throws {
+        try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
+                        format: .mp4, seconds: 10, disconnect: .youtube, restoreDestination: true)
+    }
+
+    func testSoftwareMultistreamRecoversWhenReceiverStartsLate() throws {
+        try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
+                        format: .mp4, seconds: 8, offline: .x, restoreDestination: true)
+    }
+
+    func testSoftwareMultistreamReportsPermanentOutageAndKeepsHealthyReceiver() throws {
+        try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
+                        format: .mp4, seconds: 8, offline: .x)
     }
 
     func testTransientMultistreamDisconnectRecovers() throws {

@@ -123,7 +123,7 @@ public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Send
     public var defaultIngestURL: String {
         switch self {
         case .youtube: return "rtmps://a.rtmps.youtube.com/live2/"
-        case .twitch: return "rtmp://live.twitch.tv/app/"
+        case .twitch: return "rtmps://ingest.global-contribute.live-video.net:443/app/"
         case .x: return ""
         }
     }

@@ -13,6 +13,9 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertEqual(yt.fullRTMPURL, "rtmps://a.rtmps.youtube.com/live2/abcd-1234")
         XCTAssertTrue(yt.isReadyToStream)
 
+        let twitch = StreamDestinationConfig(platform: .twitch, isEnabled: true, streamKey: "live_999")
+        XCTAssertEqual(twitch.fullRTMPURL, "rtmps://ingest.global-contribute.live-video.net:443/app/live_999")
+
         let twitchNoSlash = StreamDestinationConfig(
             platform: .twitch,
             isEnabled: true,
@@ -84,6 +87,16 @@ final class StreamShadowsTests: XCTestCase {
             XCTAssertEqual(RTMPStreamer.encoderEnvironment(custom, caBundle: cert.path), custom)
         }
         XCTAssertEqual(RTMPStreamer.encoderEnvironment([:], caBundle: cert.path + ".missing"), [:])
+        let reporting = ["FFREPORT": "file=report.log", "SSL_CERT_DIR": "/trusted"]
+        XCTAssertEqual(RTMPStreamer.encoderEnvironment(reporting, caBundle: cert.path),
+                       ["SSL_CERT_DIR": "/trusted"])
+    }
+
+    func testInvalidExplicitEncoderPathIsReported() {
+        let folder = FileManager.default.temporaryDirectory
+        XCTAssertNil(RTMPStreamer.detectFFmpegPath(customPath: folder.path))
+        XCTAssertNil(RTMPStreamer.detectFFmpegPath(customPath: folder.appendingPathComponent(UUID().uuidString).path))
+        XCTAssertEqual(RTMPStreamer.detectFFmpegPath(customPath: "  /bin/sh  "), "/bin/sh")
     }
 
     func testSecretRedactionInLogs() {

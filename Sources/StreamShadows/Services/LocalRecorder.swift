@@ -227,32 +227,17 @@ public final class LocalRecorder: @unchecked Sendable {
             self.droppedFrames = 0
         }
 
-        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else {
-                handle.readabilityHandler = nil
-                return
-            }
-            guard let chunk = String(data: data, encoding: .utf8) else { return }
-            let lines = chunk
-                .replacingOccurrences(of: "\r", with: "\n")
-                .split(separator: "\n", omittingEmptySubsequences: true)
-            for raw in lines {
-                let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !line.isEmpty {
-                    if RTMPStreamer.isMeaningfulErrorLine(line) {
-                        self?.lock.withLock { self?.lastErrorLine = line }
-                    }
-                    self?.onLogLine?("[REC] \(line)")
-                }
-            }
+        let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self] line in
+            guard let self else { return }
+            self.lock.withLock { EncoderDiagnostics.retainCause(line, in: &self.lastErrorLine) }
+            self.onLogLine?("[REC] \(line)")
         }
 
         let completion = finalization
         completion.enter()
         proc.terminationHandler = { [weak self] terminatedProc in
             defer { completion.leave() }
-            stderrPipe.fileHandleForReading.readabilityHandler = nil
+            diagnostics.finish()
             guard let self else { return }
             let code = terminatedProc.terminationStatus
             let detail = self.lock.withLock {
@@ -287,6 +272,7 @@ public final class LocalRecorder: @unchecked Sendable {
         do {
             try proc.run()
         } catch {
+            diagnostics.finish()
             completion.leave()
             cleanupInput()
             throw LocalRecorderError.processFailedToStart(error.localizedDescription)
