@@ -88,7 +88,7 @@ Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`
 ## Requirements
 
 - macOS 14.0 (Sonoma) or later
-- Swift 6 / Xcode 16+ (to build from source)
+- Xcode 27.1 with Swift 6.4 to reproduce the release build
 - `ffmpeg` installed on your Mac (auto-detected from app bundle, `~/.local/bin/ffmpeg`, `/opt/homebrew/bin/ffmpeg`, `/usr/local/bin/ffmpeg`, `PATH`, or configurable in **Output**)
 
 ## Build, Install & Run
@@ -133,4 +133,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the 1.5.0 baseline, fixes and verification results, see the [release audit](docs/RELEASE-1.5.0-AUDIT.md).
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build and GitHub checks, see the [release audit](docs/RELEASE-1.5.0-AUDIT.md). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.
