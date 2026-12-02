@@ -16,6 +16,8 @@ public struct CompositorConfig: Sendable, Equatable {
     public var isStreaming: Bool = false
     public var isPreviewPaused: Bool = false
 
+    fileprivate var renderFPS: Int? { isStreaming ? max(1, fps) : (isPreviewPaused ? nil : 24) }
+
     public init() {}
 }
 
@@ -100,16 +102,18 @@ public final class FrameBufferPool: @unchecked Sendable {
 
 /// Real-time Metal-backed CoreImage compositor for screen, camera, and Picture-in-Picture layouts.
 public final class FrameCompositor: @unchecked Sendable {
-    private let ciContext: CIContext
+    private let ciContext: CIContext?
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private let lock = NSLock()
     private let bufferPool = FrameBufferPool(maxPoolSize: 4)
 
     private var config = CompositorConfig()
-    private var latestScreenImage: CIImage?
+    private var latestScreenBuffer: CVPixelBuffer?
+    private var screenContentRect: CGRect?
     private var latestCameraBuffer: CVPixelBuffer?
 
     private var timer: DispatchSourceTimer?
+    private var isRunning = false
     private let renderQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.compositor", qos: .userInteractive)
     // Capture inputs update the revision under lock. Rendered revisions and cache live on renderQueue.
     private var sceneRevision: UInt64 = 0
@@ -122,24 +126,25 @@ public final class FrameCompositor: @unchecked Sendable {
     private var streamStartUptimeNs: UInt64 = 0
     private var emittedVideoFrames: UInt64 = 0
 
-    public var hasScreenFrame: Bool { lock.withLock { latestScreenImage != nil } }
+    public var hasScreenFrame: Bool { lock.withLock { latestScreenBuffer != nil } }
     public var hasCameraFrame: Bool { lock.withLock { latestCameraBuffer != nil } }
     public var onFrameAvailabilityChanged: (@Sendable () -> Void)?
     public var onPreviewFrame: (@Sendable (CGImage) -> Void)?
     public var onEncodedVideoFrame: (@Sendable (PooledFrameBuffer) -> Void)?
 
-    public init() {
-        self.ciContext = CIContext(options: [
-            .useSoftwareRenderer: MTLCreateSystemDefaultDevice() == nil,
-            .cacheIntermediates: false
-        ])
+    public convenience init() { self.init(metalDevice: MTLCreateSystemDefaultDevice()) }
+
+    init(metalDevice: MTLDevice?) {
+        ciContext = metalDevice.map {
+            CIContext(mtlDevice: $0, options: [.cacheIntermediates: false])
+        }
     }
 
     public func updateConfig(_ newConfig: CompositorConfig) {
         let fpsChanged: Bool
         lock.lock()
         let wasStreaming = config.isStreaming
-        fpsChanged = config.fps != newConfig.fps || wasStreaming != newConfig.isStreaming
+        fpsChanged = config.renderFPS != newConfig.renderFPS
         if config != newConfig { sceneRevision &+= 1 }
         config = newConfig
         if !wasStreaming && newConfig.isStreaming {
@@ -153,24 +158,20 @@ public final class FrameCompositor: @unchecked Sendable {
 
         if fpsChanged {
             renderQueue.async { [weak self] in
-                guard let self, self.timer != nil else { return }
+                guard let self, self.isRunning else { return }
                 self.configureTimer()
             }
         }
     }
 
     public func updateScreenFrame(_ pixelBuffer: CVPixelBuffer?, contentRect: CGRect? = nil) {
-        let image = pixelBuffer.map { CIImage(cvPixelBuffer: $0) }
         lock.lock()
-        let availabilityChanged = (pixelBuffer != nil) != (latestScreenImage != nil)
-        if config.mode.usesScreen && (pixelBuffer != nil || latestScreenImage != nil) {
+        let availabilityChanged = (pixelBuffer != nil) != (latestScreenBuffer != nil)
+        if config.mode.usesScreen && (pixelBuffer != nil || latestScreenBuffer != nil) {
             sceneRevision &+= 1
         }
-        if let image, let contentRect {
-            latestScreenImage = image.cropped(to: contentRect)
-        } else {
-            latestScreenImage = image
-        }
+        latestScreenBuffer = pixelBuffer
+        screenContentRect = contentRect
         lock.unlock()
         if availabilityChanged { onFrameAvailabilityChanged?() }
     }
@@ -188,9 +189,10 @@ public final class FrameCompositor: @unchecked Sendable {
 
     public func clearFrames() {
         lock.lock()
-        let availabilityChanged = latestScreenImage != nil || latestCameraBuffer != nil
+        let availabilityChanged = latestScreenBuffer != nil || latestCameraBuffer != nil
         sceneRevision &+= 1
-        latestScreenImage = nil
+        latestScreenBuffer = nil
+        screenContentRect = nil
         latestCameraBuffer = nil
         lock.unlock()
         if availabilityChanged { onFrameAvailabilityChanged?() }
@@ -199,16 +201,20 @@ public final class FrameCompositor: @unchecked Sendable {
     public func start() {
         renderQueue.async { [weak self] in
             guard let self else { return }
+            self.isRunning = true
             self.configureTimer()
         }
     }
 
     private func configureTimer() {
-        self.timer?.cancel()
-
-        self.lock.lock()
-        let targetFPS = self.config.isStreaming ? self.config.fps : 24
-        self.lock.unlock()
+        timer?.cancel()
+        timer = nil
+        guard let targetFPS = lock.withLock({ config.renderFPS }) else {
+            cachedEncodedFrame?.recycle()
+            cachedEncodedFrame = nil
+            encodedRevision = nil
+            return
+        }
 
         let intervalNs = UInt64(1_000_000_000 / max(1, targetFPS))
         let timer = DispatchSource.makeTimerSource(queue: self.renderQueue)
@@ -226,6 +232,7 @@ public final class FrameCompositor: @unchecked Sendable {
 
     public func stop() {
         renderQueue.async { [weak self] in
+            self?.isRunning = false
             self?.timer?.cancel()
             self?.timer = nil
             self?.cachedEncodedFrame?.recycle()
@@ -241,7 +248,8 @@ public final class FrameCompositor: @unchecked Sendable {
         lock.lock()
         let cfg = config
         let revision = sceneRevision
-        let screenImage = latestScreenImage
+        let screenBuf = latestScreenBuffer
+        let contentRect = screenContentRect
         let cameraBuf = latestCameraBuffer
 
         var shouldEmitStreamFrame = cfg.isStreaming
@@ -280,6 +288,16 @@ public final class FrameCompositor: @unchecked Sendable {
         let canvasWidth = cfg.width
         let canvasHeight = cfg.height
         let canvasRect = CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight)
+
+        guard let ciContext else {
+            renderWithQuartz(config: cfg, screen: screenBuf, contentRect: contentRect, camera: cameraBuf,
+                             revision: revision, encode: shouldEmitStreamFrame, preview: needsPreview)
+            return
+        }
+        let screenImage = screenBuf.map { buffer in
+            let image = CIImage(cvPixelBuffer: buffer)
+            return contentRect.map { image.cropped(to: $0) } ?? image
+        }
 
         var composite = CIImage(color: CIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1.0))
             .cropped(to: canvasRect)
@@ -338,10 +356,7 @@ public final class FrameCompositor: @unchecked Sendable {
                 format: .BGRA8,
                 colorSpace: colorSpace
             )
-            cachedEncodedFrame = buffer
-            encodedRevision = revision
-            buffer.retain()
-            onEncodedVideoFrame(buffer)
+            emitEncodedFrame(buffer, revision: revision, handler: onEncodedVideoFrame)
         }
 
         if needsPreview, let onPreviewFrame {
@@ -354,6 +369,105 @@ public final class FrameCompositor: @unchecked Sendable {
                 onPreviewFrame(cgImage)
             }
         }
+    }
+
+    private func emitEncodedFrame(_ buffer: PooledFrameBuffer, revision: UInt64,
+                                  handler: @Sendable (PooledFrameBuffer) -> Void) {
+        cachedEncodedFrame = buffer
+        encodedRevision = revision
+        buffer.retain()
+        handler(buffer)
+    }
+
+    // Core Image can return no image and leave the destination untouched when Metal is unavailable.
+    // Quartz supports the same BGRA capture surfaces without requiring a graphics session.
+    private func renderWithQuartz(config: CompositorConfig, screen: CVPixelBuffer?, contentRect: CGRect?,
+                                  camera: CVPixelBuffer?, revision: UInt64, encode: Bool, preview: Bool) {
+        let previewScale = min(1, 960 / CGFloat(config.width))
+        let scale = encode ? 1 : previewScale
+        let width = Int((CGFloat(config.width) * scale).rounded())
+        let height = Int((CGFloat(config.height) * scale).rounded())
+        guard let context = bitmapContext(width: width, height: height) else { return }
+        let canvas = CGRect(x: 0, y: 0, width: config.width, height: config.height)
+        context.scaleBy(x: CGFloat(width) / canvas.width, y: CGFloat(height) / canvas.height)
+        context.setFillColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1)
+        context.fill(canvas)
+        if config.mode.usesScreen, let screen {
+            drawBGRA(screen, contentRect: contentRect, in: canvas, fill: false, mirror: false, context: context)
+        }
+        if config.mode.usesCamera, let camera {
+            var target = canvas
+            if config.mode == .screenWithCameraPiP {
+                target = Self.pipFrame(canvasWidth: canvas.width, canvasHeight: canvas.height,
+                                       position: config.pipPosition, size: config.pipSize, shape: config.pipShape)
+                let radius: CGFloat
+                switch config.pipShape {
+                case .circle: radius = target.width / 2
+                case .rounded: radius = min(22, target.height * 0.14)
+                case .rectangle: radius = 0
+                }
+                let outerRadius = radius == 0 ? 0 : radius + 3
+                context.addPath(CGPath(roundedRect: target.insetBy(dx: -3, dy: -3),
+                                       cornerWidth: outerRadius, cornerHeight: outerRadius, transform: nil))
+                context.setFillColor(gray: 1, alpha: 0.3)
+                context.fillPath()
+                context.addPath(CGPath(roundedRect: target, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                context.clip()
+            }
+            drawBGRA(camera, contentRect: nil, in: target, fill: true, mirror: config.mirrorCamera, context: context)
+        }
+        if encode, let onEncodedVideoFrame, let data = context.data {
+            let buffer = bufferPool.acquire(byteCount: context.bytesPerRow * height)
+            buffer.pointer.copyMemory(from: data, byteCount: buffer.byteCount)
+            emitEncodedFrame(buffer, revision: revision, handler: onEncodedVideoFrame)
+        }
+        if preview, let onPreviewFrame, var image = context.makeImage() {
+            if encode && previewScale < 1 {
+                let w = Int((canvas.width * previewScale).rounded()), h = Int((canvas.height * previewScale).rounded())
+                guard let thumbnail = bitmapContext(width: w, height: h) else { return }
+                thumbnail.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+                guard let scaled = thumbnail.makeImage() else { return }
+                image = scaled
+            }
+            previewRevision = revision
+            onPreviewFrame(image)
+        }
+    }
+
+    private func bitmapContext(width: Int, height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: colorSpace, bitmapInfo: Self.bgraBitmapInfo)
+    }
+
+    private static let bgraBitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+
+    private func drawBGRA(_ buffer: CVPixelBuffer, contentRect: CGRect?, in target: CGRect, fill: Bool,
+                          mirror: Bool, context: CGContext) {
+        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        guard let data = CVPixelBufferGetBaseAddress(buffer),
+              let source = CGContext(data: data, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: colorSpace,
+                                     bitmapInfo: Self.bgraBitmapInfo), var image = source.makeImage() else { return }
+        if let rect = contentRect {
+            // CGImage crop coordinates start at the top of the source buffer.
+            let crop = CGRect(x: rect.minX, y: CGFloat(height) - rect.maxY, width: rect.width, height: rect.height)
+            guard let cropped = image.cropping(to: crop) else { return }
+            image = cropped
+        }
+        let sx = target.width / CGFloat(image.width), sy = target.height / CGFloat(image.height)
+        let scale = fill ? max(sx, sy) : min(sx, sy)
+        let w = CGFloat(image.width) * scale, h = CGFloat(image.height) * scale
+        context.saveGState()
+        context.clip(to: target)
+        if mirror {
+            context.translateBy(x: 2 * target.midX, y: 0)
+            context.scaleBy(x: -1, y: 1)
+        }
+        context.draw(image, in: CGRect(x: target.midX - w / 2, y: target.midY - h / 2, width: w, height: h))
+        context.restoreGState()
     }
 
     private static func mirrorHorizontally(_ image: CIImage) -> CIImage {
