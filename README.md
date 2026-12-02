@@ -4,21 +4,27 @@ A native macOS livestreaming and recording studio built with SwiftUI, ScreenCapt
 
 Stream your desktop, a single application window, your camera, or both (with rounded or circular Picture-in-Picture) to **YouTube**, **Twitch**, and **X (Twitter)** — individually or simultaneously — and record locally to **MP4**, **MKV**, or **MOV**.
 
+![StreamShadows in dark mode showing the studio preview, mixer and Sources inspector with sample content](docs/images/studio-dark.png)
+
+[View the compact studio in light mode](docs/images/studio-light.png)
+
 ## Download for Mac
 
-[Download StreamShadows 1.2.0 for Apple silicon](https://github.com/ShadowfetchStudio/streamshadows/releases/download/v1.2.0/StreamShadows-1.2.0-mac-arm64.zip) · [Release notes and verification](https://github.com/ShadowfetchStudio/streamshadows/releases/tag/v1.2.0)
+[Download the latest Apple silicon release](https://github.com/ShadowfetchStudio/streamshadows/releases/latest). Choose the ZIP ending in `-mac-arm64.zip`. The release notes identify the build, signature and SHA-256 digest.
 
 1. On an Apple silicon Mac running macOS 14 or later, quit StreamShadows, expand the ZIP, and drag **StreamShadows.app** into **Applications**. Choose **Replace** when updating an existing installation.
 2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
 3. Open StreamShadows and grant the capture permissions for the sources you plan to use. After enabling screen recording in System Settings, quit and reopen the app.
 
+Use a trusted FFmpeg executable. During a broadcast, local tools able to inspect its process arguments can read the destination stream keys.
+
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
 
-## Game capture in 1.3
+## Capturing a game
 
-In **Sources → Single Window**, choose the game by name and dimensions. The picker includes windows on other Spaces. StreamShadows keeps the same window selected through title changes and resizing. After a Space change it refreshes the list and reconnects a replacement window when the running application and title identify exactly one candidate. If several match, select the intended window in the preview bar or Sources.
+In **Sources → Single Window**, filter by game or window title, then choose the window by name and dimensions. The picker includes windows on other Spaces. StreamShadows keeps the same window selected through title changes and resizing. After a Space change it refreshes the list and reconnects a replacement window when the running application and title identify exactly one candidate. If several match, select the intended window in the preview bar or Sources.
 
-For exclusive fullscreen games that macOS exposes only as a display, choose **Full Screen** and select the monitor showing the game. Confirm the game appears in the preview before recording or going live. The refresh button in Sources updates screens and windows independently of camera and microphone discovery.
+For exclusive fullscreen games that macOS exposes only as a display, choose **Full Screen** and select the monitor showing the game. Confirm the game appears in the preview before recording or going live. The refresh button in Sources updates screens and windows independently of camera and microphone discovery. If a source stalls, reselect the same display, window or camera to retry it.
 
 ## Features
 
@@ -28,14 +34,14 @@ For exclusive fullscreen games that macOS exposes only as a display, choose **Fu
   - **Hide StreamShadows from capture** toggle (enabled by default) prevents the infinite "hall of mirrors" preview loop when capturing the display StreamShadows is on.
 - **1080p Camera & Picture-in-Picture (`AVFoundation` + Metal `CoreImage`)**:
   - Switch seamlessly between **Screen Only**, **Camera Only**, and **Screen + Cam** (Picture-in-Picture) with configurable corner placement, size, **Rounded / Circle / Sharp** shape masks, and horizontal mirror toggle.
-  - Prefers **1080p** camera capture (with automatic 720p fallback), zero-allocation ref-counted `FrameBufferPool`, wall-clock pacing, and automatic **idle GPU pause** when minimized/hidden.
+  - Prefers **1080p** camera capture (with automatic 720p fallback), reusable ref-counted `FrameBufferPool`, wall-clock pacing, and automatic **idle GPU pause** when minimized/hidden.
 - **Real-Time Audio Mixer & Mic FX**:
   - Independent **Desktop Sound**, **Microphone**, and **Master Output** sliders, mute buttons, enable toggles, and live peak VU meters (with clear indicator when Desktop Sound is unavailable in Camera Only mode).
   - Built-in **Mic FX** popover with adjustable **Noise Gate** (silences keyboard/fan noise) and **Mic Sync Delay (0–300 ms)** for lip-syncing USB mics with webcams.
   - Supports built-in mics and 16/24/32-bit USB/XLR interfaces (48 kHz stereo conversion, O(1) `FloatRingBuffer`, soft-clipping limiter, wall-clock drift protection, and USB hot-plug detection).
 - **Local Recording (MP4, MKV, MOV)**:
   - Clicking **Record** prompts with a native macOS **Save dialog** so you can choose the exact folder and filename for each recording (configurable in the **Output** tab to either ask every time or save directly to your default folder).
-  - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, crash-safe fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
+  - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
 - **Multi-Platform Streaming (YouTube, Twitch, X)**:
   - Built-in presets for **YouTube**, **Twitch**, and **X (Twitter)** with editable `rtmp://` / `rtmps://` ingest URLs, inline validation, and simultaneous multi-streaming (`tee` muxer with target escaping).
   - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, real `ffmpeg` error extraction, bounded video buffering, encoder progress and per-destination disconnect warnings, and **macOS Keychain** stream key storage with log redaction.
@@ -50,7 +56,7 @@ For exclusive fullscreen games that macOS exposes only as a display, choose **Fu
 2. In **Output**, choose a resolution and frame rate. **1080p30** works well for desktop tutorials. Choose **1080p60** for fast game footage. Under **Local Recording**, turn on **High-quality recording**. The app remembers your choice.
 3. Click **Record** (⌘⇧R), choose where to save the file, then record. Use ⌘⇧P to pause or resume. Click **Stop Rec** when finished. **Output → Local Recording → Reveal Last** opens the saved file in Finder.
 
-Recording works offline without a destination or stream key. You can also start a high-quality recording during a broadcast. Both outputs use the selected capture resolution and frame rate, subject to the X streaming limit below. The additional bitrate goes only to the local file. You can change recording quality before the next take.
+Recording works offline without a destination or stream key. You can also start a high-quality recording during a broadcast. The local file keeps the selected capture resolution and frame rate, including when X limits the live feed. The additional bitrate goes only to the local file. You can change recording quality before the next take.
 
 With the Apple hardware encoder, high quality targets 12 Mbps at 720p30, 20 Mbps at 720p60, 24 Mbps at 1080p30 and 40 Mbps at 1080p60. Budget roughly **11 GB per hour at 1080p30** or **18 GB per hour at 1080p60**, including stereo audio. Actual size varies with the footage. With software x264, high quality uses CRF 16 and standard uses CRF 20. High quality also raises the AAC audio target from 192 to 320 kbps. MP4, MOV and MKV all support both settings. Standard is the default for new installations and upgrades.
 
@@ -75,6 +81,9 @@ Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`
 | `⌘⇧P` | Pause / Resume Recording |
 | `⌘⇧L` | Go Live / Stop Stream |
 | `⌘⇧M` | Mute / Unmute Microphone |
+| `⌘⇧T` | Switch between full-screen and single-window capture |
+| `⌘⇧D` | Cycle connected displays |
+| `⌘⇧U` | Refresh displays and windows |
 
 ## Requirements
 
@@ -84,10 +93,9 @@ Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`
 
 ## Build, Install & Run
 
-Build and sign the native `.app` bundle (automatically signs with your Keychain's `Apple Development` certificate when available so macOS privacy grants persist cleanly across rebuilds):
+Build the native app bundle. The script selects an Apple Development identity when available.
 
 ```bash
-chmod +x scripts/build-app.sh
 ./scripts/build-app.sh release
 ```
 
@@ -120,5 +128,9 @@ macOS requests permission for each capture source you use.
 ## Platform Setup Tips
 
 - **YouTube**: YouTube Studio → Go Live → copy your Stream Key. Default server: `rtmps://a.rtmps.youtube.com/live2/`
-- **Twitch**: Twitch Creator Dashboard → Settings → Stream → copy your Primary Stream Key. The preset uses `rtmp://live.twitch.tv/app/`. For the encrypted connection verified with version 1.1.1, enter `rtmps://ingest.global-contribute.live-video.net:443/app/` as the server. To check the connection while your channel stays offline, follow [Twitch Inspector’s bandwidth-test instructions](https://inspector.twitch.tv/). Restore your regular key before a public broadcast.
+- **Twitch**: Twitch Creator Dashboard → Settings → Stream → copy your Primary Stream Key. New setups use the encrypted ingest server `rtmps://ingest.global-contribute.live-video.net:443/app/`. Existing installations keep the saved server. Use **Destinations → Twitch → Reset** to select the current preset. To check the connection while your channel stays offline, follow [Twitch Inspector’s bandwidth-test instructions](https://inspector.twitch.tv/). Restore your regular key before a public broadcast.
 - **X (Twitter)**: X Media Studio → Producer → Sources → create an RTMP source and paste both the assigned RTMP/RTMPS Server URL and Stream Key.
+
+## Developer and release guide
+
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the 1.5.0 baseline, fixes and verification results, see the [release audit](docs/RELEASE-1.5.0-AUDIT.md).
