@@ -41,6 +41,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var isStopping = true
     private var secretsToRedact: [String] = []
     private var lastErrorLine: String?
+    private var videoCadence: PublisherFrameCadence?
     private var latestFrame = 0
     private var lastProgress = DispatchTime.now()
     private var watchdog: DispatchSourceTimer?
@@ -126,13 +127,13 @@ public final class RTMPStreamer: @unchecked Sendable {
         includesX: Bool = false,
         autoReconnect: Bool = true
     ) -> [String] {
-        let fps = includesX && preset == .p1080_60 ? 30 : preset.fps
+        let fps = preset.publishingFPS(includesX: includesX)
         var args: [String] = [
             "-nostdin", "-hide_banner",
             "-loglevel", "warning",
             "-stats",
         ]
-        args += RawCaptureInputs.arguments(video: videoPipePath, audio: audioPipePath, preset: preset)
+        args += RawCaptureInputs.arguments(video: videoPipePath, audio: audioPipePath, preset: preset, fps: fps)
         args += [
             "-map", "0:v:0",
             "-map", "1:a:0",
@@ -225,7 +226,8 @@ public final class RTMPStreamer: @unchecked Sendable {
             try launch(activeDestinations: activeDestinations, preset: preset, encoder: encoder,
                        customFFmpegPath: customFFmpegPath, autoReconnect: autoReconnect)
         }
-        onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(preset.fps)fps) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
+        let fps = preset.publishingFPS(includesX: activeDestinations.contains { $0.platform == .x })
+        onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(fps)fps) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
     }
 
     private func launch(activeDestinations: [StreamDestinationConfig], preset: VideoQualityPreset,
@@ -260,13 +262,14 @@ public final class RTMPStreamer: @unchecked Sendable {
             throw RTMPStreamerError.pipeCreationFailed("audio FIFO errno=\(errno)")
         }
 
+        let includesX = activeDestinations.contains { $0.platform == .x }
         let args = Self.buildFFmpegArguments(
             videoPipePath: videoPipeURL.path,
             audioPipePath: audioPipeURL.path,
             preset: preset,
             encoder: encoder,
             destinationURLs: urls,
-            includesX: activeDestinations.contains { $0.platform == .x },
+            includesX: includesX,
             autoReconnect: autoReconnect
         )
 
@@ -285,6 +288,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.isStopping = false
         self.secretsToRedact = secrets
         self.lastErrorLine = nil
+        self.videoCadence = PublisherFrameCadence(sourceFPS: preset.fps, publishingFPS: preset.publishingFPS(includesX: includesX))
         self.latestFrame = 0
         self.lastProgress = .now()
         self.platforms = activeDestinations.map(\.platform)
@@ -417,12 +421,14 @@ public final class RTMPStreamer: @unchecked Sendable {
     /// Writes a pooled BGRA video frame with backpressure dropping and synchronized dual-FIFO gating.
     public func writeVideoFrame(_ buffer: PooledFrameBuffer) {
         lock.lock()
-        let stopping = isStopping
-        let bothPipesReady = (videoFD >= 0 && audioFD >= 0)
-        if stopping || !bothPipesReady || pendingVideoFrames >= Self.maxPendingVideoFrames {
-            if !stopping && bothPipesReady {
-                droppedFrames += 1
-            }
+        guard !isStopping, videoFD >= 0, audioFD >= 0,
+              videoCadence?.admitsFrame(at: DispatchTime.now().uptimeNanoseconds) != false else {
+            lock.unlock()
+            buffer.recycle()
+            return
+        }
+        guard pendingVideoFrames < Self.maxPendingVideoFrames else {
+            droppedFrames += 1
             lock.unlock()
             buffer.recycle()
             return
@@ -629,6 +635,31 @@ public final class RTMPStreamer: @unchecked Sendable {
             }
         }
         return matched ? telemetry : nil
+    }
+}
+
+/// Select one capture per output time slot before writing a lower-rate live feed.
+struct PublisherFrameCadence {
+    private let interval: UInt64
+    private var origin: UInt64?
+    private var lastSlot: UInt64 = 0
+
+    init?(sourceFPS: Int, publishingFPS: Int) {
+        guard sourceFPS > publishingFPS else { return nil }
+        interval = 1_000_000_000 / UInt64(publishingFPS)
+    }
+
+    mutating func admitsFrame(at now: UInt64) -> Bool {
+        guard let origin else {
+            self.origin = now
+            return true
+        }
+        // Allow a quarter-frame of scheduling jitter. After a capture gap, resume at the
+        // current slot without submitting a burst of stale frames.
+        let slot = (now - origin + interval / 4) / interval
+        guard slot > lastSlot else { return false }
+        lastSlot = slot
+        return true
     }
 }
 

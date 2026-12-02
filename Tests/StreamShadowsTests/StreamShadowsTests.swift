@@ -76,6 +76,29 @@ final class StreamShadowsTests: XCTestCase {
         })
     }
 
+    func testPublisherSelectsLiveFramesBeforeWritingCappedXFeeds() throws {
+        var cadence = try XCTUnwrap(PublisherFrameCadence(sourceFPS: 60, publishingFPS: 30))
+        let accepted = (0..<120).filter { frame in
+            let jitter = frame.isMultiple(of: 3) ? 700_000 : 0
+            return cadence.admitsFrame(at: UInt64(frame * 1_000_000_000 / 60 + jitter))
+        }
+        XCTAssertEqual(accepted, Array(stride(from: 0, to: 120, by: 2)))
+        XCTAssertTrue(cadence.admitsFrame(at: 5_000_000_000))
+        XCTAssertFalse(cadence.admitsFrame(at: 5_001_000_000))
+        for preset in VideoQualityPreset.allCases {
+            for includesX in [true, false] {
+                let fps = includesX && preset == .p1080_60 ? 30 : preset.fps
+                let args = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: preset,
+                        encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/test"], includesX: includesX)
+                for flag in ["-framerate", "-r"] {
+                    let index = try XCTUnwrap(args.firstIndex(of: flag))
+                    XCTAssertEqual(args[index + 1], String(fps))
+                }
+                XCTAssertEqual(PublisherFrameCadence(sourceFPS: preset.fps, publishingFPS: fps) == nil, fps == preset.fps)
+            }
+        }
+    }
+
     func testEncoderUsesInstalledCABundleAndRespectsCustomTrust() throws {
         let cert = FileManager.default.temporaryDirectory.appendingPathComponent("ss-ca-\(UUID())")
         try Data().write(to: cert)

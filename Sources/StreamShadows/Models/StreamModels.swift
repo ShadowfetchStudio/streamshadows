@@ -237,6 +237,10 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         }
     }
 
+    func publishingFPS(includesX: Bool) -> Int {
+        includesX && self == .p1080_60 ? 30 : fps
+    }
+
     public var fps: Int {
         switch self {
         case .p720_30, .p1080_30: return 30

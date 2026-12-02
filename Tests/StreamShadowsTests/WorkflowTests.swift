@@ -373,7 +373,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(value("-r"), "30")
         XCTAssertEqual(value("-b:a"), "128k")
         XCTAssertEqual(value("-g"), "90")
-        XCTAssertEqual(value("-framerate"), "60")
+        XCTAssertEqual(value("-framerate"), "30")
         XCTAssertEqual(RTMPStreamer.failedOutputIndex("[tee] Slave muxer #2 failed: Connection reset"), 2)
     }
 
