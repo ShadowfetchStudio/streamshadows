@@ -46,13 +46,13 @@ struct StreamShadowsApp: App {
     var body: some Scene {
         Window("StreamShadows", id: "main") {
             ContentView(viewModel: viewModel)
-                .frame(minWidth: 980, minHeight: 680)
-                .preferredColorScheme(.dark)
+                .frame(minWidth: 900, minHeight: 640)
+                .task { await viewModel.bootstrap() }
                 .onAppear {
                     appDelegate.viewModel = viewModel
                 }
         }
-        .defaultSize(width: 1200, height: 780)
+        .defaultSize(width: 1220, height: 780)
         .windowResizability(.contentMinSize)
         .commands {
             CommandMenu("Broadcast") {

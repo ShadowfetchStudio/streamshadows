@@ -5,29 +5,33 @@ struct AudioMixerPanel: View {
     @State private var showMicProcessingPopover = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Label("Audio Mixer", systemImage: "slider.horizontal.3")
+                Image(systemName: "slider.horizontal.3")
+                    .foregroundStyle(StudioStyle.accentInk)
+                    .accessibilityHidden(true)
+                Text("Audio mixer")
                     .font(.headline)
-                    .foregroundStyle(.primary)
-
-                Spacer()
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
 
                 Button {
                     showMicProcessingPopover.toggle()
                 } label: {
-                    Label(micFXLabel, systemImage: "waveform.badge.mic")
-                        .font(.caption)
+                    Label(micProcessingActive ? "Mic FX on" : "Mic FX", systemImage: "waveform.badge.mic")
+                        .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .popover(isPresented: $showMicProcessingPopover, arrowEdge: .top) {
                     micProcessingPopover
                 }
-                .help("Microphone Noise Gate & Lip-Sync Delay")
+                .accessibilityLabel("Microphone processing")
+                .accessibilityValue(micProcessingStatus)
+                .help(micProcessingStatus)
 
                 if !viewModel.microphones.isEmpty {
-                    Picker("Microphone", selection: Binding(
+                    Picker("Microphone input", selection: Binding(
                         get: { viewModel.selectedMicID ?? "" },
                         set: { viewModel.selectMicrophone($0.isEmpty ? nil : $0) }
                     )) {
@@ -36,84 +40,78 @@ struct AudioMixerPanel: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    .frame(maxWidth: 210)
+                    .controlSize(.small)
+                    .frame(maxWidth: 200)
                     .labelsHidden()
-                    .help("Select Microphone Input")
+                    .help("Select microphone input")
                 }
             }
 
-            HStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 8) {
                 mixerStrip(
                     title: "Desktop Sound",
-                    subtitle: viewModel.sourceMode.usesScreen ? nil : "Screen mode only",
+                    compactTitle: "Desktop",
                     icon: "speaker.wave.2.fill",
                     isEnabled: $viewModel.systemAudioEnabled,
                     isMuted: $viewModel.systemAudioMuted,
                     volume: $viewModel.systemAudioVolume,
                     maxVolume: 1.5,
                     peak: \.systemPeak,
-                    showEnableToggle: true,
-                    isUnavailable: !viewModel.sourceMode.usesScreen
+                    unavailableMessage: viewModel.sourceMode.usesScreen ? nil : "Screen capture only"
                 )
-
                 mixerStrip(
                     title: "Microphone",
-                    subtitle: nil,
                     icon: "mic.fill",
                     isEnabled: $viewModel.micAudioEnabled,
                     isMuted: $viewModel.micAudioMuted,
                     volume: $viewModel.micAudioVolume,
-                    maxVolume: 2.0,
-                    peak: \.micPeak,
-                    showEnableToggle: true,
-                    isUnavailable: false
+                    maxVolume: 2,
+                    peak: \.micPeak
                 )
-
                 mixerStrip(
                     title: "Master Output",
-                    subtitle: nil,
                     icon: "waveform",
-                    isEnabled: .constant(true),
                     isMuted: $viewModel.masterMuted,
                     volume: $viewModel.masterVolume,
                     maxVolume: 1.5,
-                    peak: \.masterPeak,
-                    showEnableToggle: false,
-                    isUnavailable: false
+                    peak: \.masterPeak
                 )
             }
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                )
-        )
+        .padding(13)
+        .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(StudioStyle.border, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
     }
 
-    private var micFXLabel: String {
-        let gateOn = viewModel.micNoiseGateThreshold > 0.001
-        let delayOn = viewModel.micDelayMs > 0
-        if gateOn && delayOn { return "Mic FX • Gate + \(viewModel.micDelayMs)ms" }
-        if gateOn { return "Mic FX • Gate" }
-        if delayOn { return "Mic FX • \(viewModel.micDelayMs)ms" }
-        return "Mic FX"
+    private var gateLabel: String {
+        let threshold = viewModel.micNoiseGateThreshold
+        return threshold > 0.0001 ? threshold.formatted(.percent.precision(.fractionLength(0...2))) : "Off"
+    }
+
+    private var micProcessingActive: Bool {
+        viewModel.micNoiseGateThreshold > 0.0001 || viewModel.micDelayMs > 0
+    }
+
+    private var micProcessingStatus: String {
+        "Noise gate \(gateLabel.lowercased()), sync delay \(viewModel.micDelayMs) ms"
     }
 
     private var micProcessingPopover: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Microphone Processing")
+            Label("Microphone processing", systemImage: "waveform.badge.mic")
                 .font(.headline)
+                .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Noise Gate")
+                    Text("Noise gate")
                         .font(.subheadline.weight(.medium))
                     Spacer()
-                    Text(viewModel.micNoiseGateThreshold < 0.001 ? "Off" : "\(Int((viewModel.micNoiseGateThreshold * 100).rounded()))%")
+                    Text(gateLabel)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -124,8 +122,10 @@ struct AudioMixerPanel: View {
                     ),
                     in: 0...0.15
                 )
-                Text("Silences background fan or keyboard noise when you aren't speaking.")
-                    .font(.caption2)
+                .accessibilityLabel("Noise gate")
+                .accessibilityValue(gateLabel)
+                Text("Suppress microphone input below this level.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
@@ -133,7 +133,7 @@ struct AudioMixerPanel: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Mic Sync Delay")
+                    Text("Mic sync delay")
                         .font(.subheadline.weight(.medium))
                     Spacer()
                     Text("\(viewModel.micDelayMs) ms")
@@ -148,72 +148,82 @@ struct AudioMixerPanel: View {
                     in: 0...300,
                     step: 10
                 )
-                Text("Delay your mic to match higher-latency USB webcams.")
-                    .font(.caption2)
+                .accessibilityLabel("Microphone sync delay")
+                .accessibilityValue("\(viewModel.micDelayMs) milliseconds")
+                Text("Delay microphone audio to line up with the camera.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(14)
-        .frame(width: 260)
+        .padding(16)
+        .frame(width: 275)
     }
 
-    @ViewBuilder
     private func mixerStrip(
         title: String,
-        subtitle: String?,
+        compactTitle: String? = nil,
         icon: String,
-        isEnabled: Binding<Bool>,
+        isEnabled: Binding<Bool>? = nil,
         isMuted: Binding<Bool>,
         volume: Binding<Float>,
         maxVolume: Float,
         peak: KeyPath<AudioLevels, Float>,
-        showEnableToggle: Bool,
-        isUnavailable: Bool
+        unavailableMessage: String? = nil
     ) -> some View {
-        let effectivelyActive = isEnabled.wrappedValue && !isUnavailable
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        let isActive = (isEnabled?.wrappedValue ?? true) && unavailableMessage == nil
+        let gainLabel = volume.wrappedValue.formatted(.percent.precision(.fractionLength(0)))
+        let muteAction = isMuted.wrappedValue ? "Unmute \(title)" : "Mute \(title)"
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.caption)
-                    .foregroundStyle(effectivelyActive && !isMuted.wrappedValue ? Color.accentColor : Color.secondary)
-
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-
-                Spacer()
-
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                } else if showEnableToggle {
-                    Toggle("", isOn: isEnabled)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isActive && !isMuted.wrappedValue ? StudioStyle.accentInk : Color.secondary)
+                    .accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    Text(title).fixedSize(horizontal: true, vertical: false)
+                    Text(compactTitle ?? title)
+                }
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if let isEnabled {
+                    Toggle("Enable \(title)", isOn: isEnabled)
                         .toggleStyle(.switch)
                         .controlSize(.mini)
                         .labelsHidden()
+                        .disabled(unavailableMessage != nil)
                 }
             }
+            .frame(minHeight: 17)
 
-            LevelMeterView(meters: viewModel.meterDisplay, peak: peak, isMuted: !effectivelyActive || isMuted.wrappedValue)
+            Group {
+                if let unavailableMessage {
+                    Text(unavailableMessage)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    LevelMeterView(meters: viewModel.meterDisplay, name: title, peak: peak, isMuted: !isActive || isMuted.wrappedValue)
+                }
+            }
+            .frame(height: 13)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 Button {
                     isMuted.wrappedValue.toggle()
                 } label: {
                     Image(systemName: isMuted.wrappedValue ? "speaker.slash.fill" : "speaker.wave.1.fill")
-                        .font(.caption)
-                        .foregroundStyle(isMuted.wrappedValue ? .red : .secondary)
-                        .frame(width: 22, height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(isMuted.wrappedValue ? Color.red.opacity(0.18) : Color.white.opacity(0.06))
-                        )
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(isMuted.wrappedValue ? StudioStyle.accentInk : Color.secondary)
+                        .frame(width: 24, height: 22)
+                        .background(isMuted.wrappedValue ? StudioStyle.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isUnavailable)
-                .help(isMuted.wrappedValue ? "Unmute \(title)" : "Mute \(title)")
+                .disabled(unavailableMessage != nil)
+                .accessibilityLabel(muteAction)
+                .help(muteAction)
 
                 Slider(
                     value: Binding(
@@ -222,19 +232,20 @@ struct AudioMixerPanel: View {
                     ),
                     in: 0...Double(maxVolume)
                 )
-                .disabled(!effectivelyActive)
+                .controlSize(.small)
+                .disabled(!isActive)
+                .accessibilityLabel("\(title) gain")
+                .accessibilityValue(gainLabel)
 
-                Text("\(Int((volume.wrappedValue * 100).rounded()))%")
+                Text(gainLabel)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .frame(width: 38, alignment: .trailing)
+                    .frame(minWidth: 32, alignment: .trailing)
+                    .accessibilityHidden(true)
             }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.black.opacity(0.22))
-        )
-        .opacity(effectivelyActive ? 1.0 : 0.5)
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 9))
     }
 }

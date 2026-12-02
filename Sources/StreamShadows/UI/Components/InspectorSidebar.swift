@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 enum InspectorTab: String, CaseIterable, Identifiable {
     case sources = "Sources"
@@ -23,7 +24,11 @@ struct InspectorSidebar: View {
                 }
             }
             .pickerStyle(.segmented)
-            .padding(12)
+            .labelsHidden()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(StudioStyle.surface)
 
             Divider()
 
@@ -38,10 +43,21 @@ struct InspectorSidebar: View {
                         outputSection
                     }
                 }
-                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
             }
+            .groupBoxStyle(InspectorGroupStyle())
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(StudioStyle.canvas)
+        .onChange(of: selectedTab) { _, tab in
+            if tab != .destinations { revealedKeys.removeAll() }
+        }
+        .onChange(of: viewModel.streamState.isActive) { _, active in
+            if active { revealedKeys.removeAll() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            revealedKeys.removeAll()
+        }
     }
 
     // MARK: - Sources Tab
@@ -50,13 +66,11 @@ struct InspectorSidebar: View {
         VStack(alignment: .leading, spacing: 16) {
             // Mode selector
             VStack(alignment: .leading, spacing: 6) {
-                Text("Stream Mode")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                sectionTitle("Stream mode", icon: "video.bubble")
 
                 Picker("Stream Mode", selection: $viewModel.sourceMode) {
                     ForEach(StreamSourceMode.allCases) { mode in
-                        Label(mode.title, systemImage: mode.symbolName).tag(mode)
+                        Text(mode.title).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -68,13 +82,10 @@ struct InspectorSidebar: View {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Label(
-                                viewModel.screenTargetMode == .display
-                                    ? "Select Screen (\(viewModel.displays.count))"
-                                    : "Select Window (\(viewModel.windows.count))",
-                                systemImage: viewModel.screenTargetMode == .display ? "display.2" : "macwindow"
+                            sectionTitle(
+                                viewModel.screenTargetMode == .display ? "Display" : "Window",
+                                icon: viewModel.screenTargetMode == .display ? "display.2" : "macwindow"
                             )
-                            .font(.subheadline.weight(.semibold))
                             Spacer()
                             Button {
                                 Task { await viewModel.refreshScreenSources() }
@@ -117,7 +128,7 @@ struct InspectorSidebar: View {
                                             viewModel.selectPrimaryDisplay()
                                         }
                                         .buttonStyle(.borderedProminent)
-                                        .tint(.purple)
+                                        .tint(StudioStyle.accent)
                                         .controlSize(.mini)
                                     }
                                     .padding(8)
@@ -134,48 +145,39 @@ struct InspectorSidebar: View {
                                         Button {
                                             viewModel.selectDisplay(display.id)
                                         } label: {
-                                            HStack(spacing: 10) {
-                                                Image(systemName: display.isMain ? "laptopcomputer" : "display")
-                                                    .font(.body)
-                                                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                                                    .frame(width: 20)
-                                                VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 9) {
+                                                Image(systemName: "display")
+                                                    .font(.body.weight(.medium))
+                                                    .foregroundStyle(isSelected ? StudioStyle.accentInk : Color.secondary)
+                                                    .frame(width: 30, height: 30)
+                                                    .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+                                                VStack(alignment: .leading, spacing: 3) {
                                                     Text(display.name)
-                                                        .font(.callout.weight(isSelected ? .semibold : .regular))
-                                                        .foregroundStyle(isSelected ? .white : .primary)
-                                                        .lineLimit(1)
+                                                        .font(.callout.weight(.semibold))
+                                                        .lineLimit(2)
                                                     Text(display.subtitleLabel)
-                                                        .font(.caption2.monospacedDigit())
-                                                        .foregroundStyle(isSelected ? Color.white.opacity(0.82) : Color.secondary)
+                                                        .font(.caption.monospacedDigit())
+                                                        .foregroundStyle(.secondary)
                                                 }
-                                                Spacer()
-                                                if isSelected {
-                                                    HStack(spacing: 4) {
-                                                        Circle()
-                                                            .fill(isLiveFrame ? Color.green : Color.orange)
-                                                            .frame(width: 7, height: 7)
-                                                        Image(systemName: "checkmark.circle.fill")
-                                                            .foregroundStyle(.white)
-                                                    }
-                                                }
+                                                Spacer(minLength: 3)
+                                                if isSelected { selectionIndicator(hasFrame: isLiveFrame) }
                                             }
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 8)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                    .fill(isSelected ? Color.purple : Color.white.opacity(0.06))
-                                            )
+                                            .modifier(CaptureRowSurface(selected: isSelected))
                                         }
                                         .buttonStyle(.plain)
-                                        .help(isSelected ? "Active display (click again to retry capture if stalled)" : "Switch capture to \(display.name)")
+                                        .accessibilityLabel(display.name)
+                                        .accessibilityValue(isSelected
+                                            ? "\(display.subtitleLabel), \(isLiveFrame ? "receiving video" : "waiting for video")"
+                                            : display.subtitleLabel)
+                                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                        .help(isSelected ? "Retry capture from \(display.name)" : "Switch capture to \(display.name)")
                                     }
                                 }
                             }
 
                             Toggle("Hide StreamShadows from capture", isOn: $viewModel.excludeSelfFromCapture)
                                 .font(.callout)
-                                .help("Prevents infinite preview recursion when streaming the same screen StreamShadows is on")
+                                .help("Hide the studio window when capturing its display")
                         } else {
                             if viewModel.windows.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -199,7 +201,8 @@ struct InspectorSidebar: View {
                                         .foregroundStyle(.secondary)
                                     TextField("Filter windows…", text: $windowSearchText)
                                         .textFieldStyle(.plain)
-                                        .font(.caption)
+                                        .font(.callout)
+                                        .accessibilityLabel("Filter windows")
                                     if !windowSearchText.isEmpty {
                                         Button {
                                             windowSearchText = ""
@@ -209,13 +212,14 @@ struct InspectorSidebar: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityLabel("Clear window filter")
                                     }
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
                                 .background(
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(Color.white.opacity(0.06))
+                                        .fill(StudioStyle.canvas)
                                 )
 
                                 let filteredWindows = viewModel.windows.filter { $0.matchesSearch(windowSearchText) }
@@ -232,11 +236,11 @@ struct InspectorSidebar: View {
                                             }
                                         }
                                     }
-                                    .frame(maxHeight: 220)
+                                    .frame(maxHeight: 260)
                                 }
                             }
 
-                            Text("Fullscreen games on another Space appear with an \"Other Space\" badge. For exclusive fullscreen, choose Full Screen.")
+                            Text("Games on another Space are labeled “Other Space.” For exclusive fullscreen, choose Full Screen.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -249,7 +253,6 @@ struct InspectorSidebar: View {
                             .controlSize(.small)
                         }
                     }
-                    .padding(4)
                 }
             }
 
@@ -257,8 +260,7 @@ struct InspectorSidebar: View {
             if viewModel.sourceMode.usesCamera {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("Camera", systemImage: "video.fill")
-                            .font(.subheadline.weight(.semibold))
+                        sectionTitle("Camera", icon: "video")
 
                         if viewModel.cameras.isEmpty {
                             Text("No camera detected.")
@@ -309,15 +311,13 @@ struct InspectorSidebar: View {
                             }
                         }
                     }
-                    .padding(4)
                 }
             }
 
             // Permissions checklist
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("macOS Permissions")
-                        .font(.subheadline.weight(.semibold))
+                    sectionTitle("macOS permissions", icon: "lock.shield")
 
                     permissionRow(
                         title: "Screen Recording",
@@ -338,7 +338,6 @@ struct InspectorSidebar: View {
                         settingsPane: "Privacy_Microphone"
                     )
                 }
-                .padding(4)
             }
         }
     }
@@ -350,67 +349,59 @@ struct InspectorSidebar: View {
         return Button {
             viewModel.selectWindow(win.id)
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 if let appIcon {
                     Image(nsImage: appIcon)
                         .resizable()
-                        .frame(width: 22, height: 22)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .scaledToFit()
+                        .frame(width: 28, height: 28)
+                        .accessibilityHidden(true)
                 } else {
                     Image(systemName: "macwindow")
-                        .font(.body)
-                        .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                        .frame(width: 22, height: 22)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28)
                 }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(win.appName)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSelected ? .white : .primary)
-                            .lineLimit(1)
-                        if !win.isOnScreen {
-                            Text("Other Space")
-                                .font(.system(size: 9, weight: .medium))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    Capsule().fill(isSelected ? Color.white.opacity(0.22) : Color.white.opacity(0.1))
-                                )
-                                .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                        }
-                    }
-
-                    Text(win.title.isEmpty ? win.resolutionLabel : "\(win.title) · \(win.resolutionLabel)")
-                        .font(.caption2)
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.82) : Color.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(win.appName)
+                        .font(.callout.weight(.semibold))
                         .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                Spacer(minLength: 4)
-
-                if isSelected {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(isLiveFrame ? Color.green : Color.orange)
-                            .frame(width: 6, height: 6)
-                        Image(systemName: "checkmark.circle.fill")
+                    if !win.title.isEmpty {
+                        Text(win.title)
                             .font(.caption)
-                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
                     }
+                    Text(win.isOnScreen ? win.resolutionLabel : "\(win.resolutionLabel) · Other Space")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 3)
+                if isSelected { selectionIndicator(hasFrame: isLiveFrame) }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? Color.purple : Color.white.opacity(0.05))
-            )
+            .modifier(CaptureRowSurface(selected: isSelected))
         }
         .buttonStyle(.plain)
-        .help(isSelected ? "Active window (click again to retry capture)" : "Capture \(win.displayLabel)")
+        .accessibilityLabel(win.pickerLabel)
+        .accessibilityValue(isSelected ? (isLiveFrame ? "Receiving video" : "Waiting for video") : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(isSelected ? "Retry capture from \(win.displayLabel)" : "Capture \(win.displayLabel)")
+    }
+
+    private func selectionIndicator(hasFrame: Bool) -> some View {
+        Image(systemName: hasFrame ? "checkmark.circle.fill" : "hourglass")
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(hasFrame ? StudioStyle.accentInk : Color.secondary)
+            .accessibilityHidden(true)
+    }
+
+    private func sectionTitle(_ title: String, icon: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .foregroundStyle(StudioStyle.accentInk)
+                .accessibilityHidden(true)
+            Text(title).accessibilityAddTraits(.isHeader)
+        }
+        .font(.headline)
     }
 
     private func permissionRow(
@@ -427,10 +418,12 @@ struct InspectorSidebar: View {
             Spacer()
             if !granted {
                 Button("Allow") { action() }
-                    .controlSize(.mini)
+                    .controlSize(.small)
+                    .accessibilityLabel("Allow \(title)")
                 Button("Settings") { viewModel.openSystemSettingsPrivacy(settingsPane) }
                     .controlSize(.mini)
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Open \(title) settings")
             } else {
                 Text("Granted")
                     .font(.caption2)
@@ -443,7 +436,8 @@ struct InspectorSidebar: View {
 
     private var destinationsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Enable one or more platforms to stream simultaneously. Stream keys are stored securely in your macOS Keychain.")
+            Label("Stream keys are saved in macOS Keychain.", systemImage: "key")
+                .labelStyle(.titleAndIcon)
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -458,12 +452,16 @@ struct InspectorSidebar: View {
         return GroupBox {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Circle()
-                        .fill(platformColor(dest.platform))
-                        .frame(width: 9, height: 9)
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(platformColor(dest.platform))
+                        .frame(width: 30, height: 30)
+                        .background(platformColor(dest.platform).opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                        .accessibilityHidden(true)
 
                     Text(dest.platform.displayName)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
 
                     Spacer()
 
@@ -485,7 +483,7 @@ struct InspectorSidebar: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(statusColor.opacity(0.2)))
-                            .foregroundStyle(statusColor)
+                            .foregroundStyle(.primary)
                     }
 
                     Toggle("", isOn: Binding(
@@ -499,13 +497,14 @@ struct InspectorSidebar: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .labelsHidden()
+                    .accessibilityLabel("Enable \(dest.platform.displayName)")
                     .disabled(viewModel.streamState.isActive)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Ingest Server (RTMP/RTMPS)")
-                            .font(.caption2)
+                        Text("Ingest server")
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button("Reset") {
@@ -525,13 +524,14 @@ struct InspectorSidebar: View {
                         }
                     ))
                     .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospaced())
+                    .font(.callout.monospaced())
+                    .accessibilityLabel("\(dest.platform.displayName) ingest server")
                     .disabled(viewModel.streamState.isActive)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Stream Key")
-                        .font(.caption2)
+                    Text("Stream key")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
 
                     HStack(spacing: 6) {
@@ -545,7 +545,9 @@ struct InspectorSidebar: View {
                                 }
                             ))
                             .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
+                            .font(.callout.monospaced())
+                            .privacySensitive()
+                            .accessibilityLabel("\(dest.platform.displayName) stream key")
                             .disabled(viewModel.streamState.isActive)
                         } else {
                             SecureField("Paste stream key", text: Binding(
@@ -557,7 +559,9 @@ struct InspectorSidebar: View {
                                 }
                             ))
                             .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
+                            .font(.callout.monospaced())
+                            .privacySensitive()
+                            .accessibilityLabel("\(dest.platform.displayName) stream key")
                             .disabled(viewModel.streamState.isActive)
                         }
 
@@ -571,6 +575,7 @@ struct InspectorSidebar: View {
                             Image(systemName: isRevealed ? "eye.slash" : "eye")
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("\(isRevealed ? "Hide" : "Show") \(dest.platform.displayName) stream key")
                         .help(isRevealed ? "Hide key" : "Show key")
                     }
                 }
@@ -583,7 +588,6 @@ struct InspectorSidebar: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            .padding(4)
         }
     }
 
@@ -591,7 +595,7 @@ struct InspectorSidebar: View {
         switch platform {
         case .youtube: return Color(red: 1.0, green: 0.0, blue: 0.2)
         case .twitch: return Color(red: 0.57, green: 0.27, blue: 1.0)
-        case .x: return Color(red: 0.11, green: 0.61, blue: 0.94)
+        case .x: return .primary
         }
     }
 
@@ -601,8 +605,7 @@ struct InspectorSidebar: View {
         VStack(alignment: .leading, spacing: 14) {
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Video Quality")
-                        .font(.subheadline.weight(.semibold))
+                    sectionTitle("Video quality", icon: "slider.horizontal.3")
 
                     Picker("Preset", selection: $viewModel.qualityPreset) {
                         ForEach(VideoQualityPreset.allCases) { preset in
@@ -628,14 +631,12 @@ struct InspectorSidebar: View {
                         .font(.callout)
                         .padding(.top, 4)
                 }
-                .padding(4)
             }
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Label("Local Recording", systemImage: "record.circle")
-                            .font(.subheadline.weight(.semibold))
+                        sectionTitle("Local recording", icon: "record.circle")
                         Spacer()
                         if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
                             Text(viewModel.recordingElapsedText)
@@ -694,24 +695,30 @@ struct InspectorSidebar: View {
                         }
                     }
                 }
-                .padding(4)
             }
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("FFmpeg Engine")
-                            .font(.subheadline.weight(.semibold))
+                        sectionTitle("FFmpeg engine", icon: "cpu")
                         Spacer()
                         if viewModel.detectedFFmpegPath != nil {
-                            Label("Ready", systemImage: "checkmark.circle.fill")
+                            Label("Detected", systemImage: "checkmark.circle.fill")
                                 .font(.caption)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(StudioStyle.accentInk)
                         } else {
-                            Label("Missing", systemImage: "xmark.circle.fill")
+                            Label("Missing", systemImage: "exclamationmark.triangle")
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(.primary)
                         }
+                        Button {
+                            viewModel.refreshFFmpegDetection()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Check for FFmpeg again")
+                        .help("Check for FFmpeg again")
                     }
 
                     if let path = viewModel.detectedFFmpegPath {
@@ -719,24 +726,26 @@ struct InspectorSidebar: View {
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
+                    } else if viewModel.customFFmpegPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Install FFmpeg with Homebrew (`brew install ffmpeg`) or enter its executable path.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     } else {
-                        Text("Install via `brew install ffmpeg` or enter a custom binary path below.")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
+                        Text("Enter the path to an executable FFmpeg file, or clear the field for automatic detection.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
-                    TextField("Optional custom ffmpeg path", text: $viewModel.customFFmpegPath)
+                    TextField("Custom FFmpeg path (optional)", text: $viewModel.customFFmpegPath)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
                 }
-                .padding(4)
             }
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Stream Logs")
-                            .font(.subheadline.weight(.semibold))
+                        sectionTitle("Stream logs", icon: "list.bullet.rectangle")
                         Spacer()
                         Button("Copy") {
                             viewModel.copyLogsToClipboard()
@@ -770,9 +779,41 @@ struct InspectorSidebar: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(height: 150)
+                    .padding(8)
+                    .background(StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 7))
                 }
-                .padding(4)
             }
         }
+    }
+}
+
+private struct InspectorGroupStyle: GroupBoxStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(13)
+            .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(StudioStyle.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+private struct CaptureRowSurface: ViewModifier {
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? StudioStyle.accent.opacity(0.13) : StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(selected ? StudioStyle.accent.opacity(0.65) : StudioStyle.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
     }
 }

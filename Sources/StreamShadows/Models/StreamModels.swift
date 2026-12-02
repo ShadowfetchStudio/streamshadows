@@ -123,7 +123,7 @@ public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Send
     public var defaultIngestURL: String {
         switch self {
         case .youtube: return "rtmps://a.rtmps.youtube.com/live2/"
-        case .twitch: return "rtmp://live.twitch.tv/app/"
+        case .twitch: return "rtmps://ingest.global-contribute.live-video.net:443/app/"
         case .x: return ""
         }
     }
@@ -235,6 +235,10 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         case .p720_30, .p720_60: return 720
         case .p1080_30, .p1080_60: return 1080
         }
+    }
+
+    func publishingFPS(includesX: Bool) -> Int {
+        includesX && self == .p1080_60 ? 30 : fps
     }
 
     public var fps: Int {

@@ -41,7 +41,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var isStopping = true
     private var secretsToRedact: [String] = []
     private var lastErrorLine: String?
-    private var diagnosticBytes = Data()
+    private var videoCadence: PublisherFrameCadence?
     private var latestFrame = 0
     private var lastProgress = DispatchTime.now()
     private var watchdog: DispatchSourceTimer?
@@ -67,10 +67,15 @@ public final class RTMPStreamer: @unchecked Sendable {
 
     public static func detectFFmpegPath(customPath: String = "") -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
+        func isExecutableFile(_ path: String) -> Bool {
+            var info = stat()
+            return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+                && FileManager.default.isExecutableFile(atPath: path)
+        }
         var candidates: [String] = []
         let trimmedCustom = customPath.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedCustom.isEmpty {
-            candidates.append(trimmedCustom)
+            return isExecutableFile(trimmedCustom) ? trimmedCustom : nil
         }
         if let bundlePath = Bundle.main.resourcePath {
             candidates.append("\(bundlePath)/ffmpeg")
@@ -82,14 +87,14 @@ public final class RTMPStreamer: @unchecked Sendable {
             "/usr/bin/ffmpeg"
         ])
 
-        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+        for path in candidates where isExecutableFile(path) {
             return path
         }
 
         if let envPath = ProcessInfo.processInfo.environment["PATH"] {
             for dir in envPath.split(separator: ":") {
                 let candidate = "\(dir)/ffmpeg"
-                if FileManager.default.isExecutableFile(atPath: candidate) {
+                if isExecutableFile(candidate) {
                     return candidate
                 }
             }
@@ -122,13 +127,13 @@ public final class RTMPStreamer: @unchecked Sendable {
         includesX: Bool = false,
         autoReconnect: Bool = true
     ) -> [String] {
-        let fps = includesX && preset == .p1080_60 ? 30 : preset.fps
+        let fps = preset.publishingFPS(includesX: includesX)
         var args: [String] = [
             "-nostdin", "-hide_banner",
             "-loglevel", "warning",
             "-stats",
         ]
-        args += RawCaptureInputs.arguments(video: videoPipePath, audio: audioPipePath, preset: preset)
+        args += RawCaptureInputs.arguments(video: videoPipePath, audio: audioPipePath, preset: preset, fps: fps)
         args += [
             "-map", "0:v:0",
             "-map", "1:a:0",
@@ -169,7 +174,7 @@ public final class RTMPStreamer: @unchecked Sendable {
             if autoReconnect {
                 // Retry each interrupted output in its own FIFO worker. Bound retries so a
                 // permanently unavailable destination is still reported by the tee muxer.
-                fifoOptions += ":attempt_recovery=1:max_recovery_attempts=3:recovery_wait_time=1"
+                fifoOptions += ":attempt_recovery=1:recover_any_error=1:max_recovery_attempts=3:recovery_wait_time=1"
             }
             args.append(contentsOf: ["-flags", "+global_header", "-use_fifo", "1", "-fifo_options", fifoOptions])
             let teeTargets = destinationURLs
@@ -195,10 +200,13 @@ public final class RTMPStreamer: @unchecked Sendable {
     /// Relocatable OpenSSL builds may point at the build machine's CA directory.
     /// Honor an explicit CA file or directory, otherwise supply the Mac's CA bundle.
     static func encoderEnvironment(_ inherited: [String: String], caBundle: String = "/etc/ssl/cert.pem") -> [String: String] {
-        guard inherited["SSL_CERT_FILE"] == nil, inherited["SSL_CERT_DIR"] == nil,
-              FileManager.default.isReadableFile(atPath: caBundle) else { return inherited }
         var environment = inherited
-        environment["SSL_CERT_FILE"] = caBundle
+        // FFmpeg reports include the complete command line, including destination keys.
+        environment.removeValue(forKey: "FFREPORT")
+        if environment["SSL_CERT_FILE"] == nil, environment["SSL_CERT_DIR"] == nil,
+           FileManager.default.isReadableFile(atPath: caBundle) {
+            environment["SSL_CERT_FILE"] = caBundle
+        }
         return environment
     }
 
@@ -218,7 +226,8 @@ public final class RTMPStreamer: @unchecked Sendable {
             try launch(activeDestinations: activeDestinations, preset: preset, encoder: encoder,
                        customFFmpegPath: customFFmpegPath, autoReconnect: autoReconnect)
         }
-        onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(preset.fps)fps) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
+        let fps = preset.publishingFPS(includesX: activeDestinations.contains { $0.platform == .x })
+        onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(fps)fps) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
     }
 
     private func launch(activeDestinations: [StreamDestinationConfig], preset: VideoQualityPreset,
@@ -232,11 +241,14 @@ public final class RTMPStreamer: @unchecked Sendable {
             throw RTMPStreamerError.noValidDestinations
         }
 
-        let secrets = activeDestinations.map { $0.streamKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let keys = activeDestinations.map { $0.streamKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+        // The tee muxer can print either the escaped target or the original URL.
+        let secrets = Set(keys + keys.map(Self.escapeTeeTarget)).sorted { $0.count > $1.count }
 
         let sessionDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("streamshadows-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
 
         let videoPipeURL = sessionDir.appendingPathComponent("video.fifo")
         let audioPipeURL = sessionDir.appendingPathComponent("audio.fifo")
@@ -250,13 +262,14 @@ public final class RTMPStreamer: @unchecked Sendable {
             throw RTMPStreamerError.pipeCreationFailed("audio FIFO errno=\(errno)")
         }
 
+        let includesX = activeDestinations.contains { $0.platform == .x }
         let args = Self.buildFFmpegArguments(
             videoPipePath: videoPipeURL.path,
             audioPipePath: audioPipeURL.path,
             preset: preset,
             encoder: encoder,
             destinationURLs: urls,
-            includesX: activeDestinations.contains { $0.platform == .x },
+            includesX: includesX,
             autoReconnect: autoReconnect
         )
 
@@ -275,7 +288,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.isStopping = false
         self.secretsToRedact = secrets
         self.lastErrorLine = nil
-        self.diagnosticBytes.removeAll()
+        self.videoCadence = PublisherFrameCadence(sourceFPS: preset.fps, publishingFPS: preset.publishingFPS(includesX: includesX))
         self.latestFrame = 0
         self.lastProgress = .now()
         self.platforms = activeDestinations.map(\.platform)
@@ -284,22 +297,16 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.droppedFrames = 0
         lock.unlock()
 
-        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else {
-                handle.readabilityHandler = nil
-                return
-            }
-            if let proc { self?.handleStderrBytes(data, from: proc) }
+        let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self, weak proc] line in
+            if let proc { self?.handleStderrLine(line, from: proc) }
         }
 
         let completion = finalization
         completion.enter()
         proc.terminationHandler = { [weak self] terminatedProc in
             defer { completion.leave() }
-            stderrPipe.fileHandleForReading.readabilityHandler = nil
+            diagnostics.finish()
             guard let self else { return }
-            self.handleStderrBytes(Data([10]), from: terminatedProc)
             let code = terminatedProc.terminationStatus
             let (wasStopping, detail): (Bool, String?) = self.lock.withLock {
                 let stopping = self.isStopping
@@ -324,6 +331,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         do {
             try proc.run()
         } catch {
+            diagnostics.finish()
             completion.leave()
             cleanupPipesAndTempDir()
             throw RTMPStreamerError.processFailedToStart(error.localizedDescription)
@@ -413,12 +421,14 @@ public final class RTMPStreamer: @unchecked Sendable {
     /// Writes a pooled BGRA video frame with backpressure dropping and synchronized dual-FIFO gating.
     public func writeVideoFrame(_ buffer: PooledFrameBuffer) {
         lock.lock()
-        let stopping = isStopping
-        let bothPipesReady = (videoFD >= 0 && audioFD >= 0)
-        if stopping || !bothPipesReady || pendingVideoFrames >= Self.maxPendingVideoFrames {
-            if !stopping && bothPipesReady {
-                droppedFrames += 1
-            }
+        guard !isStopping, videoFD >= 0, audioFD >= 0,
+              videoCadence?.admitsFrame(at: DispatchTime.now().uptimeNanoseconds) != false else {
+            lock.unlock()
+            buffer.recycle()
+            return
+        }
+        guard pendingVideoFrames < Self.maxPendingVideoFrames else {
+            droppedFrames += 1
             lock.unlock()
             buffer.recycle()
             return
@@ -561,73 +571,27 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
     }
 
-    private func handleStderrBytes(_ data: Data, from owner: Process) {
-        lock.lock()
-        guard process === owner else {
-            lock.unlock()
-            return
-        }
-        diagnosticBytes.append(data)
-        guard let delimiter = diagnosticBytes.lastIndex(where: { $0 == 10 || $0 == 13 }) else {
-            lock.unlock()
-            return
-        }
-        let chunk = String(decoding: diagnosticBytes[...delimiter], as: UTF8.self)
-        diagnosticBytes.removeSubrange(...delimiter)
-        let secrets = secretsToRedact
-        let dropped = droppedFrames
-        lock.unlock()
-
-        let sanitized = Self.redactSecrets(in: chunk, secrets: secrets)
-        let lines = sanitized
-            .replacingOccurrences(of: "\r", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: true)
-
-        for rawLine in lines {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty else { continue }
-
-            if line.contains("frame=") && line.contains("fps=") {
-                if var telemetry = Self.parseProgressLine(line) {
-                    lock.withLock {
-                        if process === owner, telemetry.framesSent > latestFrame {
-                            latestFrame = telemetry.framesSent
-                            lastProgress = .now()
-                        }
-                    }
-                    telemetry.droppedFrames = dropped
-                    onTelemetry?(telemetry)
+    private func handleStderrLine(_ raw: String, from owner: Process) {
+        let state = lock.withLock { process === owner ? (secretsToRedact, droppedFrames) : nil }
+        guard let (secrets, dropped) = state else { return }
+        let line = Self.redactSecrets(in: raw, secrets: secrets)
+        if line.contains("frame="), line.contains("fps="), var telemetry = Self.parseProgressLine(line) {
+            lock.withLock {
+                if telemetry.framesSent > latestFrame {
+                    latestFrame = telemetry.framesSent
+                    lastProgress = .now()
                 }
-            } else {
-                if let index = Self.failedOutputIndex(line),
-                   let platform = lock.withLock({ process === owner && platforms.indices.contains(index) ? platforms[index] : nil }) {
-                    onDestinationFailure?(platform)
-                }
-                if Self.isMeaningfulErrorLine(line) {
-                    lock.lock()
-                    let previousPriority = lastErrorLine.map(Self.diagnosticPriority) ?? -1
-                    if process === owner, Self.diagnosticPriority(line) >= previousPriority {
-                        lastErrorLine = line
-                    }
-                    lock.unlock()
-                }
-                onLogLine?(line)
             }
+            telemetry.droppedFrames = dropped
+            onTelemetry?(telemetry)
+            return
         }
-    }
-
-    /// FFmpeg often follows a useful TLS or server rejection with a generic muxer failure.
-    private static func diagnosticPriority(_ line: String) -> Int {
-        let lower = line.lowercased()
-        if ["certificate", "handshake", "unauthorized", "forbidden", "authentication", "permission denied",
-            "server error:", "connection refused", "failed to resolve", "timed out"].contains(where: lower.contains) {
-            return 2
+        if let index = Self.failedOutputIndex(line),
+           let platform = lock.withLock({ platforms.indices.contains(index) ? platforms[index] : nil }) {
+            onDestinationFailure?(platform)
         }
-        if lower.contains("error opening output") || lower.contains("input/output error") ||
-            lower.contains("conversion failed") || lower.contains("all tee outputs failed") {
-            return 0
-        }
-        return 1
+        lock.withLock { EncoderDiagnostics.retainCause(line, in: &lastErrorLine) }
+        onLogLine?(line)
     }
 
     static func failedOutputIndex(_ line: String) -> Int? {
@@ -636,13 +600,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     }
 
     public static func isMeaningfulErrorLine(_ line: String) -> Bool {
-        let lower = line.lowercased()
-        let keywords = [
-            "error", "failed", "refused", "forbidden", "unauthorized",
-            "invalid", "broken pipe", "timed out", "could not", "no such",
-            "no space", "handshake", "rejected", "unrecognized", "permission denied"
-        ]
-        return keywords.contains { lower.contains($0) }
+        EncoderDiagnostics.priority(of: line) != nil
     }
 
     public static func parseProgressLine(_ line: String) -> StreamTelemetry? {
@@ -677,5 +635,119 @@ public final class RTMPStreamer: @unchecked Sendable {
             }
         }
         return matched ? telemetry : nil
+    }
+}
+
+/// Select one capture per output time slot before writing a lower-rate live feed.
+struct PublisherFrameCadence {
+    private let interval: UInt64
+    private var origin: UInt64?
+    private var lastSlot: UInt64 = 0
+
+    init?(sourceFPS: Int, publishingFPS: Int) {
+        guard sourceFPS > publishingFPS else { return nil }
+        interval = 1_000_000_000 / UInt64(publishingFPS)
+    }
+
+    mutating func admitsFrame(at now: UInt64) -> Bool {
+        guard let origin else {
+            self.origin = now
+            return true
+        }
+        // Allow a quarter-frame of scheduling jitter. After a capture gap, resume at the
+        // current slot without submitting a burst of stale frames.
+        let slot = (now - origin + interval / 4) / interval
+        guard slot > lastSlot else { return false }
+        lastSlot = slot
+        return true
+    }
+}
+
+/// FFmpeg runs independently of its stderr callbacks. Drain ready bytes on a single queue
+/// before finalizing so even a fast exit or an unterminated final line reports its cause.
+final class EncoderDiagnostics: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.shadowfetch.streamshadows.encoder.diagnostics", qos: .utility)
+    private let source: DispatchSourceRead
+    private let handle: FileHandle
+    private let onLine: @Sendable (String) -> Void
+    private var bytes = Data()
+    private var oversized = false
+    private var finished = false
+
+    init(handle: FileHandle, onLine: @escaping @Sendable (String) -> Void) {
+        self.handle = handle
+        self.onLine = onLine
+        let fd = handle.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setCancelHandler { try? handle.close() }
+        source.setEventHandler { [weak self] in self?.drain() }
+        source.resume()
+    }
+
+    func finish() {
+        queue.sync {
+            drain()
+            finishReading()
+        }
+    }
+
+    private func drain() {
+        guard !finished else { return }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            if count <= 0 {
+                if count == 0 || errno != EAGAIN { finishReading() }
+                return
+            }
+            for byte in buffer.prefix(count) {
+                if byte == 10 || byte == 13 {
+                    emitLine()
+                } else if bytes.count < 65_536 {
+                    bytes.append(byte)
+                } else {
+                    // Discard an oversized line whole so partial stream keys cannot leak.
+                    oversized = true
+                }
+            }
+        }
+    }
+
+    private func finishReading() {
+        guard !finished else { return }
+        finished = true
+        emitLine()
+        source.cancel()
+    }
+
+    private func emitLine() {
+        if !oversized && !bytes.isEmpty {
+            let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty { onLine(line) }
+        }
+        bytes.removeAll(keepingCapacity: true)
+        oversized = false
+    }
+
+    static func retainCause(_ line: String, in previous: inout String?) {
+        guard let rank = priority(of: line), rank >= (previous.flatMap(priority(of:)) ?? -1) else { return }
+        previous = line
+    }
+
+    static func priority(of line: String) -> Int? {
+        let lower = line.lowercased()
+        if ["cannot create compression session", "no space left", "read-only file system", "unknown encoder",
+            "certificate", "handshake", "unauthorized", "forbidden", "authentication", "permission denied",
+            "server error:", "connection refused", "failed to resolve", "timed out"].contains(where: lower.contains) {
+            return 2
+        }
+        if ["error opening output", "input/output error", "conversion failed", "all tee outputs failed",
+            "nothing was written", "task finished with error code", "terminating thread with return code"]
+            .contains(where: lower.contains) { return 0 }
+        if ["error", "failed", "cannot", "refused", "invalid", "broken pipe", "could not", "no such",
+            "no space", "rejected", "unrecognized"].contains(where: lower.contains) { return 1 }
+        return nil
     }
 }

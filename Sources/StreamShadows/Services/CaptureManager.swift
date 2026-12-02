@@ -23,6 +23,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
     private var cameraSession: AVCaptureSession?
     private var activeCameraID: String?
+    private var cameraDeliveredFrame = false
     private var cameraOutput: AVCaptureVideoDataOutput?
     private var micSession: AVCaptureSession?
     private var activeMicID: String?
@@ -37,6 +38,8 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
     public var onScreenAudioBuffer: (@Sendable (CMSampleBuffer) -> Void)?
     public var onCameraVideoFrame: (@Sendable (CVPixelBuffer?) -> Void)?
     public var onMicAudioBuffer: (@Sendable (CMSampleBuffer) -> Void)?
+    var onMicAudioEnded: (@Sendable () -> Void)?
+    var onScreenAudioEnded: (@Sendable () -> Void)?
     public var onCaptureError: (@Sendable (String) -> Void)?
 
     public override init() {
@@ -49,18 +52,19 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
     @objc private func deviceSessionStopped(_ notification: Notification) {
         guard let session = notification.object as? AVCaptureSession else { return }
-        let source = stateLock.withLock { () -> String? in
-            if session === cameraSession {
-                cameraQueue.async { [weak self] in
-                    guard let self, stateLock.withLock({ cameraSession === session }) else { return }
-                    onCameraVideoFrame?(nil)
-                }
-                return "Camera"
-            }
-            return session === micSession ? "Microphone" : nil
+        // A deliberate stop has already detached the session. Late notifications from an old
+        // device must never invalidate the replacement, even when both use the same device ID.
+        let source: String?
+        if detachCameraSession(matching: session) {
+            source = "Camera"
+        } else if detachMicrophoneSession(matching: session) {
+            source = "Microphone"
+        } else {
+            source = nil
         }
-        if let source, let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError {
-            onCaptureError?("\(source) capture stopped: \(error.localizedDescription)")
+        if let source {
+            let detail = (notification.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.localizedDescription
+            onCaptureError?("\(source) capture stopped. \(detail ?? "Reselect the device to retry.")")
         }
     }
 
@@ -449,6 +453,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
             activeWindow = nil
             // Queue the clear after in-flight video callbacks and before the next stream is installed.
             screenVideoQueue.async { [weak self] in self?.onScreenVideoFrame?(nil, nil) }
+            screenAudioQueue.async { [weak self] in self?.onScreenAudioEnded?() }
             return current
         }
     }
@@ -461,11 +466,15 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
 
     // MARK: - Camera Capture
 
-    public func startCameraCapture(deviceID: String) throws {
+    func hasCameraFrame(for deviceID: String?) -> Bool {
+        stateLock.withLock { cameraDeliveredFrame && activeCameraID == deviceID }
+    }
+
+    public func startCameraCapture(deviceID: String, forceRestart: Bool = false) throws {
         stateLock.lock()
         let alreadyMatching = cameraSession != nil && activeCameraID == deviceID
         stateLock.unlock()
-        if alreadyMatching {
+        if alreadyMatching && !forceRestart {
             return
         }
         stopCameraCapture()
@@ -507,42 +516,46 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         session.addOutput(output)
         session.commitConfiguration()
 
-        stateLock.lock()
-        self.cameraSession = session
-        self.cameraOutput = output
-        self.activeCameraID = deviceID
-        stateLock.unlock()
+        attachCameraSession(session, deviceID: deviceID, output: output)
+        cameraQueue.async { session.startRunning() }
+    }
 
-        cameraQueue.async {
-            session.startRunning()
+    func attachCameraSession(_ session: AVCaptureSession, deviceID: String, output: AVCaptureVideoDataOutput) {
+        stateLock.withLock {
+            cameraSession = session
+            cameraOutput = output
+            cameraDeliveredFrame = false
+            activeCameraID = deviceID
         }
     }
 
     public func stopCameraCapture() {
-        stateLock.lock()
-        let session = cameraSession
-        cameraSession = nil
-        cameraOutput = nil
-        activeCameraID = nil
-        stateLock.unlock()
+        _ = detachCameraSession(matching: nil)
+    }
 
-        if let session {
+    private func detachCameraSession(matching expected: AVCaptureSession?) -> Bool {
+        stateLock.withLock {
+            guard let session = cameraSession, expected == nil || expected === session else { return false }
+            cameraSession = nil
+            cameraOutput = nil
+            cameraDeliveredFrame = false
+            activeCameraID = nil
+            // Queue the clear before a replacement can attach and deliver its first frame.
             cameraQueue.async { [weak self] in
                 self?.onCameraVideoFrame?(nil)
-                if session.isRunning {
-                    session.stopRunning()
-                }
+                if session.isRunning { session.stopRunning() }
             }
+            return true
         }
     }
 
     // MARK: - Microphone Capture
 
-    public func startMicrophoneCapture(deviceID: String) throws {
+    public func startMicrophoneCapture(deviceID: String, forceRestart: Bool = false) throws {
         stateLock.lock()
         let alreadyMatching = micSession != nil && activeMicID == deviceID
         stateLock.unlock()
-        if alreadyMatching {
+        if alreadyMatching && !forceRestart {
             return
         }
         stopMicrophoneCapture()
@@ -584,31 +597,33 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         session.addOutput(output)
         session.commitConfiguration()
 
-        stateLock.lock()
-        self.micSession = session
-        self.micOutput = output
-        self.activeMicID = deviceID
-        stateLock.unlock()
+        attachMicrophoneSession(session, deviceID: deviceID, output: output)
+        micQueue.async { session.startRunning() }
+    }
 
-        micQueue.async {
-            session.startRunning()
+    func attachMicrophoneSession(_ session: AVCaptureSession, deviceID: String, output: AVCaptureAudioDataOutput) {
+        stateLock.withLock {
+            micSession = session
+            micOutput = output
+            activeMicID = deviceID
         }
     }
 
     public func stopMicrophoneCapture() {
-        stateLock.lock()
-        let session = micSession
-        micSession = nil
-        micOutput = nil
-        activeMicID = nil
-        stateLock.unlock()
+        _ = detachMicrophoneSession(matching: nil)
+    }
 
-        if let session {
-            micQueue.async {
-                if session.isRunning {
-                    session.stopRunning()
-                }
+    private func detachMicrophoneSession(matching expected: AVCaptureSession?) -> Bool {
+        stateLock.withLock {
+            guard let session = micSession, expected == nil || expected === session else { return false }
+            micSession = nil
+            micOutput = nil
+            activeMicID = nil
+            micQueue.async { [weak self] in
+                self?.onMicAudioEnded?()
+                if session.isRunning { session.stopRunning() }
             }
+            return true
         }
     }
 
@@ -681,10 +696,13 @@ extension CaptureManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
         if output is AVCaptureVideoDataOutput {
-            guard stateLock.withLock({ cameraOutput === output }) else { return }
-            if let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
-                onCameraVideoFrame?(pixelBuffer)
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+            let current = stateLock.withLock {
+                guard cameraOutput === output else { return false }
+                cameraDeliveredFrame = true
+                return true
             }
+            if current { onCameraVideoFrame?(pixelBuffer) }
         } else if output is AVCaptureAudioDataOutput {
             guard stateLock.withLock({ micOutput === output }) else { return }
             onMicAudioBuffer?(sampleBuffer)

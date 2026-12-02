@@ -74,6 +74,44 @@ public struct FloatRingBuffer: Sendable {
     }
 }
 
+/// Carries sample timing and the interpolation boundary across device callbacks.
+/// The position is measured in units of the output rate so integer device rates
+/// stay exact even when the device supplies a different buffer size on each call.
+struct StereoStreamResampler {
+    private var inputRate: Double = 0
+    private var nextPosition: Double = 0
+    private var previousLeft: Float = 0
+    private var previousRight: Float = 0
+
+    mutating func convert(_ stereo: [Float], from rate: Double) -> [Float] {
+        let outputRate = AudioMixer.sampleRate
+        let frames = stereo.count / 2
+        guard frames > 0, rate.isFinite, rate >= 1_000, rate <= 768_000 else { return [] }
+        if rate != inputRate {
+            nextPosition = 0
+            inputRate = rate
+        }
+        guard rate != outputRate else { return stereo }
+        let lastPosition = Double(frames - 1) * outputRate
+        var result: [Float] = []
+        result.reserveCapacity(2 * (Int(Double(frames) * outputRate / rate) + 2))
+        while nextPosition <= lastPosition {
+            let index = Int(floor(nextPosition / outputRate))
+            let weight = Float((nextPosition - Double(index) * outputRate) / outputRate)
+            let left = index < 0 ? previousLeft : stereo[2 * index]
+            let right = index < 0 ? previousRight : stereo[2 * index + 1]
+            let next = 2 * min(index + 1, frames - 1)
+            result.append(left + (stereo[next] - left) * weight)
+            result.append(right + (stereo[next + 1] - right) * weight)
+            nextPosition += rate
+        }
+        nextPosition -= Double(frames) * outputRate
+        previousLeft = stereo[2 * frames - 2]
+        previousRight = stereo[2 * frames - 1]
+        return result
+    }
+}
+
 /// Thread-safe real-time 48kHz stereo PCM audio mixer with O(1) ring buffers, drift protection, and 16/24/32-bit PCM support.
 public final class AudioMixer: @unchecked Sendable {
     public static let sampleRate: Double = 48_000
@@ -87,6 +125,8 @@ public final class AudioMixer: @unchecked Sendable {
     private var systemBuffer = FloatRingBuffer(capacity: 48_000)
     private var micBuffer = FloatRingBuffer(capacity: 48_000)
     private var micDelayLine = FloatRingBuffer(capacity: 48_000)
+    private var systemResampler = StereoStreamResampler()
+    private var micResampler = StereoStreamResampler()
     private var micInputRevision: UInt64 = 0
     private var systemInputRevision: UInt64 = 0
     private var processedMicRevision: UInt64 = 0  // Owned by mixQueue.
@@ -117,14 +157,10 @@ public final class AudioMixer: @unchecked Sendable {
         let wasStreaming = settings.isStreaming
         let boundary = wasStreaming != newSettings.isStreaming || settings.masterMuted != newSettings.masterMuted
         if boundary || settings.micAudioMuted != newSettings.micAudioMuted || settings.micAudioEnabled != newSettings.micAudioEnabled {
-            micInputRevision &+= 1
-            micBuffer.clear()
-            currentMicPeak = 0
+            clearMicInputLocked()
         }
         if boundary || settings.systemAudioMuted != newSettings.systemAudioMuted || settings.systemAudioEnabled != newSettings.systemAudioEnabled {
-            systemInputRevision &+= 1
-            systemBuffer.clear()
-            currentSystemPeak = 0
+            clearSystemInputLocked()
         }
         settings = newSettings
         if !wasStreaming && newSettings.isStreaming {
@@ -166,10 +202,8 @@ public final class AudioMixer: @unchecked Sendable {
 
     private func clearBuffers() {
         lock.lock()
-        systemBuffer.clear()
-        micBuffer.clear()
-        currentSystemPeak = 0
-        currentMicPeak = 0
+        clearSystemInputLocked()
+        clearMicInputLocked()
         currentMasterPeak = 0
         lastPublishedLevels = nil
         lastMeterUpdateNs = 0
@@ -178,12 +212,36 @@ public final class AudioMixer: @unchecked Sendable {
         lock.unlock()
     }
 
+    func clearMicInput() {
+        lock.withLock { clearMicInputLocked() }
+    }
+
+    private func clearMicInputLocked() {
+        micResampler = StereoStreamResampler()
+        micInputRevision &+= 1
+        micBuffer.clear()
+        currentMicPeak = 0
+        // mixQueue observes the revision before processing its next delay-line chunk.
+    }
+
+    func clearSystemInput() {
+        lock.withLock { clearSystemInputLocked() }
+    }
+
+    private func clearSystemInputLocked() {
+        systemResampler = StereoStreamResampler()
+        systemInputRevision &+= 1
+        systemBuffer.clear()
+        currentSystemPeak = 0
+    }
+
     public func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
         let revision = lock.withLock { settings.systemAudioEnabled && !settings.systemAudioMuted ? systemInputRevision : nil }
-        guard let revision, let stereo = Self.extractStereoFloat32(from: sampleBuffer) else { return }
+        guard let revision, let input = Self.decodeStereo(from: sampleBuffer) else { return }
         lock.lock()
         defer { lock.unlock() }
         guard revision == systemInputRevision else { return }
+        let stereo = systemResampler.convert(input.samples, from: input.rate)
         let effectiveGain = settings.systemAudioVolume
         var peak: Float = 0
         for sample in stereo {
@@ -197,10 +255,11 @@ public final class AudioMixer: @unchecked Sendable {
 
     public func appendMicAudio(_ sampleBuffer: CMSampleBuffer) {
         let revision = lock.withLock { settings.micAudioEnabled && !settings.micAudioMuted ? micInputRevision : nil }
-        guard let revision, let stereo = Self.extractStereoFloat32(from: sampleBuffer) else { return }
+        guard let revision, let input = Self.decodeStereo(from: sampleBuffer) else { return }
         lock.lock()
         defer { lock.unlock() }
         guard revision == micInputRevision else { return }
+        let stereo = micResampler.convert(input.samples, from: input.rate)
         let effectiveGain = settings.micAudioVolume
         var peak: Float = 0
         for sample in stereo {
@@ -218,6 +277,11 @@ public final class AudioMixer: @unchecked Sendable {
 
         lock.lock()
         let cfg = settings
+        if !cfg.isStreaming, (!cfg.systemAudioEnabled || cfg.systemAudioMuted),
+           (!cfg.micAudioEnabled || cfg.micAudioMuted), lastPublishedLevels == AudioLevels() {
+            lock.unlock()
+            return
+        }
         let micRevision = micInputRevision
         let systemRevision = systemInputRevision
         let chunksToEmit: Int
@@ -430,8 +494,13 @@ public final class AudioMixer: @unchecked Sendable {
         return stereo
     }
 
-    /// Extracts audio from a CMSampleBuffer into interleaved 48kHz stereo Float32 samples (supports 32f, 16i, 24i, 32i).
+    /// One-shot conversion for callers processing an isolated buffer.
     public static func extractStereoFloat32(from sampleBuffer: CMSampleBuffer) -> [Float]? {
+        guard let input = decodeStereo(from: sampleBuffer) else { return nil }
+        return resampleStereo(input.samples, fromSampleRate: input.rate)
+    }
+
+    private static func decodeStereo(from sampleBuffer: CMSampleBuffer) -> (samples: [Float], rate: Double)? {
         guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
               let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else {
             return nil
@@ -439,7 +508,9 @@ public final class AudioMixer: @unchecked Sendable {
 
         let asbd = asbdPtr.pointee
         let numFrames = CMSampleBufferGetNumSamples(sampleBuffer)
-        guard numFrames > 0 else { return nil }
+        guard numFrames > 0, asbd.mFormatID == kAudioFormatLinearPCM,
+              asbd.mSampleRate.isFinite, (1_000...768_000).contains(asbd.mSampleRate),
+              asbd.mChannelsPerFrame > 0, asbd.mFormatFlags & kAudioFormatFlagIsBigEndian == 0 else { return nil }
 
         let channelCount = max(1, Int(asbd.mChannelsPerFrame))
         let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
@@ -482,7 +553,12 @@ public final class AudioMixer: @unchecked Sendable {
         defer { withExtendedLifetime(blockBuffer) {} }
 
         let audioBuffers = UnsafeMutableAudioBufferListPointer(ablPtr)
-        guard !audioBuffers.isEmpty else { return nil }
+        let bytesPerSample = Int(asbd.mBitsPerChannel) / 8
+        let expectedStride = bytesPerSample * (isNonInterleaved ? 1 : channelCount)
+        let buffersNeeded = isNonInterleaved ? min(2, channelCount) : 1
+        guard bytesPerSample > 0, Int(asbd.mBytesPerFrame) == expectedStride,
+              audioBuffers.count >= buffersNeeded,
+              audioBuffers.prefix(buffersNeeded).allSatisfy({ numFrames <= Int($0.mDataByteSize) / expectedStride }) else { return nil }
 
         var stereo = [Float](repeating: 0, count: numFrames * 2)
 
@@ -552,6 +628,6 @@ public final class AudioMixer: @unchecked Sendable {
             return nil
         }
 
-        return resampleStereo(stereo, fromSampleRate: asbd.mSampleRate, toSampleRate: sampleRate)
+        return (stereo, asbd.mSampleRate)
     }
 }

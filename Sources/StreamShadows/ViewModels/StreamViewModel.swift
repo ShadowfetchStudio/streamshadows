@@ -16,6 +16,8 @@ public final class StreamViewModel: ObservableObject {
     public var selectedWindowID: CGWindowID? { selectedWindow?.id }
     @Published var captured = CaptureReadiness()
     private var canRestoreWindow = true
+    private var missingWindow: WindowOption?
+    private var windowRecoveryTask: Task<Void, Never>?
 
     @Published public var cameras: [CaptureDeviceOption] = []
     @Published public var selectedCameraID: String?
@@ -402,6 +404,7 @@ public final class StreamViewModel: ObservableObject {
         reconnectTask?.cancel()
         flushPendingDestinationSaves()
         spaceRefreshTask?.cancel()
+        windowRecoveryTask?.cancel()
         if let spaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
             self.spaceObserver = nil
@@ -588,7 +591,8 @@ public final class StreamViewModel: ObservableObject {
             let order = $0.pickerLabel.localizedStandardCompare($1.pickerLabel)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
-        if let previous = selectedWindow {
+        if let previous = selectedWindow ?? missingWindow {
+            let wasAttached = selectedWindow != nil
             selectedWindow = discovered.first { previous.identifies($0) }
             if selectedWindow == nil, !previous.title.isEmpty {
                 // Fullscreen transitions can replace the window within the same running game.
@@ -601,8 +605,15 @@ public final class StreamViewModel: ObservableObject {
                     appendLog("Reconnected to \(replacements[0].displayLabel) after its window changed.")
                 }
             }
-            if selectedWindow == nil, sourceMode.usesScreen, screenTargetMode == .window {
-                showScreenCaptureNotice("The selected window closed or changed. Choose a window in Sources to resume capture.")
+            if selectedWindow != nil {
+                missingWindow = nil
+                windowRecoveryTask?.cancel()
+            } else {
+                missingWindow = previous
+                if wasAttached, sourceMode.usesScreen, screenTargetMode == .window {
+                    showScreenCaptureNotice("Waiting for the selected window to return. You can choose another window in Sources.")
+                    if isBootstrapped { scheduleWindowRediscovery() }
+                }
             }
             return
         }
@@ -614,6 +625,18 @@ public final class StreamViewModel: ObservableObject {
         if matches.count == 1 {
             selectedWindow = matches[0]
             canRestoreWindow = false
+        }
+    }
+
+    private func scheduleWindowRediscovery() {
+        windowRecoveryTask?.cancel()
+        windowRecoveryTask = Task { [weak self] in
+            // A full-screen transition can briefly leave the game with no shareable window.
+            for delay in [500, 1_000, 2_000, 4_000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, missingWindow != nil, sourceMode.usesScreen, screenTargetMode == .window else { return }
+                await refreshScreenSources()
+            }
         }
     }
 
@@ -629,8 +652,8 @@ public final class StreamViewModel: ObservableObject {
     public func selectDisplay(_ id: CGDirectDisplayID?) {
         defaults.set(displays.first(where: { $0.id == id })?.persistentID, forKey: "preferredDisplayUUID")
         if selectedDisplayID == id {
-            if id != nil && (!captured.hasScreenFrame || captured.displayID != id) {
-                Task { await reconfigureScreenCapture(forceRestart: true) }
+            if id != nil {
+                retryScreenCapture()
             }
             return
         }
@@ -670,19 +693,26 @@ public final class StreamViewModel: ObservableObject {
 
     public func retryActiveCapture() {
         if sourceMode == .cameraOnly {
-            reconfigureCameraCapture()
+            reconfigureCameraCapture(forceRestart: true)
         } else {
-            Task { await reconfigureScreenCapture(forceRestart: true) }
+            retryScreenCapture()
         }
     }
 
+    private func retryScreenCapture() {
+        captured.hasScreenFrame = false
+        captured.window = nil
+        captured.displayID = nil
+        Task { await reconfigureScreenCapture(forceRestart: true) }
+    }
+
     public func selectWindow(_ id: CGWindowID?) {
-        if selectedWindowID == id {
-            if id != nil && (!captured.hasScreenFrame || !selectedWindow!.identifies(captured.window)) {
-                Task { await reconfigureScreenCapture(forceRestart: true) }
-            }
+        if let id, selectedWindowID == id {
+            retryScreenCapture()
             return
         }
+        windowRecoveryTask?.cancel()
+        missingWindow = nil
         let chosen = windows.first { $0.id == id }
         selectedWindow = chosen
         canRestoreWindow = false
@@ -714,17 +744,17 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public func selectCamera(_ id: String?) {
-        guard selectedCameraID != id else { return }
+        let retry = id != nil && id == selectedCameraID
         defaults.set(id, forKey: "preferredCameraID")
         selectedCameraID = id
-        reconfigureCameraCapture()
+        reconfigureCameraCapture(forceRestart: retry)
     }
 
     public func selectMicrophone(_ id: String?) {
-        guard selectedMicID != id else { return }
+        let retry = id != nil && id == selectedMicID
         defaults.set(id, forKey: "preferredMicID")
         selectedMicID = id
-        reconfigureMicCapture()
+        reconfigureMicCapture(forceRestart: retry)
     }
 
     // MARK: - Capture Control
@@ -817,7 +847,7 @@ public final class StreamViewModel: ObservableObject {
         statusBanner = message
     }
 
-    private func reconfigureCameraCapture() {
+    private func reconfigureCameraCapture(forceRestart: Bool = false) {
         guard isBootstrapped else { return }
         if sourceMode.usesCamera, let camID = selectedCameraID {
             let status = CaptureManager.cameraAuthorizationStatus()
@@ -836,10 +866,10 @@ public final class StreamViewModel: ObservableObject {
                 return
             }
             do {
-                if captured.cameraID != camID { captured.hasCameraFrame = false }
-                try captureManager.startCameraCapture(deviceID: camID)
+                if forceRestart || captured.cameraID != camID { captured.hasCameraFrame = false }
+                try captureManager.startCameraCapture(deviceID: camID, forceRestart: forceRestart)
                 captured.cameraID = camID
-                captured.hasCameraFrame = compositor.hasCameraFrame
+                captured.hasCameraFrame = captureManager.hasCameraFrame(for: camID)
             } catch {
                 captured.cameraID = nil
                 statusBanner = "Camera capture failed: \(error.localizedDescription)"
@@ -854,7 +884,7 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
-    private func reconfigureMicCapture() {
+    private func reconfigureMicCapture(forceRestart: Bool = false) {
         guard isBootstrapped else { return }
         if micAudioEnabled, let micID = selectedMicID {
             let status = CaptureManager.microphoneAuthorizationStatus()
@@ -866,7 +896,7 @@ public final class StreamViewModel: ObservableObject {
             }
             guard status == .authorized else { return }
             do {
-                try captureManager.startMicrophoneCapture(deviceID: micID)
+                try captureManager.startMicrophoneCapture(deviceID: micID, forceRestart: forceRestart)
             } catch {
                 appendLog("Microphone error: \(error.localizedDescription)")
             }
@@ -1245,7 +1275,7 @@ public final class StreamViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.captured.hasScreenFrame = self.compositor.hasScreenFrame
-                self.captured.hasCameraFrame = self.compositor.hasCameraFrame
+                self.captured.hasCameraFrame = self.captureManager.hasCameraFrame(for: self.captured.cameraID)
             }
         }
         captureManager.onScreenVideoFrame = { [weak compositor] pixelBuffer, contentRect in
@@ -1260,6 +1290,8 @@ public final class StreamViewModel: ObservableObject {
         captureManager.onMicAudioBuffer = { [weak audioMixer] sampleBuffer in
             audioMixer?.appendMicAudio(sampleBuffer)
         }
+        captureManager.onMicAudioEnded = { [weak audioMixer] in audioMixer?.clearMicInput() }
+        captureManager.onScreenAudioEnded = { [weak audioMixer] in audioMixer?.clearSystemInput() }
         captureManager.onCaptureError = { [weak self] message in
             Task { @MainActor in
                 self?.appendLog(message)
@@ -1464,6 +1496,13 @@ public final class StreamViewModel: ObservableObject {
 
     // MARK: - Persistence
 
+    private func mixerPreference(_ key: String, maximum: Double, fallback: Double) -> Double {
+        let stored = defaults.object(forKey: key)
+        let value = (stored as? NSNumber)?.doubleValue ?? (stored as? String).flatMap(Double.init)
+        guard let value, value.isFinite else { return fallback }
+        return min(maximum, max(0, value))
+    }
+
     private func loadPreferences() {
         if let raw = defaults.string(forKey: "sourceMode"), let mode = StreamSourceMode(rawValue: raw) {
             sourceMode = mode
@@ -1489,24 +1528,14 @@ public final class StreamViewModel: ObservableObject {
         if defaults.object(forKey: "systemAudioEnabled") != nil {
             systemAudioEnabled = defaults.bool(forKey: "systemAudioEnabled")
         }
-        if defaults.object(forKey: "systemAudioVolume") != nil {
-            systemAudioVolume = defaults.float(forKey: "systemAudioVolume")
-        }
+        systemAudioVolume = Float(mixerPreference("systemAudioVolume", maximum: 1.5, fallback: 1))
         if defaults.object(forKey: "micAudioEnabled") != nil {
             micAudioEnabled = defaults.bool(forKey: "micAudioEnabled")
         }
-        if defaults.object(forKey: "micAudioVolume") != nil {
-            micAudioVolume = defaults.float(forKey: "micAudioVolume")
-        }
-        if defaults.object(forKey: "micNoiseGateThreshold") != nil {
-            micNoiseGateThreshold = defaults.float(forKey: "micNoiseGateThreshold")
-        }
-        if defaults.object(forKey: "micDelayMs") != nil {
-            micDelayMs = defaults.integer(forKey: "micDelayMs")
-        }
-        if defaults.object(forKey: "masterVolume") != nil {
-            masterVolume = defaults.float(forKey: "masterVolume")
-        }
+        micAudioVolume = Float(mixerPreference("micAudioVolume", maximum: 2, fallback: 1))
+        micNoiseGateThreshold = Float(mixerPreference("micNoiseGateThreshold", maximum: 0.15, fallback: 0))
+        micDelayMs = Int(mixerPreference("micDelayMs", maximum: 300, fallback: 0))
+        masterVolume = Float(mixerPreference("masterVolume", maximum: 1.5, fallback: 1))
         if let raw = defaults.string(forKey: "qualityPreset"), let preset = VideoQualityPreset(rawValue: raw) {
             qualityPreset = preset
         }

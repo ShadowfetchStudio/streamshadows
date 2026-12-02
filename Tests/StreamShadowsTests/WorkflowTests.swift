@@ -28,6 +28,30 @@ final class WorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testMixerRestoresFiniteValuesWithinControlRanges() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(3, forKey: "systemAudioVolume")
+        defaults.set(-2, forKey: "micAudioVolume")
+        defaults.set("nan", forKey: "masterVolume")
+        defaults.set(0.7, forKey: "micNoiseGateThreshold")
+        defaults.set(Double.greatestFiniteMagnitude, forKey: "micDelayMs")
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        XCTAssertEqual(vm.systemAudioVolume, 1.5)
+        XCTAssertEqual(vm.micAudioVolume, 0)
+        XCTAssertEqual(vm.masterVolume, 1)
+        XCTAssertEqual(vm.micNoiseGateThreshold, 0.15)
+        XCTAssertEqual(vm.micDelayMs, 300)
+
+        defaults.set("1.25", forKey: "micAudioVolume")
+        defaults.set("inf", forKey: "micDelayMs")
+        let legacy = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        XCTAssertEqual(legacy.micAudioVolume, 1.25)
+        XCTAssertEqual(legacy.micDelayMs, 0)
+    }
+
+    @MainActor
     func testRestoreSettingsAndSaveKeyWhileEditingAnotherField() async throws {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -171,11 +195,20 @@ final class WorkflowTests: XCTestCase {
         let renamed = window(7, 101, "test.game", "Fullscreen")
         vm.updateDiscoveredWindows([renamed, chat])
         XCTAssertEqual(vm.selectedWindow, renamed)
+        vm.streamState = .starting
+        vm.updateDiscoveredWindows([])
+        vm.updateDiscoveredWindows([window(7, 500, "test.game", "Fullscreen")])
+        XCTAssertNil(vm.selectedWindow, "A reused window ID cannot redirect a live capture")
+        vm.updateDiscoveredWindows([window(10, 101, "test.game", "Fullscreen"), window(11, 101, "test.game", "Fullscreen")])
+        XCTAssertNil(vm.selectedWindow, "Multiple returning windows must stay unselected")
         let replacement = window(9, 101, "test.game", "Fullscreen")
         vm.updateDiscoveredWindows([replacement, chat])
         XCTAssertEqual(vm.selectedWindow, replacement)
         vm.updateDiscoveredWindows([renamed, window(10, 101, "test.game", "Fullscreen")])
         XCTAssertNil(vm.selectedWindow)
+        vm.selectWindow(nil)
+        vm.updateDiscoveredWindows([replacement, chat])
+        XCTAssertNil(vm.selectedWindow, "Clearing an unavailable selection cancels its recovery")
         vm.updateDiscoveredWindows([game, chat])
         vm.selectWindow(game.id)
 
@@ -262,6 +295,33 @@ final class WorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testReselectingFrozenDisplayOrWindowRequiresAFreshFrame() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        vm.hasScreenPermission = true
+        let display = DisplayOption(id: 1, name: "Game", width: 1920, height: 1080)
+        vm.updateDiscoveredDisplays([display])
+        vm.captured.displayID = display.id
+        vm.captured.hasScreenFrame = true
+        vm.selectDisplay(display.id)
+        XCTAssertFalse(vm.captured.hasScreenFrame)
+        XCTAssertFalse(vm.canStartRecording)
+
+        let window = WindowOption(id: 10, bundleIdentifier: "test.game", processID: 20,
+                                  appName: "Game", title: "Arena", width: 1280, height: 720)
+        vm.screenTargetMode = .window
+        vm.updateDiscoveredWindows([window])
+        vm.selectWindow(window.id)
+        vm.captured.window = window
+        vm.captured.hasScreenFrame = true
+        vm.selectWindow(window.id)
+        XCTAssertFalse(vm.captured.hasScreenFrame)
+        XCTAssertFalse(vm.canStartRecording)
+    }
+
+    @MainActor
     func testScreenTargetPickerPublishesAfterViewUpdateAndSkipsDuplicates() async throws {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -313,7 +373,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(value("-r"), "30")
         XCTAssertEqual(value("-b:a"), "128k")
         XCTAssertEqual(value("-g"), "90")
-        XCTAssertEqual(value("-framerate"), "60")
+        XCTAssertEqual(value("-framerate"), "30")
         XCTAssertEqual(RTMPStreamer.failedOutputIndex("[tee] Slave muxer #2 failed: Connection reset"), 2)
     }
 

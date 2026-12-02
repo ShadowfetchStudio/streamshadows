@@ -22,6 +22,66 @@ final class CapturePipelineTests: XCTestCase {
         var value: UInt8? { lock.withLock { blue } }
     }
 
+    func testStoppedDevicesCanRestartAndLateNotificationsDoNotDetachTheirReplacements() {
+        let manager = CaptureManager()
+        let oldCamera = AVCaptureSession(), camera = AVCaptureSession()
+        let oldMic = AVCaptureSession(), mic = AVCaptureSession()
+        let errors = Counts()
+        manager.onCaptureError = { _ in errors.increment() }
+        let lostFrame = expectation(description: "The stopped camera clears its last frame")
+        manager.onCameraVideoFrame = { frame in
+            if frame == nil { lostFrame.fulfill() }
+        }
+        manager.attachCameraSession(oldCamera, deviceID: "missing-camera", output: AVCaptureVideoDataOutput())
+        manager.attachMicrophoneSession(oldMic, deviceID: "missing-mic", output: AVCaptureAudioDataOutput())
+        NotificationCenter.default.post(name: AVCaptureSession.runtimeErrorNotification, object: oldCamera)
+        NotificationCenter.default.post(name: AVCaptureSession.didStopRunningNotification, object: oldMic)
+        XCTAssertEqual(errors.value, 2)
+        wait(for: [lostFrame], timeout: 1)
+        manager.onCameraVideoFrame = nil
+        // A retry must attempt to open the device again. Reusing the dead session would return success.
+        XCTAssertThrowsError(try manager.startCameraCapture(deviceID: "missing-camera"))
+        XCTAssertThrowsError(try manager.startMicrophoneCapture(deviceID: "missing-mic"))
+
+        manager.attachCameraSession(camera, deviceID: "missing-camera", output: AVCaptureVideoDataOutput())
+        manager.attachMicrophoneSession(mic, deviceID: "missing-mic", output: AVCaptureAudioDataOutput())
+        NotificationCenter.default.post(name: AVCaptureSession.didStopRunningNotification, object: oldCamera)
+        NotificationCenter.default.post(name: AVCaptureSession.didStopRunningNotification, object: oldMic)
+        XCTAssertEqual(errors.value, 2)
+        XCTAssertNoThrow(try manager.startCameraCapture(deviceID: "missing-camera"))
+        XCTAssertNoThrow(try manager.startMicrophoneCapture(deviceID: "missing-mic"))
+        XCTAssertThrowsError(try manager.startCameraCapture(deviceID: "missing-camera", forceRestart: true))
+        XCTAssertThrowsError(try manager.startMicrophoneCapture(deviceID: "missing-mic", forceRestart: true))
+    }
+
+    func testReplacementCameraWaitsForItsOwnFirstFrame() throws {
+        let manager = CaptureManager()
+        let oldOutput = AVCaptureVideoDataOutput(), newOutput = AVCaptureVideoDataOutput()
+        let oldConnection = AVCaptureConnection(inputPorts: [], output: oldOutput)
+        let newConnection = AVCaptureConnection(inputPorts: [], output: newOutput)
+        let oldSession = AVCaptureSession(), newSession = AVCaptureSession()
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 4, 4, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+        let image = try XCTUnwrap(pixel)
+        var format: CMVideoFormatDescription?
+        XCTAssertEqual(CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image,
+                                                                     formatDescriptionOut: &format), noErr)
+        var sample: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        XCTAssertEqual(CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image,
+                       formatDescription: try XCTUnwrap(format), sampleTiming: &timing, sampleBufferOut: &sample), noErr)
+        let frame = try XCTUnwrap(sample)
+        manager.attachCameraSession(oldSession, deviceID: "camera", output: oldOutput)
+        manager.captureOutput(oldOutput, didOutput: frame, from: oldConnection)
+        XCTAssertTrue(manager.hasCameraFrame(for: "camera"))
+        manager.stopCameraCapture()
+        manager.attachCameraSession(newSession, deviceID: "camera", output: newOutput)
+        manager.captureOutput(oldOutput, didOutput: frame, from: oldConnection)
+        XCTAssertFalse(manager.hasCameraFrame(for: "camera"))
+        manager.captureOutput(newOutput, didOutput: frame, from: newConnection)
+        XCTAssertTrue(manager.hasCameraFrame(for: "camera"))
+    }
+
     func testStaticPreviewIsNotRedrawnWhileEncoderKeepsRunning() throws {
         let compositor = FrameCompositor()
         var config = CompositorConfig()
@@ -58,6 +118,74 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertEqual(pixelValue.value, 255)
         compositor.updateScreenFrame(nil)
         XCTAssertTrue(eventually { previews.value == 3 && pixelValue.value != 255 })
+    }
+
+    func testPausedPreviewCanResumeWhileOfflineAndWhileEncoding() {
+        let compositor = FrameCompositor()
+        var config = CompositorConfig()
+        config.width = 96
+        config.height = 64
+        config.isPreviewPaused = true
+        compositor.updateConfig(config)
+        let previews = Counts(), frames = Counts()
+        compositor.onPreviewFrame = { _ in previews.increment() }
+        compositor.onEncodedVideoFrame = { frame in frames.increment(); frame.recycle() }
+        compositor.start()
+        defer { compositor.stop() }
+        config.isPreviewPaused = false
+        compositor.updateConfig(config)
+        XCTAssertTrue(eventually { previews.value == 1 })
+        config.isPreviewPaused = true
+        config.isStreaming = true
+        compositor.updateConfig(config)
+        XCTAssertTrue(eventually { frames.value >= 3 })
+        XCTAssertEqual(previews.value, 1)
+        config.isStreaming = false
+        compositor.updateConfig(config)
+        config.isPreviewPaused = false
+        compositor.updateConfig(config)
+        XCTAssertTrue(eventually { previews.value == 2 })
+    }
+
+    func testQuartzFallbackPreservesOrientationAndMirrorsOnlyTheCamera() throws {
+        let width = 16, height = 16
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+        let source = try XCTUnwrap(pixel)
+        CVPixelBufferLockBaseAddress(source, [])
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(source))
+        for y in 0..<height {
+            let row = base.advanced(by: y * CVPixelBufferGetBytesPerRow(source)).assumingMemoryBound(to: UInt8.self)
+            for x in 0..<width {
+                let value: UInt8 = (x < width / 2 ? 10 : 110) + (y < height / 2 ? 0 : 30)
+                for channel in 0..<3 { row[4 * x + channel] = value }
+                row[4 * x + 3] = 255
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(source, [])
+        let compositor = FrameCompositor(metalDevice: nil)
+        var config = CompositorConfig()
+        config.width = width
+        config.height = height
+        config.isStreaming = true
+        config.isPreviewPaused = true
+        compositor.updateConfig(config)
+        let upright = Counts(), mirrored = Counts()
+        compositor.onEncodedVideoFrame = { frame in
+            defer { frame.recycle() }
+            let first = frame.pointer.load(as: UInt8.self)
+            let last = frame.pointer.load(fromByteOffset: 4 * (width * height - 1), as: UInt8.self)
+            if first == 10 && last == 140 { upright.increment() }
+            if first == 110 && last == 40 { mirrored.increment() }
+        }
+        compositor.updateScreenFrame(source)
+        compositor.updateCameraFrame(source)
+        compositor.start()
+        defer { compositor.stop() }
+        XCTAssertTrue(eventually { upright.value > 0 })
+        config.mode = .cameraOnly
+        compositor.updateConfig(config)
+        XCTAssertTrue(eventually { mirrored.value > 0 })
     }
 
     func testWindowPaddingIsCenteredAfterResizeOnRetinaCapture() throws {
@@ -139,6 +267,61 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertEqual(audible.value, 0, "Audio captured while muted escaped the lip-sync delay after unmuting")
         mixer.appendMicAudio(tone)
         XCTAssertTrue(eventually { audible.value > 0 }, "New microphone input must remain audible after unmuting")
+    }
+
+    func testMicrophoneChangeDropsDelayedAudioAndAcceptsTheNewSource() throws {
+        let mixer = AudioMixer(), manager = CaptureManager()
+        var settings = AudioMixerSettings()
+        settings.isStreaming = true
+        settings.micDelayMs = 300
+        mixer.updateSettings(settings)
+        let packets = Counts(), audible = Counts()
+        mixer.onMixedPCMFrame = { data in
+            if data.contains(where: { $0 != 0 }) { audible.increment() }
+            packets.increment()
+        }
+        let oldSession = AVCaptureSession()
+        manager.attachMicrophoneSession(oldSession, deviceID: "old", output: AVCaptureAudioDataOutput())
+        let cleared = expectation(description: "Microphone detach flushes its input")
+        manager.onMicAudioEnded = {
+            mixer.clearMicInput()
+            cleared.fulfill()
+        }
+        let tone = try tonePacket()
+        mixer.start()
+        defer { mixer.stop() }
+        XCTAssertTrue(eventually { packets.value >= 2 })
+        mixer.appendMicAudio(tone)
+        let before = packets.value
+        XCTAssertTrue(eventually { packets.value >= before + 2 })
+        NotificationCenter.default.post(name: AVCaptureSession.didStopRunningNotification, object: oldSession)
+        wait(for: [cleared], timeout: 1)
+        let after = packets.value
+        XCTAssertTrue(eventually { packets.value >= after + 18 })
+        XCTAssertEqual(audible.value, 0)
+        mixer.appendMicAudio(tone)
+        XCTAssertTrue(eventually { audible.value > 0 })
+    }
+
+    func testReplacingScreenCaptureDropsQueuedDesktopAudio() throws {
+        let mixer = AudioMixer()
+        var settings = AudioMixerSettings()
+        settings.isStreaming = true
+        mixer.updateSettings(settings)
+        let tone = try tonePacket()
+        mixer.appendSystemAudio(tone)
+        mixer.clearSystemInput()
+        let packets = Counts(), audible = Counts()
+        mixer.onMixedPCMFrame = { data in
+            if data.contains(where: { $0 != 0 }) { audible.increment() }
+            packets.increment()
+        }
+        mixer.start()
+        defer { mixer.stop() }
+        XCTAssertTrue(eventually { packets.value >= 3 })
+        XCTAssertEqual(audible.value, 0)
+        mixer.appendSystemAudio(tone)
+        XCTAssertTrue(eventually { audible.value > 0 })
     }
 
     private func tonePacket() throws -> CMSampleBuffer {
