@@ -80,9 +80,12 @@ final class PublisherIntegrationTests: XCTestCase {
             // Live feeds are variable frame rate: frames skipped under load are not padded with duplicates,
             // so the frame count may fall a little short of the audio, but never run ahead of it.
             XCTAssertLessThan(videoSeconds - audioSeconds, max(0.4, duration * 0.04))
-            // A CPU-bound software encode delivers fewer frames than the source on a busy Mac (~75%) or a
-            // 3-core hosted runner (~55%). It must keep delivering frames, never stall.
-            let floor = ProcessInfo.processInfo.environment["STREAMSHADOWS_STRESS"] == "1" ? 0.7 : 0.4
+            // A CPU-bound software encode delivers fewer frames than the source on a busy Mac (~75%). A 3-core
+            // hosted runner encoding 1080p x264 beside a recording encoder manages 8-27 fps (2.2.0 hid this by
+            // padding with duplicate frames). Either way it must keep delivering frames, never stall.
+            let environment = ProcessInfo.processInfo.environment
+            let floor = environment["STREAMSHADOWS_STRESS"] == "1" ? 0.7
+                : (environment["GITHUB_ACTIONS"] == "true" ? 0.12 : 0.4)
             XCTAssertGreaterThan(videoSeconds, audioSeconds * floor - 0.4)
         } else {
             XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04))

@@ -74,6 +74,7 @@ These numbers cover the path StreamShadows controls, from capture to an RTMP ing
 | Software live path (`-fps_mode vfr`, 1 ms timebases, x264 `fps=`) | Verified | Uplink bench congested/steady; `testSoftwarePresetMatrix`; multistream recover/late-join/outage tests; `testSoftwareGameplayLowMotionBitrateStaysConstant` (2,910 kbps) |
 | Multistream tee + per-target send buffer | Verified | `testExtendedMatrix` (4 destinations), `testTransientMultistreamDisconnectRecovers`, `testLateMultistreamReceiverJoinsRunningBroadcast` |
 | Recording (MP4/MKV/MOV, pause, high quality, disk full) | Verified (unchanged code) | Stress suite, endurance soak |
+| Hosted CI (`xcode-27` runner, 3 cores) | Verified | Software streaming/recording subset passes. On that runner 1080p x264 beside a recording encoder delivers 8–27 fps; 2.2.0 hid the same shortfall with duplicate frames. The CI frame-rate floor checks only that frames keep flowing; local runs keep the 40% (70% stress) floor |
 | Unit/workflow suites | Verified | 67 tests, 0 failures |
 | Full stress integration suite (`STREAMSHADOWS_STRESS=1`) | Verified | 24 tests (21 run, 3 opt-in skipped), 0 failures, 309 s |
 | Mixed-media endurance (`STREAMSHADOWS_ENDURANCE_SECONDS=900`) | Verified | 902.8 s, 15 cycles, 0 failures, XCTest peak 132 MiB, largest child peak 102 MiB, about 78% family CPU, RSS returned to baseline between cycles |
