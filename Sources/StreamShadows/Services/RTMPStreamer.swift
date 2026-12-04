@@ -29,7 +29,7 @@ public enum RTMPStreamerError: LocalizedError, Sendable {
 public final class RTMPStreamer: @unchecked Sendable {
     /// One frame can be inside the FIFO write and one can wait for it.
     public static let maxPendingVideoFrames = 2
-    public static let maxPendingAudioFrames = 24
+    public static let maxPendingAudioFrames = 6
 
     private let lock = NSLock()
     private let lifecycle = NSLock()
@@ -51,7 +51,13 @@ public final class RTMPStreamer: @unchecked Sendable {
 
     private var queuedVideoFrame: PooledFrameBuffer?
     private var videoWriterActive = false
-    private var pendingAudioFrames: Int = 0
+    private struct AudioPacket {
+        let milliseconds: UInt64
+        let pcm: Data
+    }
+    private var queuedAudio: [AudioPacket] = []
+    private var audioWriterActive = false
+    private var audioSampleFrames: UInt64 = 0
     private var droppedFrames = 0
     public var droppedVideoFrames: Int { lock.withLock { droppedFrames } }
     private var nv12Converter: NV12Converter? // Owned by videoWriteQueue.
@@ -177,6 +183,7 @@ public final class RTMPStreamer: @unchecked Sendable {
 
         // Audio encoding
         args.append(contentsOf: [
+            "-af", "aresample=async=1:min_hard_comp=0.02:first_pts=0",
             "-c:a", "aac",
             "-b:a", "\(includesX ? 128 : preset.audioBitrateKbps)k",
             "-ar", "48000",
@@ -318,7 +325,9 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.platforms = activeDestinations.map(\.platform)
         self.queuedVideoFrame = nil
         self.videoWriterActive = false
-        self.pendingAudioFrames = 0
+        self.queuedAudio.removeAll(keepingCapacity: true)
+        self.audioWriterActive = false
+        self.audioSampleFrames = 0
         self.droppedFrames = 0
         self.activeVideoSize = (preset.width, preset.height)
         lock.unlock()
@@ -417,6 +426,10 @@ public final class RTMPStreamer: @unchecked Sendable {
                     _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
                 }
 
+                if !isVideo {
+                    // Supply the PCM track description before any audio callbacks can enter.
+                    Self.writeData(TimestampedCapture.header(), to: fd)
+                }
                 lock.lock()
                 if isStopping || self.process !== process {
                     lock.unlock()
@@ -493,38 +506,45 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
     }
 
-    /// Writes mixed s16le stereo PCM audio with bounded queue backpressure and dual-FIFO gating.
+    /// Stamp every source chunk on the sample clock before applying backpressure.
+    /// FFmpeg fills a discarded interval with silence at its original position.
     public func writeAudioFrame(_ data: Data) {
-        lock.lock()
-        let stopping = isStopping
-        let bothPipesReady = (videoFD >= 0 && audioFD >= 0)
-        if stopping || !bothPipesReady || pendingAudioFrames >= Self.maxPendingAudioFrames {
-            lock.unlock()
-            return
+        guard !data.isEmpty, data.count.isMultiple(of: 4) else { return }
+        lock.withLock {
+            guard !isStopping, videoFD >= 0, audioFD >= 0, let owner = process else { return }
+            let timestamp = audioSampleFrames / 48  // 48 stereo sample frames per millisecond.
+            audioSampleFrames += UInt64(data.count / 4)
+            if queuedAudio.count == Self.maxPendingAudioFrames { queuedAudio.removeFirst() }
+            queuedAudio.append(AudioPacket(milliseconds: timestamp, pcm: data))
+            if !audioWriterActive {
+                audioWriterActive = true
+                let fd = audioFD
+                audioWriteQueue.async { self.drainAudio(for: owner, fd: fd) }
+            }
         }
-        let owner = process
-        pendingAudioFrames += 1
-        lock.unlock()
+    }
 
-        audioWriteQueue.async { [weak self] in
-            defer {
-                if let self {
-                    self.lock.lock()
-                    if self.process === owner { self.pendingAudioFrames -= 1 }
-                    self.lock.unlock()
+    private func drainAudio(for owner: Process, fd: Int32) {
+        // A graceful stop closes fd on this same queue after the final admitted packet.
+        while true {
+            let packet: AudioPacket? = lock.withLock {
+                guard process === owner else { return nil }
+                guard !queuedAudio.isEmpty else {
+                    audioWriterActive = false
+                    return nil
                 }
+                return queuedAudio.removeFirst()
             }
-            guard let self else { return }
-            self.lock.lock()
-            let fd = self.audioFD
-            let ready = (self.videoFD >= 0 && self.audioFD >= 0)
-            let stopping = self.isStopping || self.process !== owner
-            self.lock.unlock()
-            guard ready, fd >= 0, !stopping else { return }
-            data.withUnsafeBytes { rawBuffer in
-                guard let base = rawBuffer.baseAddress else { return }
-                Self.writeAll(fd: fd, base: base, count: rawBuffer.count)
-            }
+            guard let packet else { return }
+            Self.writeData(TimestampedCapture.packetPrefix(video: false, milliseconds: packet.milliseconds,
+                                                          bytes: packet.pcm.count), to: fd)
+            Self.writeData(packet.pcm, to: fd)
+        }
+    }
+
+    private static func writeData(_ data: Data, to fd: Int32) {
+        data.withUnsafeBytes { raw in
+            if let base = raw.baseAddress { writeAll(fd: fd, base: base, count: raw.count) }
         }
     }
 
@@ -588,6 +608,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         let dir = tempDirURL
         tempDirURL = nil
         process = nil
+        queuedAudio.removeAll(keepingCapacity: true)
         let pendingFrame = queuedVideoFrame
         queuedVideoFrame = nil
         watchdog?.cancel()

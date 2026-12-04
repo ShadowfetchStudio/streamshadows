@@ -18,13 +18,25 @@ enum TimestampedCapture {
         number(id) + size(bytes.count) + bytes
     }
 
-    static func header(preset: VideoQualityPreset) -> Data {
+    static func header(preset: VideoQualityPreset? = nil) -> Data {
         let ebml = element(0x4286, [1]) + element(0x42F7, [1]) + element(0x42F2, [4])
             + element(0x42F3, [8]) + element(0x4282, Array("matroska".utf8))
             + element(0x4287, [4]) + element(0x4285, [2])
         let app = Array("StreamShadows".utf8)
         let info = element(0x2AD7B1, number(1_000_000)) + element(0x4D80, app) + element(0x5741, app)
 
+        let video = preset.map(videoTrack) ?? []
+        let frequency = withUnsafeBytes(of: Double(48_000).bitPattern.bigEndian) { Array($0) }
+        let format = element(0xB5, frequency) + element(0x9F, [2]) + element(0x6264, [16])
+        var audio = element(0xD7, [2]) + element(0x73C5, [2]) + element(0x83, [2])
+        audio += element(0x86, Array("A_PCM/INT/LIT".utf8)) + element(0xE1, format)
+        var result = element(0x1A45DFA3, ebml)
+        result += number(0x18538067) + [0x01] + Array(repeating: 0xff, count: 7) // unknown segment length
+        result += element(0x1549A966, info) + element(0x1654AE6B, video + element(0xAE, audio))
+        return Data(result)
+    }
+
+    private static func videoTrack(_ preset: VideoQualityPreset) -> [UInt8] {
         // BITMAPINFOHEADER, little-endian BI_RGB with negative height for top-down BGRA.
         func little(_ value: Int32) -> [UInt8] { withUnsafeBytes(of: value.littleEndian) { Array($0) } }
         var bitmap = little(40)
@@ -38,15 +50,7 @@ enum TimestampedCapture {
         var video = element(0xD7, [1]) + element(0x73C5, [1]) + element(0x83, [1])
         video += element(0x86, Array("V_MS/VFW/FOURCC".utf8)) + element(0x63A2, bitmap)
         video += element(0x23E383, number(1_000_000_000 / UInt64(preset.fps))) + element(0xE0, dimensions)
-
-        let frequency = withUnsafeBytes(of: Double(48_000).bitPattern.bigEndian) { Array($0) }
-        let format = element(0xB5, frequency) + element(0x9F, [2]) + element(0x6264, [16])
-        var audio = element(0xD7, [2]) + element(0x73C5, [2]) + element(0x83, [2])
-        audio += element(0x86, Array("A_PCM/INT/LIT".utf8)) + element(0xE1, format)
-        var result = element(0x1A45DFA3, ebml)
-        result += number(0x18538067) + [0x01] + Array(repeating: 0xff, count: 7) // unknown segment length
-        result += element(0x1549A966, info) + element(0x1654AE6B, element(0xAE, video) + element(0xAE, audio))
-        return Data(result)
+        return element(0xAE, video)
     }
 
     static func packetPrefix(video: Bool, milliseconds: UInt64, bytes: Int) -> Data {

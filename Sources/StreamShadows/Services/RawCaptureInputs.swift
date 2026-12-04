@@ -7,7 +7,7 @@ enum RawCaptureInputs {
         return ["-thread_queue_size", "16", "-f", "rawvideo", "-pixel_format", pixelFormat,
                 "-video_size", "\(preset.width)x\(preset.height)", "-framerate", "\(fps)"]
             + ["-nofind_stream_info", "-i", video,
-                "-thread_queue_size", "32", "-f", "s16le", "-ar", "48000", "-ac", "2",
+                "-thread_queue_size", "32", "-f", "matroska",
                 "-nofind_stream_info", "-i", audio]
     }
 }
