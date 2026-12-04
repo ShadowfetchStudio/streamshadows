@@ -173,6 +173,12 @@ public final class StreamViewModel: ObservableObject {
         didSet { savePreferences() }
     }
 
+    @Published public var latencyMode: StreamLatencyMode = .ultraLow {
+        didSet { savePreferences() }
+    }
+
+    @Published public var isFocusPreview: Bool = false
+
     @Published public var autoReconnectEnabled: Bool = true {
         didSet { savePreferences() }
     }
@@ -1022,7 +1028,8 @@ public final class StreamViewModel: ObservableObject {
                 preset: qualityPreset,
                 encoder: encoderPreference,
                 customFFmpegPath: customFFmpegPath,
-                autoReconnect: autoReconnectEnabled
+                autoReconnect: autoReconnectEnabled,
+                latencyMode: latencyMode
             )
             updateSleepAssertion()
             updateCompositorConfig()
@@ -1599,8 +1606,15 @@ public final class StreamViewModel: ObservableObject {
     }
 
     private func appendLog(_ message: String) {
+        let secrets = destinations.flatMap { dest -> [String] in
+            var list = dest.urlSecretsToRedact
+            let key = dest.streamKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty { list.append(key) }
+            return list
+        }
+        let sanitized = RTMPStreamer.redactSecrets(in: message, secrets: secrets)
         let timestamp = Self.timeFormatter.string(from: Date())
-        logs.append("[\(timestamp)] \(message)")
+        logs.append("[\(timestamp)] \(sanitized)")
         if logs.count > 250 {
             logs.removeFirst(logs.count - 250)
         }
@@ -1666,6 +1680,9 @@ public final class StreamViewModel: ObservableObject {
         if let raw = defaults.string(forKey: "encoderPreference"), let enc = VideoEncoderPreference(rawValue: raw) {
             encoderPreference = enc
         }
+        if let raw = defaults.string(forKey: "streamLatencyMode"), let mode = StreamLatencyMode(rawValue: raw) {
+            latencyMode = mode
+        }
         if defaults.object(forKey: "autoReconnectEnabled") != nil {
             autoReconnectEnabled = defaults.bool(forKey: "autoReconnectEnabled")
         }
@@ -1719,6 +1736,7 @@ public final class StreamViewModel: ObservableObject {
         }
         defaults.set(qualityPreset.rawValue, forKey: "qualityPreset")
         defaults.set(encoderPreference.rawValue, forKey: "encoderPreference")
+        defaults.set(latencyMode.rawValue, forKey: "streamLatencyMode")
         defaults.set(autoReconnectEnabled, forKey: "autoReconnectEnabled")
         defaults.set(customFFmpegPath, forKey: "customFFmpegPath")
         defaults.set(highQualityRecording, forKey: "highQualityRecording")

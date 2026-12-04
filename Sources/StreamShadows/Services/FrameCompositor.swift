@@ -138,6 +138,8 @@ public final class FrameCompositor: @unchecked Sendable {
     // Wall-clock drift tracking for steady FPS over long streams
     private var streamStartUptimeNs: UInt64 = 0
     private var emittedVideoFrames: UInt64 = 0
+    private var lastEmittedVideoNs: UInt64 = 0
+    private var immediateRenderPending = false
 
     public var hasScreenFrame: Bool { lock.withLock { latestScreenBuffer != nil } }
     public var hasCameraFrame: Bool { lock.withLock { latestCameraBuffer != nil } }
@@ -163,9 +165,11 @@ public final class FrameCompositor: @unchecked Sendable {
         if !wasStreaming && newConfig.isStreaming {
             streamStartUptimeNs = DispatchTime.now().uptimeNanoseconds
             emittedVideoFrames = 0
+            lastEmittedVideoNs = 0
         } else if wasStreaming && !newConfig.isStreaming {
             streamStartUptimeNs = 0
             emittedVideoFrames = 0
+            lastEmittedVideoNs = 0
         }
         lock.unlock()
 
@@ -178,15 +182,37 @@ public final class FrameCompositor: @unchecked Sendable {
     }
 
     public func updateScreenFrame(_ pixelBuffer: CVPixelBuffer?, contentRect: CGRect? = nil) {
+        let nowNs = DispatchTime.now().uptimeNanoseconds
         lock.lock()
         let availabilityChanged = (pixelBuffer != nil) != (latestScreenBuffer != nil)
-        if config.mode.usesScreen && (pixelBuffer != nil || latestScreenBuffer != nil) {
+        let isNewContent = config.mode.usesScreen && (pixelBuffer != nil || latestScreenBuffer != nil)
+        if isNewContent {
             sceneRevision &+= 1
         }
         latestScreenBuffer = pixelBuffer
         screenContentRect = contentRect
+        // Phase-lock: when a fresh screen frame arrives while streaming and at least a quarter frame
+        // interval has elapsed since the previous emit, dispatch immediately instead of waiting
+        // up to a full frame period for the periodic polling timer.
+        let frameIntervalNs = UInt64(1_000_000_000 / max(1, config.fps))
+        let shouldWake = isNewContent
+            && pixelBuffer != nil
+            && config.isStreaming
+            && !immediateRenderPending
+            && (lastEmittedVideoNs == 0 || nowNs >= lastEmittedVideoNs + frameIntervalNs / 4)
+        if shouldWake {
+            immediateRenderPending = true
+        }
         lock.unlock()
         if availabilityChanged { onFrameAvailabilityChanged?() }
+        if shouldWake {
+            renderQueue.async { [weak self] in
+                guard let self else { return }
+                self.lock.withLock { self.immediateRenderPending = false }
+                guard self.isRunning else { return }
+                self.renderTick(fromFreshCapture: true)
+            }
+        }
     }
 
     public func updateCameraFrame(_ pixelBuffer: CVPixelBuffer?) {
@@ -260,7 +286,7 @@ public final class FrameCompositor: @unchecked Sendable {
         }
     }
 
-    private func renderTick() {
+    private func renderTick(fromFreshCapture: Bool = false) {
         let nowNs = DispatchTime.now().uptimeNanoseconds
 
         lock.lock()
@@ -276,10 +302,16 @@ public final class FrameCompositor: @unchecked Sendable {
                 streamStartUptimeNs = nowNs
                 emittedVideoFrames = 0
             }
+            let frameIntervalNs = UInt64(1_000_000_000 / max(1, cfg.fps))
             let elapsedNs = nowNs >= streamStartUptimeNs ? (nowNs - streamStartUptimeNs) : 0
-            let expectedFrames = (elapsedNs * UInt64(max(1, cfg.fps))) / 1_000_000_000 + 1
+            // Allow a fresh capture frame to advance by up to 3/4 of a frame slot so ScreenCaptureKit
+            // phase misalignment never stalls live frames behind the periodic timer, while keeping
+            // long-term average cadence locked to exact wall-clock FPS.
+            let phaseAllowanceNs: UInt64 = fromFreshCapture ? ((frameIntervalNs * 3) / 4) : 0
+            let expectedFrames = ((elapsedNs + phaseAllowanceNs) * UInt64(max(1, cfg.fps))) / 1_000_000_000 + 1
             if expectedFrames > emittedVideoFrames {
                 emittedVideoFrames += 1
+                lastEmittedVideoNs = nowNs
             } else {
                 shouldEmitStreamFrame = false
             }

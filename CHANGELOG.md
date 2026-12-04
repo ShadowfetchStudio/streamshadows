@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0
+
+Build 17 for Apple silicon, macOS 14 or later.
+
+- **52% lower Apple Silicon streaming latency (YouTube Ultra-Low Latency)**: Replaced the FFmpeg `h264_videotoolbox` raw-pipe path with a native Apple Silicon `VideoToolboxEncoder` (`VTCompressionSession`) feeding a zero-probe single-pipe Matroska (`V_MPEG4/ISO/AVC` + 48 kHz PCM) remuxer (`-c:v copy`). Cuts local 720p30 capture-change-to-decoded-pixel latency on Apple M6 from **193.5 ms → 92.7 ms** median (**52.1% reduction**, max 204.2 ms → 101.8 ms) and first-byte RTMP arrival from **255 ms → 104 ms** (**59% faster**), while maintaining true hardware CBR (~2,740–2,850 kbps on low-motion 3,000 kbps scenes) with zero dropped frames.
+- **Zero-backlog latest-frame delivery & phase-locked compositor**: Replaced `RTMPStreamer`'s 6-frame FIFO video queue with a 1-slot drop-oldest mailbox, added phase-locked immediate frame dispatch in `FrameCompositor`, reduced `ScreenCaptureKit` `queueDepth` from 5 to 3, tightened audio queue bounds (`8` chunks) with +21 ms AAC priming alignment and `-max_interleave_delta 1000`, and enabled `-tcp_nodelay 1` on single- and multi-destination RTMP(S) sockets.
+- **Stream Latency Mode (`Ultra-Low` / `Balanced`) & live encode telemetry**: Added a **Stream latency** selector in **Output** (defaults to **Ultra-Low**: 1-second keyframes, Baseline zero-DPB reordering, and `TCP_NODELAY` paired with YouTube Studio's Ultra-low latency setting), a live `Ultra-Low` badge and measured encode latency readout (`ms enc`) in the broadcast header, and inline YouTube Ultra-Low readiness guidance in **Destinations**.
+- **Focus Preview (`⌘⇧F`) & security hardening**: Added a one-click **Focus Preview** toggle in the monitor header (and `Broadcast → Focus Preview` menu shortcut) to collapse the right inspector sidebar during gameplay, auto-masked revealed stream keys when local recording starts (not only when streaming starts), and added secret redaction to `StreamViewModel` log lines.
+
 ## 2.0.0
 
 Build 14 for Apple silicon, macOS 14 or later.

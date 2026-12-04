@@ -368,12 +368,19 @@ final class WorkflowTests: XCTestCase {
     func testXDefaultsAndStreamCompatibility() {
         XCTAssertEqual(StreamingPlatform.x.defaultIngestURL, "")
         let args = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: .p1080_60,
-                                                     encoder: .hardwareVideoToolbox, destinationURLs: ["rtmp://127.0.0.1/live/test"], includesX: true)
+                                                     encoder: .hardwareVideoToolbox, destinationURLs: ["rtmp://127.0.0.1/live/test"],
+                                                     includesX: true, useNativeVideoToolbox: false)
         func value(_ flag: String) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
         XCTAssertEqual(value("-r"), "30")
         XCTAssertEqual(value("-b:a"), "128k")
         XCTAssertEqual(value("-g"), "90")
         XCTAssertEqual(value("-framerate"), "30")
+
+        let nativeArgs = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: .p1080_60,
+                                                           encoder: .hardwareVideoToolbox, destinationURLs: ["rtmp://127.0.0.1/live/test"],
+                                                           includesX: true)
+        XCTAssertEqual(nativeArgs.firstIndex(of: "-b:a").map { nativeArgs[$0 + 1] }, "128k")
+        XCTAssertEqual(StreamLatencyMode.ultraLow.keyframeIntervalSeconds(includesX: true, destinationCount: 1), 3)
         XCTAssertEqual(RTMPStreamer.failedOutputIndex("[tee] Slave muxer #2 failed: Connection reset"), 2)
     }
 

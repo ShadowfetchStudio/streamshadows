@@ -346,6 +346,65 @@ public enum VideoEncoderPreference: String, CaseIterable, Identifiable, Codable,
     }
 }
 
+public enum StreamLatencyMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case ultraLow = "ultra_low"
+    case balanced = "balanced"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .ultraLow: return "Ultra-Low (YouTube / Interactive)"
+        case .balanced: return "Balanced (Higher Jitter Tolerance)"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .ultraLow: return "Ultra-Low"
+        case .balanced: return "Balanced"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .ultraLow:
+            return "Zero-lookahead Apple Silicon encode, 1s keyframes, TCP_NODELAY, and latest-frame delivery. Pair with Ultra-low latency in YouTube Studio."
+        case .balanced:
+            return "2s keyframes and deeper multistream jitter buffer for congested uplinks while keeping latest-frame backpressure."
+        }
+    }
+
+    public func keyframeIntervalSeconds(includesX: Bool, destinationCount: Int) -> Int {
+        if includesX && destinationCount == 1 { return 3 }
+        switch self {
+        case .ultraLow: return 1
+        case .balanced: return 2
+        }
+    }
+
+    public var videoThreadQueueSize: Int {
+        switch self {
+        case .ultraLow: return 2
+        case .balanced: return 4
+        }
+    }
+
+    public var audioThreadQueueSize: Int {
+        switch self {
+        case .ultraLow: return 8
+        case .balanced: return 16
+        }
+    }
+
+    public var multistreamFIFOQueueSize: Int {
+        switch self {
+        case .ultraLow: return 90
+        case .balanced: return 180
+        }
+    }
+}
+
 public struct DisplayOption: Identifiable, Hashable, Sendable {
     public var persistentID: String? = nil
     public let id: CGDirectDisplayID
@@ -446,6 +505,7 @@ public struct StreamTelemetry: Equatable, Sendable {
     public var speed: String = "0x"
     public var framesSent: Int = 0
     public var droppedFrames: Int = 0
+    public var pipelineLatencyMs: Double? = nil
 
     public var bitrateKbps: Double? {
         let lower = bitrate.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)

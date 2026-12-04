@@ -52,7 +52,7 @@ struct InspectorSidebar: View {
         .onChange(of: selectedTab) { _, tab in
             if tab != .destinations { revealedKeys.removeAll() }
         }
-        .onChange(of: viewModel.streamState.isActive) { _, active in
+        .onChange(of: viewModel.isEncodingActive) { _, active in
             if active { revealedKeys.removeAll() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
@@ -593,6 +593,16 @@ struct InspectorSidebar: View {
                     }
                 }
 
+                if dest.platform == .youtube && dest.isEnabled {
+                    Label(
+                        viewModel.latencyMode == .ultraLow
+                            ? "Ultra-Low mode active (1s keyframes). Select Ultra-low latency in YouTube Studio."
+                            : "Balanced mode (2s keyframes). Switch to Ultra-Low in Output for interactive streams.",
+                        systemImage: viewModel.latencyMode == .ultraLow ? "bolt.fill" : "clock"
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(viewModel.latencyMode == .ultraLow ? StudioStyle.accentInk : .secondary)
+                }
                 if dest.platform == .x && dest.isEnabled && (viewModel.qualityPreset == .p1080_60 || viewModel.qualityPreset == .p1440_60) {
                     Text("X supports up to 30 fps at this resolution. All live destinations will receive 30 fps. Local recording uses your selected preset.")
                         .font(.caption2)
@@ -640,6 +650,23 @@ struct InspectorSidebar: View {
                     }
                     .labelsHidden()
                     .disabled(viewModel.isEncodingActive)
+
+                    Text("Stream latency")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.top, 4)
+
+                    Picker("Stream latency", selection: $viewModel.latencyMode) {
+                        ForEach(StreamLatencyMode.allCases) { mode in
+                            Text(mode.shortLabel).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(viewModel.streamState.isActive)
+
+                    Text(viewModel.latencyMode.summary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
 
                     Toggle("Auto-reconnect on stream drop", isOn: $viewModel.autoReconnectEnabled)
                         .font(.callout)

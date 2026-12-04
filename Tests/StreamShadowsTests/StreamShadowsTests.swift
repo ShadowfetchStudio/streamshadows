@@ -55,9 +55,22 @@ final class StreamShadowsTests: XCTestCase {
             encoder: .hardwareVideoToolbox,
             destinationURLs: ["rtmps://a.rtmps.youtube.com/live2/key1"]
         )
-        XCTAssertTrue(singleArgs.contains("h264_videotoolbox"))
+        // Native Apple Silicon VideoToolbox encodes in-process and remuxes via zero-probe Matroska.
+        XCTAssertTrue(singleArgs.contains("matroska"))
+        XCTAssertTrue(singleArgs.contains("copy"))
+        XCTAssertTrue(singleArgs.contains("-tcp_nodelay"))
         XCTAssertTrue(singleArgs.contains("flv"))
         XCTAssertFalse(singleArgs.contains("tee"))
+
+        let fallbackHWArgs = RTMPStreamer.buildFFmpegArguments(
+            videoPipePath: "/tmp/v.fifo",
+            audioPipePath: "/tmp/a.fifo",
+            preset: .p1080_30,
+            encoder: .hardwareVideoToolbox,
+            destinationURLs: ["rtmps://a.rtmps.youtube.com/live2/key1"],
+            useNativeVideoToolbox: false
+        )
+        XCTAssertTrue(fallbackHWArgs.contains("h264_videotoolbox"))
 
         let multiArgs = RTMPStreamer.buildFFmpegArguments(
             videoPipePath: "/tmp/v.fifo",
@@ -72,7 +85,7 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertTrue(multiArgs.contains("libx264"))
         XCTAssertTrue(multiArgs.contains("tee"))
         XCTAssertTrue(multiArgs.contains {
-            $0.contains(#"[f=flv:onfail=ignore:rw_timeout=10000000:flvflags=no_duration_filesize]rtmps://a.rtmps.youtube.com/live2/key\|1|[f=flv:onfail=ignore:rw_timeout=10000000:flvflags=no_duration_filesize]rtmp://live.twitch.tv/app/key\[2\]"#)
+            $0.contains(#"[f=flv:onfail=ignore:tcp_nodelay=1:rw_timeout=10000000:flvflags=no_duration_filesize]rtmps://a.rtmps.youtube.com/live2/key\|1|[f=flv:onfail=ignore:tcp_nodelay=1:rw_timeout=10000000:flvflags=no_duration_filesize]rtmp://live.twitch.tv/app/key\[2\]"#)
         })
     }
 
@@ -363,17 +376,30 @@ final class StreamShadowsTests: XCTestCase {
     }
 
     func testHardwareAndSoftwareCBRArgumentsAndBuffering() {
-        let vtArgs = RTMPStreamer.buildFFmpegArguments(
+        let nativeVTArgs = RTMPStreamer.buildFFmpegArguments(
             videoPipePath: "/tmp/v.fifo",
             audioPipePath: "/tmp/a.fifo",
             preset: .p1080_30,
             encoder: .hardwareVideoToolbox,
             destinationURLs: ["rtmps://a.rtmps.youtube.com/live2/key1"]
         )
-        XCTAssertTrue(vtArgs.contains("-constant_bit_rate"))
-        XCTAssertTrue(vtArgs.contains("nv12"))
-        XCTAssertTrue(vtArgs.contains("-prio_speed"))
-        XCTAssertFalse(vtArgs.contains("-maxrate"), "VideoToolbox disables CBR when -maxrate is combined with -constant_bit_rate")
+        XCTAssertTrue(nativeVTArgs.contains("matroska"))
+        XCTAssertTrue(nativeVTArgs.contains("copy"))
+        XCTAssertTrue(nativeVTArgs.contains("-tcp_nodelay"))
+        XCTAssertTrue(nativeVTArgs.contains("-max_interleave_delta"))
+
+        let fallbackVTArgs = RTMPStreamer.buildFFmpegArguments(
+            videoPipePath: "/tmp/v.fifo",
+            audioPipePath: "/tmp/a.fifo",
+            preset: .p1080_30,
+            encoder: .hardwareVideoToolbox,
+            destinationURLs: ["rtmps://a.rtmps.youtube.com/live2/key1"],
+            useNativeVideoToolbox: false
+        )
+        XCTAssertTrue(fallbackVTArgs.contains("-constant_bit_rate"))
+        XCTAssertTrue(fallbackVTArgs.contains("nv12"))
+        XCTAssertTrue(fallbackVTArgs.contains("-prio_speed"))
+        XCTAssertFalse(fallbackVTArgs.contains("-maxrate"), "VideoToolbox disables CBR when -maxrate is combined with -constant_bit_rate")
 
         let x264Args = RTMPStreamer.buildFFmpegArguments(
             videoPipePath: "/tmp/v.fifo",
@@ -383,13 +409,26 @@ final class StreamShadowsTests: XCTestCase {
             destinationURLs: [
                 "rtmps://a.rtmps.youtube.com/live2/key1",
                 "rtmps://a.live.x.com/x/key2"
-            ]
+            ],
+            latencyMode: .ultraLow
         )
         XCTAssertTrue(x264Args.contains("-minrate"))
         XCTAssertTrue(x264Args.contains("-maxrate"))
         XCTAssertTrue(x264Args.contains { $0.contains("nal-hrd=cbr") })
-        XCTAssertTrue(x264Args.contains { $0.contains("queue_size=240") })
-        XCTAssertTrue(vtArgs.contains("nv12"))
+        XCTAssertTrue(x264Args.contains { $0.contains("queue_size=90") })
+
+        let balancedArgs = RTMPStreamer.buildFFmpegArguments(
+            videoPipePath: "/tmp/v.fifo",
+            audioPipePath: "/tmp/a.fifo",
+            preset: .p1080_30,
+            encoder: .softwareX264,
+            destinationURLs: [
+                "rtmps://a.rtmps.youtube.com/live2/key1",
+                "rtmps://a.live.x.com/x/key2"
+            ],
+            latencyMode: .balanced
+        )
+        XCTAssertTrue(balancedArgs.contains { $0.contains("queue_size=180") })
     }
 
     func testNV12ConverterProducesValidBT709Planes() throws {
@@ -444,5 +483,66 @@ final class StreamShadowsTests: XCTestCase {
         let poor = StreamTelemetry(fps: "40", bitrate: "2000kbits/s", speed: "0.80x", framesSent: 600, droppedFrames: 40)
         XCTAssertEqual(poor.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: false), .poor)
         XCTAssertEqual(healthy.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: true), .poor)
+    }
+
+    func testStreamLatencyModesAndMatroskaH264Header() throws {
+        XCTAssertEqual(StreamLatencyMode.ultraLow.keyframeIntervalSeconds(includesX: false, destinationCount: 1), 1)
+        XCTAssertEqual(StreamLatencyMode.balanced.keyframeIntervalSeconds(includesX: false, destinationCount: 1), 2)
+        XCTAssertEqual(StreamLatencyMode.ultraLow.keyframeIntervalSeconds(includesX: true, destinationCount: 1), 3)
+        XCTAssertEqual(StreamLatencyMode.ultraLow.keyframeIntervalSeconds(includesX: true, destinationCount: 2), 1)
+
+        let avcC = Data([0x01, 0x42, 0x00, 0x1F, 0xFF, 0xE1, 0x00, 0x04, 0x67, 0x42, 0x00, 0x1F, 0x01, 0x00, 0x02, 0x68, 0xCE])
+        let header = TimestampedCapture.encodedH264Header(width: 1280, height: 720, fps: 30, avcC: avcC)
+        XCTAssertTrue(header.range(of: Data("V_MPEG4/ISO/AVC".utf8)) != nil)
+        XCTAssertTrue(header.range(of: Data("A_PCM/INT/LIT".utf8)) != nil)
+        XCTAssertTrue(header.range(of: avcC) != nil)
+
+        let keyPrefix = TimestampedCapture.packetPrefix(video: true, milliseconds: 100, bytes: 32, keyframe: true)
+        let interPrefix = TimestampedCapture.packetPrefix(video: true, milliseconds: 133, bytes: 32, keyframe: false)
+        XCTAssertEqual(keyPrefix.last, 0x80)
+        XCTAssertEqual(interPrefix.last, 0x00)
+    }
+
+    func testNativeVideoToolboxEncoderProducesAVCCKeyframeAndHeader() throws {
+        final class PacketBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: VideoToolboxEncoder.EncodedPacket?
+            func storeIfEmpty(_ packet: VideoToolboxEncoder.EncodedPacket) -> Bool {
+                lock.withLock {
+                    guard value == nil else { return false }
+                    value = packet
+                    return true
+                }
+            }
+            var packet: VideoToolboxEncoder.EncodedPacket? { lock.withLock { value } }
+        }
+
+        let received = expectation(description: "VideoToolbox emitted encoded keyframe")
+        let box = PacketBox()
+        let encoder = try XCTUnwrap(VideoToolboxEncoder(
+            width: 320,
+            height: 180,
+            fps: 30,
+            bitrateKbps: 1000,
+            keyframeIntervalSeconds: 1,
+            latencyMode: .ultraLow
+        ) { packet in
+            if box.storeIfEmpty(packet) { received.fulfill() }
+        })
+        defer { encoder.invalidate() }
+
+        let pool = FrameBufferPool(maxPoolSize: 2)
+        let frame = pool.acquire(byteCount: 320 * 180 * 4)
+        memset(frame.pointer, 0x80, frame.byteCount)
+        encoder.encode(buffer: frame, forceKeyframe: true)
+        frame.recycle()
+        encoder.flushAndInvalidate()
+
+        wait(for: [received], timeout: 5)
+        let packet = try XCTUnwrap(box.packet)
+        XCTAssertTrue(packet.isKeyframe)
+        XCTAssertNotNil(packet.avccHeader)
+        XCTAssertFalse(packet.payload.isEmpty)
+        XCTAssertLessThan(packet.encodeLatencyMs, 500)
     }
 }

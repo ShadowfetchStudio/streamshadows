@@ -32,9 +32,11 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioStyle.canvas)
 
-                    Divider()
-                    InspectorSidebar(viewModel: viewModel, selectedTab: $inspectorTab)
-                        .frame(width: min(390, max(312, bounds.size.width * 0.29)))
+                    if !viewModel.isFocusPreview {
+                        Divider()
+                        InspectorSidebar(viewModel: viewModel, selectedTab: $inspectorTab)
+                            .frame(width: min(390, max(312, bounds.size.width * 0.29)))
+                    }
                 }
             }
         }
@@ -123,6 +125,12 @@ struct ContentView: View {
                     if viewModel.streamState.isLive {
                         HStack(spacing: 10) {
                             streamHealthBadge
+                            Text(viewModel.latencyMode.shortLabel)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(StudioStyle.accent.opacity(0.12), in: Capsule())
+                                .foregroundStyle(StudioStyle.accentInk)
                             if !viewModel.bitrateHistory.isEmpty {
                                 BitrateSparklineView(
                                     samples: viewModel.bitrateHistory,
@@ -133,6 +141,10 @@ struct ContentView: View {
                             Label(viewModel.elapsedTimeText, systemImage: "clock")
                             Text("\(viewModel.telemetry.fps) fps")
                             Text(viewModel.telemetry.bitrate)
+                            if let encMs = viewModel.telemetry.pipelineLatencyMs {
+                                Text(String(format: "%.0f ms enc", encMs))
+                                    .help("Measured Apple Silicon encode/pipe latency")
+                            }
                             if viewModel.telemetry.droppedFrames > 0 {
                                 Text("\(viewModel.telemetry.droppedFrames) dropped")
                                     .foregroundStyle(.orange)
@@ -276,10 +288,21 @@ struct ContentView: View {
                     Text("\(viewModel.qualityPreset.fps) fps")
                     Divider().frame(height: 12)
                     Text(viewModel.encoderPreference == .hardwareVideoToolbox ? "VideoToolbox" : "x264")
+                    Divider().frame(height: 12)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            viewModel.isFocusPreview.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "sidebar.right")
+                            .foregroundStyle(viewModel.isFocusPreview ? StudioStyle.accentInk : .secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(viewModel.isFocusPreview ? "Show inspector sidebar" : "Focus preview")
+                    .help(viewModel.isFocusPreview ? "Show Inspector (⌘⇧F)" : "Focus Preview — hide inspector (⌘⇧F)")
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .accessibilityElement(children: .combine)
             }
             .padding(.horizontal, 13)
             .frame(height: 38)
