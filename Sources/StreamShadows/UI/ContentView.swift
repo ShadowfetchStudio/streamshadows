@@ -141,9 +141,18 @@ struct ContentView: View {
                             Label(viewModel.elapsedTimeText, systemImage: "clock")
                             Text("\(viewModel.telemetry.fps) fps")
                             Text(viewModel.telemetry.bitrate)
-                            if let encMs = viewModel.telemetry.pipelineLatencyMs {
-                                Text(String(format: "%.0f ms enc", encMs))
-                                    .help("Measured Apple Silicon encode/pipe latency")
+                            if let sendMs = viewModel.telemetry.sendDelayMs {
+                                Text(String(format: "%.0f ms send", sendMs))
+                                    .foregroundStyle(sendMs > 400 ? Color.orange : .secondary)
+                                    .help("Capture to network handoff. StreamShadows skips anything older than \(viewModel.latencyMode.liveSendBudgetMs) ms so delay cannot build up.")
+                            } else if let encMs = viewModel.telemetry.pipelineLatencyMs {
+                                Text(String(format: "%.0f ms pipe", encMs))
+                                    .help("Capture to encoder input")
+                            }
+                            if let liveKbps = viewModel.telemetry.liveBitrateKbps, liveKbps < viewModel.qualityPreset.videoBitrateKbps {
+                                Label("Uplink limited · \(liveKbps) kbps", systemImage: "arrow.down.right")
+                                    .foregroundStyle(.orange)
+                                    .help("Your connection could not keep up, so the video bitrate was lowered to keep the delay low. It rises again once the uplink recovers.")
                             }
                             if viewModel.telemetry.droppedFrames > 0 {
                                 Text("\(viewModel.telemetry.droppedFrames) dropped")

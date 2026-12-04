@@ -24,6 +24,7 @@ An explicit FFmpeg path must point to an executable file. Clear the path to resu
 | Screen, camera, microphone and composition | `Services/CaptureManager.swift`, `Services/FrameCompositor.swift`, `Services/AudioMixer.swift` |
 | Capture timing and FFmpeg inputs | `Services/TimestampedCapture.swift`, `Services/RawCaptureInputs.swift` |
 | Streaming, hardware encoding, recording, credential storage | `Services/RTMPStreamer.swift`, `Services/VideoToolboxEncoder.swift`, `Services/LocalRecorder.swift`, `Services/KeychainStore.swift` |
+| Live latency control (age-bounded send queue, uplink congestion control, audio clock) | `Services/LiveSendQueue.swift` |
 
 Source paths are relative to `Sources/StreamShadows/`. Preferences persist under `com.shadowfetch.streamshadows`. Stream keys are stored in the user's macOS Keychain and redacted from encoder diagnostics. During a broadcast FFmpeg receives the destination URL and stream key as process arguments. Local tools with permission to inspect the running encoder can read those arguments. Select a trusted executable and omit process listings from shared diagnostics. A release build should retain the bundle identifier and signing identity so an update can continue using the existing configuration.
 
@@ -34,6 +35,15 @@ swift test -c release
 STREAMSHADOWS_STRESS=1 swift test -c release
 ```
 
+Measure stream latency through a modeled congested uplink (local relay and receiver only):
+
+```bash
+./scripts/measure-uplink-latency.sh 3 90 congested h264_videotoolbox 1080p30
+./scripts/measure-uplink-latency.sh 1 60 steady libx264 1080p30
+```
+
+Each run prints median, p95, max and the last 10-second window, and writes a JSON report to `.build/uplink-latency/`. On a healthy build the last window stays close to the first. A delay that grows across windows means a buffer is not being bounded. The [2.3.0 audit](RELEASE-2.3.0-AUDIT.md) describes the method and its limits.
+
 The extended suite uses synthetic frames and audio, local RTMP receivers, ffprobe and the hardware and software H.264 encoders. Run it serially on an idle Apple silicon Mac. The Actions workflow runs deterministic tests and selected software encoder tests on a hosted macOS runner, then verifies an ad-hoc-signed archive. Capture permissions, physical USB devices, external ingest and Gatekeeper assessment require separate checks. Opt into the repeatable software-encoder soak by setting `STREAMSHADOWS_ENDURANCE_SECONDS` and filtering on `testEnduranceMixedMedia`. Use a test destination for a platform preview. The app’s Sending state confirms encoder activity.
 
 ## Sign and package
@@ -42,8 +52,8 @@ The extended suite uses synthetic frames and audio, local RTMP receivers, ffprob
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v2.2.0
-(cd dist && shasum -a 256 -c StreamShadows-2.2.0-mac-arm64.zip.sha256)
+./scripts/package-release.sh v2.3.0
+(cd dist && shasum -a 256 -c StreamShadows-2.3.0-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 

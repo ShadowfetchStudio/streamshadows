@@ -43,9 +43,10 @@ For exclusive fullscreen games that macOS exposes only as a display, choose **Fu
   - Clicking **Record** prompts with a native macOS **Save dialog** so you can choose the exact folder and filename for each recording (configurable in the **Output** tab to either ask every time or save directly to your default folder).
   - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
 - **Apple Silicon Ultra-Low Latency Streaming (YouTube, Twitch, X, Custom RTMP)**:
-  - Native in-process **`VideoToolboxEncoder` (`VTCompressionSession`)** with zero-probe single-pipe Matroska remuxing (`-c:v copy`), phase-locked `FrameCompositor` dispatch, 1-slot drop-oldest latest-frame backpressure, `-tcp_nodelay 1`, and selectable **Ultra-Low (1s keyframes)** / **Balanced (2s keyframes)** latency modes in **Output**.
+  - Native in-process **`VideoToolboxEncoder` (`VTCompressionSession`)** with zero-probe single-pipe Matroska remuxing (`-c:v copy`), phase-locked `FrameCompositor` dispatch, `-tcp_nodelay 1`, and selectable **Ultra-Low (1s keyframes)** / **Balanced (2s keyframes)** latency modes in **Output**.
+  - **Delay can't build up on a slow uplink.** Every packet carries its capture time. If the connection falls behind, StreamShadows skips anything older than the latency budget (500 ms in Ultra-Low, 1.2 s in Balanced), resumes on a fresh keyframe and lowers the video bitrate. When the connection recovers, the bitrate climbs back to your preset. A bounded TCP send buffer stops macOS from hiding seconds of video in the socket. The software x264 path no longer pads the stream with duplicate frames.
   - Built-in presets for **YouTube**, **Twitch**, **X (Twitter)**, and **Custom RTMP(S)** with editable `rtmp://` / `rtmps://` ingest URLs, inline validation, YouTube Ultra-Low readiness hints, and simultaneous multi-streaming (`tee` muxer with target escaping).
-  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, live **Stream Health**, **32-sample Bitrate Sparkline**, and **encode latency (`ms enc`)** readouts, plus **macOS Keychain** stream key storage with log redaction and automatic key masking during streams and recordings.
+  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, live **Stream Health**, **32-sample Bitrate Sparkline**, **send delay (`ms send`)** and **Uplink limited** readouts, plus **macOS Keychain** stream key storage with log redaction and automatic key masking during streams and recordings.
 - **Native macOS Studio Ergonomics**:
   - **Focus Preview (`⌘⇧F`)**: Collapse the inspector sidebar with one click or shortcut for a distraction-free monitor during gameplay.
   - **Scene Presets (`⌘1`–`⌘3`)**: Switch between **Gameplay**, **Game + Cam**, and **Just Chatting** layouts instantly and save custom layouts back into any scene.
@@ -72,9 +73,13 @@ With the Apple hardware encoder, high quality targets 12 Mbps at 720p30, 20 Mbps
 
 When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 kbps AAC. A simultaneous recording keeps the selected resolution and frame rate. With **Auto-reconnect** enabled before going live, the encoder retries a dropped multistream destination up to three times while the other feeds and local recording continue. If those retries fail, the header marks the disconnected destination. If the whole encoder exits unexpectedly, the app can restart it up to five times with increasing delays.
 
+### If viewers see a growing delay
+
+The header shows **ms send**, the time from capture until StreamShadows hands a frame to the network. It stays low on a healthy connection. If it turns orange, or **Uplink limited** appears with a lower bitrate, your upload can't keep up with the preset. StreamShadows keeps the delay bounded by lowering the bitrate and skipping stale frames. For a cleaner picture, pick a lower preset in **Output**, use Ethernet instead of Wi-Fi, or pause large uploads. Then confirm the YouTube Live Control Room latency setting.
+
 For a game stream, 720p30 with the Apple hardware encoder is a tested starting point. The **Sending** indicator confirms encoder activity. Check the platform preview for the picture your audience receives. The local latency test measured the time from a generated frame to a decoded frame on the same Mac. Internet delivery and viewer buffering add further delay.
 
-Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. The integration suite needs FFmpeg and ffprobe and uses loopback receivers and synthetic footage.
+Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. The integration suite needs FFmpeg and ffprobe and uses loopback receivers and synthetic footage. `./scripts/measure-uplink-latency.sh` measures latency through a modeled congested uplink, and the [2.3.0 release audit](docs/RELEASE-2.3.0-AUDIT.md) explains how.
 
 ## Keyboard Shortcuts
 
@@ -138,4 +143,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build, latency benchmarks, and GitHub checks, see the [release audit](docs/RELEASE-2.2.0-AUDIT.md). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build, latency benchmarks, and GitHub checks, see the [2.3.0 release audit](docs/RELEASE-2.3.0-AUDIT.md) (earlier: [2.2.0](docs/RELEASE-2.2.0-AUDIT.md)). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.

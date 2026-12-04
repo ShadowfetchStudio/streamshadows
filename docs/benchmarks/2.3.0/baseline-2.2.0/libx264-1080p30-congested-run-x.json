@@ -1,0 +1,20 @@
+{
+  "droppedVideoFrames" : 2262,
+  "encoder" : "libx264",
+  "firstWindowMedianMs" : 274.39225,
+  "lastWindowMedianMs" : 1326.699208,
+  "latencyMode" : "ultra_low",
+  "markersSent" : 872,
+  "maxMs" : 47956.6375,
+  "medianMs" : 278.942875,
+  "p95Ms" : 2265.805917,
+  "preset" : "1080p30",
+  "profile" : "congested",
+  "receivedKbps" : 3073.4455111111115,
+  "samples" : 123,
+  "seconds" : 90,
+  "windows" : [
+    "0-10s n=96 median=274ms max=395ms",
+    "10-20s n=27 median=1326ms max=47956ms"
+  ]
+}

@@ -369,9 +369,9 @@ public enum StreamLatencyMode: String, CaseIterable, Identifiable, Codable, Send
     public var summary: String {
         switch self {
         case .ultraLow:
-            return "Zero-lookahead Apple Silicon encode, 1s keyframes, TCP_NODELAY, and latest-frame delivery. Pair with Ultra-low latency in YouTube Studio."
+            return "1s keyframes and zero-lookahead encoding. Never sends anything older than 0.5 s: on a slow uplink it skips ahead and lowers the bitrate. Pair with Ultra-low latency in YouTube Studio."
         case .balanced:
-            return "2s keyframes and deeper multistream jitter buffer for congested uplinks while keeping latest-frame backpressure."
+            return "2s keyframes and a 1.2 s delay budget. Rides out brief Wi-Fi hiccups with fewer skips, at the cost of a little more delay."
         }
     }
 
@@ -394,6 +394,22 @@ public enum StreamLatencyMode: String, CaseIterable, Identifiable, Codable, Send
         switch self {
         case .ultraLow: return 8
         case .balanced: return 16
+        }
+    }
+
+    /// Oldest content StreamShadows will still send. Older video is dropped to the next keyframe.
+    public var liveSendBudgetMs: Int {
+        switch self {
+        case .ultraLow: return 500
+        case .balanced: return 1_200
+        }
+    }
+
+    /// TCP send buffer, expressed as milliseconds of the stream's bitrate.
+    public var sendBufferMilliseconds: Int {
+        switch self {
+        case .ultraLow: return 400
+        case .balanced: return 1_000
         }
     }
 
@@ -506,6 +522,10 @@ public struct StreamTelemetry: Equatable, Sendable {
     public var framesSent: Int = 0
     public var droppedFrames: Int = 0
     public var pipelineLatencyMs: Double? = nil
+    /// Smoothed capture-to-network-handoff delay of the hardware live path.
+    public var sendDelayMs: Double? = nil
+    /// Video bitrate after uplink congestion control, when active.
+    public var liveBitrateKbps: Int? = nil
 
     public var bitrateKbps: Double? {
         let lower = bitrate.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -527,6 +547,11 @@ public struct StreamTelemetry: Equatable, Sendable {
 
     public func healthLevel(targetBitrateKbps: Int, hasFailedDestination: Bool) -> StreamHealthLevel {
         if hasFailedDestination { return .poor }
+        if let sendDelayMs {
+            if sendDelayMs > 1_000 { return .poor }
+            if sendDelayMs > 400 { return .fair }
+        }
+        if let liveBitrateKbps, targetBitrateKbps > 0, Double(liveBitrateKbps) < Double(targetBitrateKbps) * 0.6 { return .fair }
         if let mult = speedMultiplier {
             if mult < 0.88 { return .poor }
             if mult < 0.96 { return .fair }

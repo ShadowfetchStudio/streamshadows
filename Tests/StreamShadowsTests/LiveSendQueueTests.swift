@@ -1,0 +1,164 @@
+import XCTest
+@testable import StreamShadows
+
+final class LiveSendQueueTests: XCTestCase {
+    private let ms: UInt64 = 1_000_000
+
+    private func video(_ at: UInt64, key: Bool = false) -> LiveOutgoingPacket {
+        LiveOutgoingPacket(kind: .video, isKeyframe: key, captureNs: at, data: Data([key ? 1 : 0]))
+    }
+
+    private func audio(_ at: UInt64) -> LiveOutgoingPacket {
+        LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: at, data: Data([2]))
+    }
+
+    func testFreshPacketsPassInOrder() {
+        var queue = LiveSendQueue(budgetMs: 500)
+        let base: UInt64 = 10_000 * ms
+        queue.push(LiveOutgoingPacket(kind: .header, isKeyframe: true, captureNs: base, data: Data([9])), now: base)
+        queue.push(video(base, key: true), now: base)
+        queue.push(audio(base + 5 * ms), now: base)
+        queue.push(video(base + 33 * ms), now: base)
+        var kinds: [LiveOutgoingPacket.Kind] = []
+        while let packet = queue.next(now: base + 100 * ms).packet { kinds.append(packet.kind) }
+        XCTAssertEqual(kinds, [.header, .video, .audio, .video])
+        XCTAssertEqual(queue.droppedVideoPackets, 0)
+        XCTAssertEqual(queue.droppedAudioPackets, 0)
+    }
+
+    func testStaleVideoIsSkippedToTheNextKeyframe() {
+        var queue = LiveSendQueue(budgetMs: 500)
+        let base: UInt64 = 10_000 * ms
+        queue.push(video(base, key: true), now: base)
+        queue.push(video(base + 33 * ms), now: base)
+        queue.push(audio(base + 40 * ms), now: base)
+        queue.push(video(base + 900 * ms), now: base)          // Fresh, but not decodable without a keyframe.
+        queue.push(video(base + 933 * ms, key: true), now: base)
+        queue.push(video(base + 966 * ms), now: base)
+        let now = base + 1_000 * ms
+        let first = queue.next(now: now)
+        XCTAssertTrue(first.startedDrop, "The caller must request a keyframe")
+        XCTAssertEqual(first.packet?.captureNs, base + 933 * ms)
+        XCTAssertEqual(first.packet?.isKeyframe, true)
+        XCTAssertEqual(queue.next(now: now).packet?.captureNs, base + 966 * ms)
+        XCTAssertEqual(queue.droppedVideoPackets, 3)
+        XCTAssertEqual(queue.droppedAudioPackets, 1)
+        XCTAssertFalse(queue.dropUntilKeyframe)
+    }
+
+    func testStaleRequestedKeyframeRequestsAnother() {
+        var queue = LiveSendQueue(budgetMs: 500)
+        let base: UInt64 = 10_000 * ms
+        queue.push(video(base), now: base)
+        XCTAssertTrue(queue.next(now: base + 600 * ms).startedDrop)
+        queue.push(video(base + 100 * ms, key: true), now: base)
+        let late = queue.next(now: base + 700 * ms)
+        XCTAssertNil(late.packet)
+        XCTAssertTrue(late.startedDrop, "A keyframe that arrives too late must trigger another request")
+    }
+
+    func testHeaderIsNeverDropped() {
+        var queue = LiveSendQueue(budgetMs: 100)
+        queue.push(LiveOutgoingPacket(kind: .header, isKeyframe: true, captureNs: 0, data: Data([9])), now: 0)
+        XCTAssertEqual(queue.next(now: 10_000 * ms).packet?.kind, .header)
+    }
+
+    func testItemCapBoundsMemoryWhileTheWriterIsBlocked() {
+        var queue = LiveSendQueue(budgetMs: 60_000, maxItems: 10)
+        var started = false
+        for index in 0..<50 { started = queue.push(video(UInt64(index) * ms, key: index == 0), now: 0) || started }
+        XCTAssertTrue(started)
+        XCTAssertLessThanOrEqual(queue.count, 10)
+        XCTAssertGreaterThanOrEqual(queue.droppedVideoPackets, 40)
+    }
+
+    func testBitrateBacksOffUnderCongestionAndRecoversSlowly() {
+        var controller = AdaptiveBitrateController(targetKbps: 4_500, budgetMs: 500)
+        var now: UInt64 = 1_000 * ms
+        XCTAssertNil(controller.observe(queueAgeMs: 20, droppedSinceLast: false, now: now))
+        now += 100 * ms
+        XCTAssertNil(controller.observe(queueAgeMs: 900, droppedSinceLast: true, now: now), "Startup backlog is not congestion")
+        now += 3_000 * ms
+        XCTAssertEqual(controller.observe(queueAgeMs: 200, droppedSinceLast: false, now: now), 3_150)
+        now += 500 * ms
+        XCTAssertNil(controller.observe(queueAgeMs: 400, droppedSinceLast: true, now: now), "Cooldown between decreases")
+        now += 2_000 * ms
+        XCTAssertEqual(controller.observe(queueAgeMs: 30, droppedSinceLast: true, now: now), 2_205)
+        for _ in 0..<5 {
+            now += 3_000 * ms
+            _ = controller.observe(queueAgeMs: 300, droppedSinceLast: true, now: now)
+            XCTAssertGreaterThanOrEqual(controller.currentKbps, controller.minimumKbps)
+        }
+        XCTAssertEqual(controller.currentKbps, controller.minimumKbps)
+        XCTAssertEqual(controller.minimumKbps, 1_800)
+        // Ten calm seconds before each step up, never above the target.
+        var raised = controller.currentKbps
+        for _ in 0..<200 {
+            now += 500 * ms
+            if let next = controller.observe(queueAgeMs: 40, droppedSinceLast: false, now: now) {
+                XCTAssertGreaterThan(next, raised)
+                raised = next
+            }
+        }
+        XCTAssertEqual(controller.currentKbps, 4_500)
+    }
+
+    func testSteadyMachineDelayIsNotMistakenForCongestion() {
+        var controller = AdaptiveBitrateController(targetKbps: 4_500, budgetMs: 500)
+        var now: UInt64 = 1_000 * ms
+        // A loaded Mac adds about 80 ms on every packet with an idle uplink: never a reason to back off.
+        for _ in 0..<600 {
+            XCTAssertNil(controller.observe(queueAgeMs: 80 + Double(now / ms % 7), droppedSinceLast: false, now: now))
+            now += 33 * ms
+        }
+        // After a congestion step it must climb back on the same steady delay.
+        _ = controller.observe(queueAgeMs: 80, droppedSinceLast: true, now: now)
+        XCTAssertEqual(controller.currentKbps, 3_150)
+        for _ in 0..<1_200 {
+            now += 33 * ms
+            _ = controller.observe(queueAgeMs: 82, droppedSinceLast: false, now: now)
+        }
+        XCTAssertEqual(controller.currentKbps, 4_500)
+    }
+
+    func testAudioClockFollowsTheVideoClockAcrossLostChunks() {
+        var clock = LiveAudioClock()
+        let origin: UInt64 = 5_000 * ms
+        XCTAssertEqual(clock.timestampMs(now: origin + 41 * ms, originNs: origin), 20 + 21)
+        XCTAssertEqual(clock.timestampMs(now: origin + 61 * ms, originNs: origin), 40 + 21)
+        // Two chunks lost: still within tolerance, the sequence continues without a jump.
+        XCTAssertEqual(clock.timestampMs(now: origin + 121 * ms, originNs: origin), 60 + 21)
+        // A long gap resynchronizes to the clock instead of compressing the timeline.
+        XCTAssertEqual(clock.timestampMs(now: origin + 2_001 * ms, originNs: origin), 1_980 + 21)
+        // A burst far ahead of the clock is dropped so timestamps stay monotonic.
+        var ahead = LiveAudioClock()
+        var last: UInt64 = 0
+        var dropped = 0
+        for _ in 0..<10 {
+            if let value = ahead.timestampMs(now: origin + 100 * ms, originNs: origin) {
+                XCTAssertGreaterThan(value, last)
+                last = value
+            } else {
+                dropped += 1
+            }
+        }
+        XCTAssertGreaterThan(dropped, 0)
+    }
+
+    func testFFmpegArgumentsBoundTheSocketBufferAndNeverInventFrames() {
+        let single = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: .p1080_30,
+                                                       encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/k"])
+        XCTAssertFalse(single.contains("-r"))
+        XCTAssertEqual(single[single.firstIndex(of: "-fps_mode")! + 1], "vfr")
+        XCTAssertEqual(single[single.firstIndex(of: "-enc_time_base:v")! + 1], "1/1000")
+        XCTAssertTrue(single.contains { $0.hasPrefix("settb=1/1000,") })
+        let buffer = RTMPStreamer.sendBufferBytes(preset: .p1080_30, latencyMode: .ultraLow)
+        XCTAssertEqual(single[single.firstIndex(of: "-send_buffer_size")! + 1], "\(buffer)")
+        XCTAssertLessThan(buffer, 512 * 1024, "A 4 MB autotuned buffer would hide seconds of delay")
+        XCTAssertGreaterThanOrEqual(buffer, 192 * 1024, "Too small a buffer caps throughput on long round trips")
+        let multi = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: .p1080_30,
+                                                      encoder: .hardwareVideoToolbox,
+                                                      destinationURLs: ["rtmp://a/live/k", "rtmp://b/live/k"])
+        XCTAssertTrue(multi.last?.contains("send_buffer_size=") == true)
+    }
+}

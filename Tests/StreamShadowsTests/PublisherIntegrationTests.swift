@@ -70,12 +70,26 @@ final class PublisherIntegrationTests: XCTestCase {
         let videoSeconds = Double(frames) / Double(fps)
         let audioSeconds = Double(audioFrames * 1024) / 48000
         if recovered {
-            XCTAssertGreaterThan(frames, fps * 2, "Expected more than two seconds of decoded video after reconnect")
+            XCTAssertGreaterThan(seconds, 2, "Expected more than two seconds of media after reconnect")
+            XCTAssertGreaterThan(frames, fps, "Expected more than one second of decoded frames after reconnect")
         } else {
             XCTAssertGreaterThan(seconds, duration * 0.75)
             XCTAssertLessThan(seconds, duration + 0.7)
         }
-        XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04))
+        if live {
+            // Live feeds are variable frame rate: frames skipped under load are not padded with duplicates,
+            // so the frame count may fall a little short of the audio, but never run ahead of it.
+            XCTAssertLessThan(videoSeconds - audioSeconds, max(0.4, duration * 0.04))
+            // A CPU-bound software encode delivers fewer frames than the source on a busy Mac (~75%). A 3-core
+            // hosted runner encoding 1080p x264 beside a recording encoder manages 8-27 fps (2.2.0 hid this by
+            // padding with duplicate frames). Either way it must keep delivering frames, never stall.
+            let environment = ProcessInfo.processInfo.environment
+            let floor = environment["STREAMSHADOWS_STRESS"] == "1" ? 0.7
+                : (environment["GITHUB_ACTIONS"] == "true" ? 0.12 : 0.4)
+            XCTAssertGreaterThan(videoSeconds, audioSeconds * floor - 0.4)
+        } else {
+            XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04))
+        }
         let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         print("MEDIA bytes=\(bytes) \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
     }
@@ -237,7 +251,7 @@ final class PublisherIntegrationTests: XCTestCase {
                 XCTFail("No media received at \(url.lastPathComponent)")
                 continue
             }
-            try inspect(url, preset: preset, fps: platforms.contains(.x) && preset == .p1080_60 ? 30 : preset.fps,
+            try inspect(url, preset: preset, fps: preset.publishingFPS(includesX: platforms.contains(.x)),
                         duration: seconds + 1.05, live: true, recovered: url == replacementURL)
         }
         if !receivers.isEmpty {

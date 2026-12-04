@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.3.0
+
+Build 18 for Apple silicon, macOS 14 or later.
+
+- **Fixed stream delay that kept rising on a slow or busy uplink.** In 2.2.0 the hardware encoder's output went into an unbounded queue, and macOS let the TCP socket buffer grow to 4 MB, roughly 7 seconds of a 1080p30 stream. Neither ever dropped anything, so on a connection slightly slower than the stream the delay grew for as long as you stayed live. Encoded packets now carry their capture time. Anything older than the latency budget (0.5 s in Ultra-Low, 1.2 s in Balanced) is skipped, and the stream resumes on a fresh keyframe. The socket buffer is limited to a fraction of a second. On a modeled congested uplink at 1080p30 (3 runs each), median delay fell from **2.59 s to 0.22 s (−92%)**, p95 from **4.42 s to 1.39 s (−69%)**, and the last 10 s of a 90 s run from **3.86 s to 0.22 s (−94%)**.
+- **Uplink congestion control for the Apple hardware encoder.** When the uplink can't keep up, the video bitrate steps down 30% at a time, to no lower than 40% of the preset. After 10 calm seconds it climbs back 15% at a time. VideoToolbox ignores constant-bitrate changes on a running session, so StreamShadows replaces the session and starts it on a keyframe. Every keyframe now carries SPS/PPS, and the H.264 level is fixed (4.2, or 5.1 above 1080p60), so the stream stays decodable across changes.
+- **Fixed the software (x264) stream freezing on a congested uplink.** FFmpeg's `-r` padded skipped frames with duplicates, encoded them at full bitrate, and fell further behind (up to a 48 s delay with a frozen picture). The live output is now variable frame rate (`-fps_mode vfr`), so skipped frames stay skipped. Millisecond filter and encoder timebases keep frames that FFmpeg reads in a burst (common on slower Macs), and x264 is told the real frame rate so constant bitrate holds on static scenes.
+- **Audio stays on the video clock.** Live audio timestamps now come from the same clock as the video. Lost or late chunks leave a gap instead of shifting later audio earlier.
+- **Honest live telemetry.** The header shows **ms send** (capture to network handoff) instead of the 3 ms encoder time, which looked healthy even while viewers fell seconds behind. It also shows **Uplink limited · N kbps** when congestion control is active, and Stream Health uses both.
+- **Repeatable latency measurement.** `scripts/measure-uplink-latency.sh` and `UplinkLatencyTests` measure capture-to-decoded-frame latency through a paced local relay with a bar-code frame marker. Reports for this release are in `docs/benchmarks/2.3.0/`.
+- **Tests.** Added `LiveSendQueueTests` (queue, congestion control, audio clock, FFmpeg arguments). Fixed the stress matrix's X frame-rate expectation for 1440p60.
+
 ## 2.2.0
 
 Build 17 for Apple silicon, macOS 14 or later.
