@@ -14,6 +14,7 @@ final class PublisherIntegrationTests: XCTestCase {
         var channels: Int?
         var nb_read_frames: String?
         var has_b_frames: Int?
+        var start_time: String?
     }
 
     private struct Probe: Decodable {
@@ -45,11 +46,12 @@ final class PublisherIntegrationTests: XCTestCase {
         return try XCTUnwrap(success ? UInt16(bigEndian: address.sin_port) : nil)
     }
 
-    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false) throws {
+    @discardableResult
+    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false) throws -> (video: Double, audio: Double) {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
         probe.arguments = ["-v","error","-count_frames","-show_entries",
-                           "stream=codec_name,width,height,sample_rate,channels,nb_read_frames,has_b_frames:format=duration",
+                           "stream=codec_name,width,height,sample_rate,channels,nb_read_frames,has_b_frames,start_time:format=duration",
                            "-of","json",url.path]
         let pipe = Pipe()
         probe.standardOutput = pipe
@@ -76,12 +78,17 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertGreaterThan(seconds, duration * 0.75)
             XCTAssertLessThan(seconds, duration + 0.7)
         }
-        XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04))
+        XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04),
+                          "\(url.lastPathComponent) decoded video \(videoSeconds)s and audio \(audioSeconds)s")
         let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        print("MEDIA bytes=\(bytes) \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
+        let starts = (video: try XCTUnwrap(Double(video.start_time ?? "")),
+                      audio: try XCTUnwrap(Double(audio.start_time ?? "")))
+        print("MEDIA bytes=\(bytes) \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames) starts=\(starts)")
+        return starts
     }
 
-    private func checkRecoveryMarker(in file: URL, fps: Int, ffmpeg: String) throws {
+    private func checkRecoveryMarker(in file: URL, fps: Int, ffmpeg: String,
+                                     starts: (video: Double, audio: Double)) throws {
         func decode(_ arguments: [String]) throws -> Data {
             let proc = Process()
             let pipe = Pipe()
@@ -94,31 +101,45 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertEqual(proc.terminationStatus, 0)
             return bytes
         }
-        let pixels = try decode(["-map", "0:v:0", "-vf", "scale=1:1", "-pix_fmt", "gray", "-f", "rawvideo"])
+        let pixels = try decode(["-map", "0:v:0", "-vf", "scale=1:1", "-pix_fmt", "gray", "-fps_mode", "passthrough", "-f", "rawvideo"])
         let pcm = try decode(["-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le"])
         let flash = try XCTUnwrap(pixels.firstIndex { $0 > 230 })
         let tone = try XCTUnwrap(pcm.withUnsafeBytes {
             $0.bindMemory(to: Int16.self).firstIndex { abs(Int($0)) > 2_000 }
         })
-        let offset = Double(flash) / Double(fps) - Double(tone) / 8000
-        print("Post-stall decoded flash/tone offset: \(offset) seconds")
+        let videoTime = starts.video + Double(flash) / Double(fps)
+        let audioTime = starts.audio + Double(tone) / 8000
+        let offset = videoTime - audioTime
+        print("Decoded flash/tone offset (\(file.lastPathComponent)): \(offset) seconds")
         XCTAssertLessThan(abs(offset), 0.25, "A lost PCM interval must not shift subsequent speech")
     }
 
+    enum EncoderLoad { case normal, suspended, slowFilter }
+
     func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
                      format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
-                     disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false, stallEncoder: Bool = false) throws {
+                     disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false, encoderLoad: EncoderLoad = .normal) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let ffmpeg = try executable("ffmpeg")
         var publisherBinary = ffmpeg
         let pidFile = folder.appendingPathComponent("publisher.pid")
-        if stallEncoder {
+        if encoderLoad != .normal {
             let launcher = folder.appendingPathComponent("publisher")
             try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("engine").path,
                                                        withDestinationPath: ffmpeg)
-            let script = #"""
+            let script = encoderLoad == .slowFilter ? #"""
+            #!/usr/bin/env python3
+            import os
+            import sys
+            from pathlib import Path
+            args = sys.argv[1:]
+            index = args.index("-vf") + 1
+            # Charge processing time before the normal video filter, without changing its output pixels.
+            args[index] = "realtime=speed=0.90," + args[index]
+            os.execv(Path(__file__).with_name("engine"), ["ffmpeg", *args])
+            """# : #"""
             #!/bin/sh
             echo "$$" > "${0}.pid"
             exec "${0%/*}/engine" "$@"
@@ -212,7 +233,7 @@ final class PublisherIntegrationTests: XCTestCase {
             return buffer
         }
         var white: CVPixelBuffer?
-        if stallEncoder {
+        if encoderLoad != .normal {
             XCTAssertEqual(CVPixelBufferCreate(nil, 256, 144, kCVPixelFormatType_32BGRA, nil, &white), kCVReturnSuccess)
             let flash = try XCTUnwrap(white)
             CVPixelBufferLockBaseAddress(flash, [])
@@ -264,9 +285,9 @@ final class PublisherIntegrationTests: XCTestCase {
                 config.mirrorCamera = step.isMultiple(of: 2)
                 compositor.updateConfig(config)
             }
-            if stallEncoder {
+            if encoderLoad != .normal {
                 let elapsed = Date().timeIntervalSince(start)
-                if !stalled && elapsed >= 5 {
+                if encoderLoad == .suspended && !stalled && elapsed >= 5 {
                     let pidText = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
                     let pid = try XCTUnwrap(Int32(pidText))
                     guard pid > 1, kill(pid, SIGSTOP) == 0 else { throw POSIXError(.ESRCH) }
@@ -275,7 +296,8 @@ final class PublisherIntegrationTests: XCTestCase {
                     XCTAssertEqual(kill(pid, SIGCONT), 0)
                     stalled = true
                 }
-                let flash = (8.5..<9.0).contains(elapsed)
+                let markerWindow = encoderLoad == .suspended ? 8.5..<9.0 : 5.5..<6.3
+                let flash = markerWindow.contains(elapsed)
                 if flash, let white {
                     config.mode = .screenOnly
                     compositor.updateConfig(config)
@@ -312,10 +334,10 @@ final class PublisherIntegrationTests: XCTestCase {
                 continue
             }
             let output = preset.publishingPreset(includesX: platforms.contains(.x))
-            try inspect(url, preset: output, fps: output.fps,
+            let starts = try inspect(url, preset: output, fps: output.fps,
                         duration: seconds + 1.05, live: true, recovered: url == replacementURL)
-            if stallEncoder, url != replacementURL {
-                try checkRecoveryMarker(in: url, fps: preset.fps, ffmpeg: ffmpeg)
+            if encoderLoad == .slowFilter || (encoderLoad == .suspended && url != replacementURL) {
+                try checkRecoveryMarker(in: url, fps: output.fps, ffmpeg: ffmpeg, starts: starts)
             }
         }
         if !receivers.isEmpty {
@@ -593,12 +615,24 @@ final class PublisherIntegrationTests: XCTestCase {
         let tone = samples.withUnsafeBytes { Data($0) }
         let start = Date()
         var nextVideo = 0.0
-        var nextAudio = 0.0
+        var nextAudio = 0.18 // the first audio packet arrives after video
         var paused = false
+        var delayedMixer = false
         while Date().timeIntervalSince(start) < 4.5 {
             let now = Date().timeIntervalSince(start)
+            // A delayed mixer tick emits its buffered 48 kHz chunks in a burst.
+            // They still represent adjacent samples, including while the video source is idle.
+            if !delayedMixer, now >= 1.3 {
+                delayedMixer = true
+                Thread.sleep(forTimeInterval: 0.14)
+                continue
+            }
             let shouldPause = (2.8..<3.4).contains(now)
-            if paused != shouldPause { recorder.setPaused(shouldPause); paused = shouldPause }
+            if paused != shouldPause {
+                recorder.setPaused(shouldPause)
+                if !shouldPause { nextAudio = now + 0.16 } // preserve a real gap on resume
+                paused = shouldPause
+            }
             if now >= nextAudio {
                 recorder.writeAudioFrame(tone)
                 nextAudio += 0.02
@@ -635,35 +669,47 @@ final class PublisherIntegrationTests: XCTestCase {
         }
 
         // Decode across the video gap and measure the original 1 kHz microphone tone.
-        let audio = Process()
-        audio.executableURL = decode.executableURL
-        audio.arguments = ["-v", "error", "-i", output.path, "-ss", "1.25", "-t", "0.4",
-                           "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]
-        let pcm = Pipe()
-        audio.standardOutput = pcm
-        try audio.run()
-        let decoded = pcm.fileHandleForReading.readDataToEndOfFile()
-        audio.waitUntilExit()
-        XCTAssertEqual(audio.terminationStatus, 0)
-        let samplesAfterEncoding = decoded.withUnsafeBytes { bytes in
-            (0..<(bytes.count / 2)).map {
-                Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))
+        func decodeAudio(from start: Double, seconds: Double) throws -> [Int16] {
+            let audio = Process()
+            audio.executableURL = decode.executableURL
+            audio.arguments = ["-v", "error", "-i", output.path, "-ss", String(start), "-t", String(seconds),
+                               "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]
+            let pcm = Pipe()
+            audio.standardOutput = pcm
+            try audio.run()
+            let decoded = pcm.fileHandleForReading.readDataToEndOfFile()
+            audio.waitUntilExit()
+            XCTAssertEqual(audio.terminationStatus, 0)
+            return decoded.withUnsafeBytes { bytes in
+                (0..<(bytes.count / 2)).map {
+                    Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))
+                }
             }
         }
+        let samplesAfterEncoding = try decodeAudio(from: 1.25, seconds: 0.4)
         XCTAssertEqual(samplesAfterEncoding.count, 3200)
         XCTAssertGreaterThan(samplesAfterEncoding.max() ?? 0, 5000)
         let cycles = zip(samplesAfterEncoding, samplesAfterEncoding.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
-        XCTAssertEqual(Double(cycles) / 0.4, 1000, accuracy: 8)
+        let frequency = Double(cycles) / 0.4
+        print("RECORDING_CLOCK sampleHz=\(frequency) decodedSamples=\(samplesAfterEncoding.count)")
+        XCTAssertEqual(frequency, 1000, accuracy: 8)
+        // The clock preserves late starts on both sides of a pause without moving the tone earlier.
+        for start in [0.05, 2.88] {
+            let silence = try decodeAudio(from: start, seconds: 0.04)
+            XCTAssertEqual(silence.count, 320)
+            XCTAssertLessThan(silence.map { abs(Int($0)) }.max() ?? .max, 256, "Expected silence at \(start)s")
+        }
+        XCTAssertGreaterThan(try decodeAudio(from: 3.2, seconds: 0.04).max() ?? 0, 5_000)
     }
 
     func testSoftwareMultistreamRecoversAfterReceiverDisconnects() throws {
         try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
-                        format: .mp4, seconds: 10, disconnect: .youtube, restoreDestination: true, stallEncoder: true)
+                        format: .mp4, seconds: 10, disconnect: .youtube, restoreDestination: true, encoderLoad: .suspended)
     }
 
     func testSoftwareMultistreamRecoversWhenReceiverStartsLate() throws {
         try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
-                        format: .mp4, seconds: 8, offline: .x, restoreDestination: true)
+                        format: .mp4, seconds: 8, offline: .x, restoreDestination: true, encoderLoad: .slowFilter)
     }
 
     func testSoftwareMultistreamReportsPermanentOutageAndKeepsHealthyReceiver() throws {

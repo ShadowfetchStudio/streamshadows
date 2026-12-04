@@ -41,6 +41,7 @@ public final class LocalRecorder: @unchecked Sendable {
 
     private var origin: UInt64 = 0
     private var pauseTime: UInt64 = 0
+    private var nextAudioSample: UInt64?
     private var isStopping = true
     private var isPaused = false
     private var lastErrorLine: String?
@@ -130,7 +131,7 @@ public final class LocalRecorder: @unchecked Sendable {
         args += [
             "-f", "matroska", "-nofind_stream_info", "-i", "pipe:0",
             "-map", "0:v:0", "-map", "0:a:0",
-            "-af", "aresample=async=1:min_hard_comp=0.05:first_pts=0",
+            "-af", "aresample=async=1:min_hard_comp=0.01:first_pts=0",
             "-fps_mode", "cfr",
             // Video encoding
             "-c:v", encoder.rawValue,
@@ -172,7 +173,12 @@ public final class LocalRecorder: @unchecked Sendable {
         lock.withLock {
             guard isPaused != paused, !isStopping else { return }
             let now = DispatchTime.now().uptimeNanoseconds
-            if paused { pauseTime = now } else { origin += now - pauseTime }
+            if paused {
+                pauseTime = now
+            } else {
+                origin += now - pauseTime
+                nextAudioSample = nil
+            }
             self.isPaused = paused
         }
     }
@@ -242,6 +248,7 @@ public final class LocalRecorder: @unchecked Sendable {
         lock.withLock {
             self.process = proc
             self.origin = DispatchTime.now().uptimeNanoseconds
+            self.nextAudioSample = nil
             self.stagingURL = staging
             self.isStopping = false
             self.isPaused = false
@@ -339,6 +346,8 @@ public final class LocalRecorder: @unchecked Sendable {
         lock.withLock {
             let video: Bool
             let count: Int
+            let wallMilliseconds = (DispatchTime.now().uptimeNanoseconds - origin) / 1_000_000
+            let milliseconds: UInt64
             switch packet {
             case .video(let buffer):
                 guard !isStopping, !isPaused, inputHandle != nil, pendingVideoFrames < Self.maxPendingVideoFrames else {
@@ -349,14 +358,21 @@ public final class LocalRecorder: @unchecked Sendable {
                 pendingVideoFrames += 1
                 video = true
                 count = buffer.byteCount
+                milliseconds = wallMilliseconds
             case .audio(let data):
-                guard !isStopping, !isPaused, inputHandle != nil, pendingAudioFrames < Self.maxPendingAudioFrames else { return }
+                guard !isStopping, !isPaused, inputHandle != nil, !data.isEmpty, data.count.isMultiple(of: 4) else { return }
+                // The mixer emits contiguous stereo s16 chunks, including silence on source loss.
+                // One delayed tick may emit several together. Arrival time anchors the segment;
+                // the sample clock preserves their spacing and the time of any queue drops.
+                let firstSample = nextAudioSample ?? wallMilliseconds * 48
+                milliseconds = firstSample / 48
+                nextAudioSample = firstSample + UInt64(data.count / 4)
+                guard pendingAudioFrames < Self.maxPendingAudioFrames else { return }
                 pendingAudioFrames += 1
                 video = false
                 count = data.count
             }
             guard let handle = inputHandle, let owner = process else { return }
-            let milliseconds = (DispatchTime.now().uptimeNanoseconds - origin) / 1_000_000
             writer.async {
                 let fd = handle.fileDescriptor
                 Self.writeData(TimestampedCapture.packetPrefix(video: video, milliseconds: milliseconds, bytes: count), to: fd)

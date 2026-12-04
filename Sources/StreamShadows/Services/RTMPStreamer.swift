@@ -139,7 +139,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     ) -> [String] {
         let output = preset.publishingPreset(includesX: includesX)
         let fps = output.fps
-        let timestamps = "setpts=(RTCTIME-RTCSTART)/(1000000*TB)"
+        let timestamps = "setpts=PTS-STARTPTS"
         let videoFilter = output.width == preset.width ? timestamps
             : "\(timestamps),scale=\(output.width):\(output.height):flags=fast_bilinear"
         var args: [String] = [
