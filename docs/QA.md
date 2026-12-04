@@ -1,4 +1,42 @@
-# StreamShadows 1.5.0 media QA
+# StreamShadows media QA
+
+## 2.1.0 publisher latency
+
+On the Apple Silicon Mac, a paced reader accepted 15 frames per second from the 720p30 publisher's video FIFO. The compositor and audio mixer continued at their normal rates. A real FFmpeg encoder sent H.264 and stereo AAC over loopback RTMP. A second FFmpeg process decoded the video and reported each black-to-white or white-to-black transition. Timestamps use a monotonic clock.
+
+Each run measured eight changes 1.217 seconds apart under pressure, released the reader while the same stream remained connected, waited one second, then measured four more changes 617 ms apart. An independent 720p30 control measured eight changes without a relay. Three runs of the same benchmark compared source revision `ccf8075` with that revision plus the latest-frame queue change, keeping the remaining publisher code identical. Each table cell shows the median of the three run medians.
+
+| Local software H.264 workload | 2.0.0 | Queue change |
+| --- | ---: | ---: |
+| Reader limited to 15 fps | 493.79 ms | 193.81 ms |
+| Same stream after restoring full read speed | 153.90 ms | 146.03 ms |
+| Independent run without the relay | 85.37 ms | 83.80 ms |
+
+Under pressure the median decreased **60.7%**. All 24 transitions per version arrived. The highest individual delay was 559.05 ms before and 416.98 ms after. The baseline dropped 148 incoming pictures in each measured pressure phase. The candidate dropped 148, 149 and 152 respectively. Both produced zero additional drops during the recovery phases. Frame replacement changes the age of the picture waiting for the encoder. The steady control showed a 1.8% change. These figures measure local delivery using synthetic video. The [YouTube workflow](YOUTUBE.md) describes measuring playback on a viewer's device.
+
+### Native Apple hardware encoder
+
+A signed native XCTest host ran three alternating baseline/candidate pairs on the connected Apple Silicon Mac using VideoToolbox H.264, the standard constant-bitrate settings and the same Python relay embedded in both signed test bundles. Each pair compared the unmodified `ccf8075` production source with the integrated candidate. Each pressure trial observed eight decoded changes and each recovery phase observed four.
+
+| Trial | 2.0.0 under pressure | Candidate under pressure | 2.0.0 after recovery | Candidate after recovery |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 617.80 ms | 268.11 ms | 221.39 ms | 193.74 ms |
+| 2 | 582.03 ms | 256.16 ms | 192.95 ms | 186.59 ms |
+| 3 | 541.24 ms | 246.76 ms | 193.14 ms | 164.32 ms |
+| Median of trial medians | **582.03 ms** | **256.16 ms** | **193.14 ms** | **186.59 ms** |
+
+Hardware capture-to-decoded latency decreased **56.0% under the controlled bottleneck**. The slowest individual loaded change was 667.97 ms on 2.0.0 and 281.72 ms on the candidate. Loaded input drops were 148/148/147 on 2.0.0 and 148/149/149 on the candidate. All six recovery phases recorded zero further input drops. All three candidate trials passed the regression guard. The older publisher exceeded its 250 ms budget for the extra delay under load in all three runs. Source footage, encoding and receiving stayed on the Mac.
+
+Run these commands on an Apple Silicon Mac with Python 3, FFmpeg and FFprobe. VideoToolbox tests require access to the native encoder.
+
+```sh
+STREAMSHADOWS_STRESS=1 swift test -c release --filter testSoftwareDecoded
+STREAMSHADOWS_STRESS=1 swift test -c release --filter testHardwareDecodedLatencyUnderBackpressureAndRecovery
+```
+
+The test-only relay ships in `Tests/Fixtures/pace-video-input.py`. To reproduce the prior source measurement, use a separate checkout of `ccf8075`, copy that fixture and the latency test methods from the candidate (including the shared `verifyDecodedLoopbackLatency` implementation), and build in release mode. The new regression guard can fail against the old publisher after printing the observed timings. For a hardware comparison, run on the same unlocked Mac with the same FFmpeg binary and no other encoder job. Use the same workload and report per-run medians, input drops and recovery.
+
+## 1.5.0 media QA
 
 December 2, 2026. Tests ran on an Apple M6 Mac mini with 12 CPU cores, 24 GB memory and macOS 27.2.1. The release configuration used Swift 6.4 and FFmpeg/FFprobe 9.0.2. The reference was the 1.4.0 source at `2723acb`. All receiver addresses were loopback, all sources were synthetic and all recordings were temporary.
 

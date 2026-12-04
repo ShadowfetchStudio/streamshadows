@@ -24,6 +24,14 @@ Under congestion the baseline trial medians were 480.9, 502.7 and 493.8 ms. The 
 
 For a separate 1080p full-size opaque window, the Quartz compositor’s median service time fell from 1.628 to 0.426 ms (130 samples after warmup). The 95th percentile fell from 2.227 to 0.510 ms. A simulated half-second source-audio backlog delayed a marker by 483–484 ms in 2.0 and 102–104 ms in 2.1, for both microphone and desktop audio. These are component timings.
 
+Three alternating native VideoToolbox pairs on the M6 measured **582.03 → 256.16 ms** under the same 720p30 backpressure workload. All three pairs cleared the 50% goal. At the restored input rate with the same connections, the median was 193.14 → 186.59 ms. See the [per-trial results](QA.md). The separate Output diagnostic at the saved 1080p30 hardware preset measured trial medians of 233.1, 251.0 and 242.9 ms on the old media path and 239.3, 249.7 and 218.4 ms in the new studio.
+
+## Packaged workflows
+
+On the physical Mac, the signed candidate restored both displays, the selected USB microphone, saved gains, the 1080p30 hardware preset and the YouTube destination. The preflight control opened Output from Focus Preview. The local check decoded all eight pulses on three consecutive runs. The window picker captured the native QA window and reported incoming frames. A recording started through the native save dialog, paused, resumed, finalized and decoded completely as a 4.12-second 1920×1080 H.264 MP4 with 48 kHz AAC. Full-screen capture, the saved recording directory and the original empty window preference were restored afterward.
+
+Seven native hardware XCTest scenarios passed, including a six-preset hardware/software matrix, dropped and late multistream receivers, standalone high-quality recording, comparative recording quality, CBR and decoded loopback timing. The low-motion hardware run produced 2,742 kbps against the 3,000 kbps target with zero input drops.
+
 ## Coverage
 
 | Component | Verification |
@@ -31,6 +39,8 @@ For a separate 1080p full-size opaque window, the Quartz compositor’s median s
 | Sources, screen/window identity, permissions, two-monitor selection | Physical app preflight and capture/workflow regressions. |
 | Record, pause, resume, multistream and recovery | Real FFmpeg local receivers and decoded file inspection. |
 | Settings, scenes, mic processing, menus, hotkeys and credentials | Isolated preference domains, injectable credential store, workflow tests and UI checks. |
+| Native Output diagnostic | Eight decoded pulses, cancellation and missing executable covered. 1080p30 hardware check exercised from the packaged GUI. |
+| Physical devices and platforms | Two monitors and a window capture verified. USB mic enumerated. Camera/mic content capture, a fullscreen game under load, external ingest and YouTube viewer playback were not exercised. |
 | Distribution | Signed arm64 bundle, matching entitlements, extracted archive verification and SHA-256. |
 
 ## Compatibility and security

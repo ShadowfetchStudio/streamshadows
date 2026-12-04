@@ -22,7 +22,7 @@ Use a trusted FFmpeg executable. During a broadcast, local tools able to inspect
 
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
 
-For YouTube game streams, see the [latency and troubleshooting guide](docs/YOUTUBE.md).
+In a 720p30 test on an M6 Mac mini, a VideoToolbox stream facing sustained encoder backpressure delivered picture changes to a local decoder in 256 ms, down from 582 ms in 2.0. The software encoder measured 194 ms, down from 494 ms. On a healthy path the improvement was much smaller. [Measurements and workload](docs/QA.md) · [YouTube setup and troubleshooting](docs/YOUTUBE.md)
 
 ## Capturing a game
 
@@ -138,4 +138,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build and GitHub checks, see the [2.1.0 release audit](docs/RELEASE-2.1.0-AUDIT.md). The [1.5.0 QA report](docs/QA.md) retains the earlier endurance measurements and their coverage limits.
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build and GitHub checks, see the [2.1.0 release audit](docs/RELEASE-2.1.0-AUDIT.md). The [media QA report](docs/QA.md) includes latency trials and historical endurance measurements.

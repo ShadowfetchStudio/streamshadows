@@ -386,6 +386,10 @@ final class PublisherIntegrationTests: XCTestCase {
         try verifyDecodedLoopbackLatency(encoder: .softwareX264, throttleInput: true)
     }
 
+    func testHardwareDecodedLatencyUnderBackpressureAndRecovery() throws {
+        try verifyDecodedLoopbackLatency(encoder: .hardwareVideoToolbox, throttleInput: true)
+    }
+
     private func verifyDecodedLoopbackLatency(encoder: VideoEncoderPreference, throttleInput: Bool = false) throws {
         guard ProcessInfo.processInfo.environment["STREAMSHADOWS_STRESS"] == "1" else { throw XCTSkip("Extended timing test") }
         let binary = try executable("ffmpeg")
@@ -394,7 +398,8 @@ final class PublisherIntegrationTests: XCTestCase {
         var publisherBinary = binary
         if throttleInput {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-            let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            let bundled = Bundle(for: PublisherIntegrationTests.self).url(forResource: "pace-video-input", withExtension: "py")
+            let fixture = bundled ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
                 .appendingPathComponent("Fixtures/pace-video-input.py")
             let launcher = folder.appendingPathComponent("paced-encoder")
             try FileManager.default.copyItem(at: fixture, to: launcher)
@@ -478,7 +483,12 @@ final class PublisherIntegrationTests: XCTestCase {
             try Data().write(to: folder.appendingPathComponent("full-speed"))
             Thread.sleep(forTimeInterval: 1)
             let recovered = try measure(pulses: 4, spacing: 0.617, phase: "recovered")
-            XCTAssertLessThan(loaded, 450, "Stale input pictures persisted at the encoder")
+            if encoder == .softwareX264 {
+                XCTAssertLessThan(loaded, 450, "Stale input pictures persisted at the encoder")
+            } else {
+                // The hardware encoder has its own fixed pipeline delay. Budget the delay added by backlog.
+                XCTAssertLessThan(loaded - recovered, 250, "The congested publisher retained stale pictures")
+            }
             XCTAssertLessThan(recovered, loaded)
         } else {
             _ = try measure(pulses: 8, spacing: 0.617, phase: "steady")
