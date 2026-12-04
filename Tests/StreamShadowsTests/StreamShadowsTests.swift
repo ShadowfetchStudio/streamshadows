@@ -85,7 +85,8 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertTrue(multiArgs.contains("libx264"))
         XCTAssertTrue(multiArgs.contains("tee"))
         XCTAssertTrue(multiArgs.contains {
-            $0.contains(#"[f=flv:onfail=ignore:tcp_nodelay=1:rw_timeout=10000000:flvflags=no_duration_filesize]rtmps://a.rtmps.youtube.com/live2/key\|1|[f=flv:onfail=ignore:tcp_nodelay=1:rw_timeout=10000000:flvflags=no_duration_filesize]rtmp://live.twitch.tv/app/key\[2\]"#)
+            let opts = "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(RTMPStreamer.sendBufferBytes(preset: .p720_60, latencyMode: .ultraLow)):rw_timeout=10000000:flvflags=no_duration_filesize]"
+            return $0.contains(opts + #"rtmps://a.rtmps.youtube.com/live2/key\|1|"# + opts + #"rtmp://live.twitch.tv/app/key\[2\]"#)
         })
     }
 
@@ -103,10 +104,11 @@ final class StreamShadowsTests: XCTestCase {
                 let fps = includesX && (preset == .p1080_60 || preset == .p1440_60) ? 30 : preset.fps
                 let args = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: preset,
                         encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/test"], includesX: includesX)
-                for flag in ["-framerate", "-r"] {
-                    let index = try XCTUnwrap(args.firstIndex(of: flag))
-                    XCTAssertEqual(args[index + 1], String(fps))
-                }
+                let index = try XCTUnwrap(args.firstIndex(of: "-framerate"))
+                XCTAssertEqual(args[index + 1], String(fps))
+                // Output follows the admitted frames; FFmpeg must not duplicate frames to a constant rate.
+                XCTAssertFalse(args.contains("-r"))
+                XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "-fps_mode")) + 1], "vfr")
                 XCTAssertEqual(PublisherFrameCadence(sourceFPS: preset.fps, publishingFPS: fps) == nil, fps == preset.fps)
             }
         }

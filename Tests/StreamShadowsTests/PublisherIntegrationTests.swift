@@ -75,7 +75,15 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertGreaterThan(seconds, duration * 0.75)
             XCTAssertLessThan(seconds, duration + 0.7)
         }
-        XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04))
+        if live {
+            // Live feeds are variable frame rate: frames skipped under load are not padded with duplicates,
+            // so the frame count may fall a little short of the audio, but never run ahead of it.
+            XCTAssertLessThan(videoSeconds - audioSeconds, max(0.4, duration * 0.04))
+            // A CPU-bound software encode on a loaded Mac may deliver ~75% of frames; it must not stall.
+            XCTAssertGreaterThan(videoSeconds, audioSeconds * 0.7 - 0.4)
+        } else {
+            XCTAssertLessThan(abs(videoSeconds - audioSeconds), max(0.4, duration * 0.04))
+        }
         let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         print("MEDIA bytes=\(bytes) \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
     }
@@ -237,7 +245,7 @@ final class PublisherIntegrationTests: XCTestCase {
                 XCTFail("No media received at \(url.lastPathComponent)")
                 continue
             }
-            try inspect(url, preset: preset, fps: platforms.contains(.x) && preset == .p1080_60 ? 30 : preset.fps,
+            try inspect(url, preset: preset, fps: preset.publishingFPS(includesX: platforms.contains(.x)),
                         duration: seconds + 1.05, live: true, recovered: url == replacementURL)
         }
         if !receivers.isEmpty {

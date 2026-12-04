@@ -51,12 +51,24 @@ final class StudioSnapshotTests: XCTestCase {
         model.telemetry.speed = "1.00x"
         model.telemetry.framesSent = 46080
         model.telemetry.pipelineLatencyMs = 4.0
+        model.telemetry.sendDelayMs = 118
+        model.telemetry.liveBitrateKbps = 6000
         model.bitrateHistory = [
             5840, 5920, 6010, 5980, 6040, 5950, 6020, 6080, 5990, 6010,
             5960, 6050, 6010, 5990, 6030, 6000, 5980, 6020, 6040, 6000
         ]
         try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-dark.png"))
+        // A congested uplink: congestion control lowered the bitrate to keep the delay bounded.
+        model.telemetry.bitrate = "4180 kbps"
+        model.telemetry.sendDelayMs = 286
+        model.telemetry.liveBitrateKbps = 4200
+        model.bitrateHistory = [
+            6010, 5980, 6040, 5950, 5210, 4620, 4210, 4180, 4230, 4190,
+            4170, 4200, 4220, 4180, 4210, 4190, 4200, 4170, 4210, 4180
+        ]
+        try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
+                         to: output.appendingPathComponent("studio-uplink-limited.png"))
         model.streamState = .idle
         try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-output.png"))

@@ -371,7 +371,8 @@ final class WorkflowTests: XCTestCase {
                                                      encoder: .hardwareVideoToolbox, destinationURLs: ["rtmp://127.0.0.1/live/test"],
                                                      includesX: true, useNativeVideoToolbox: false)
         func value(_ flag: String) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
-        XCTAssertEqual(value("-r"), "30")
+        XCTAssertNil(value("-r"))
+        XCTAssertEqual(value("-fps_mode"), "vfr")
         XCTAssertEqual(value("-b:a"), "128k")
         XCTAssertEqual(value("-g"), "90")
         XCTAssertEqual(value("-framerate"), "30")
