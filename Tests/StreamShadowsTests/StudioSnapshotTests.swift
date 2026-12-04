@@ -46,15 +46,23 @@ final class StudioSnapshotTests: XCTestCase {
         model.activeSceneID = "gameplay"
         model.elapsedTimeText = "00:12:48"
         // Illustrative encoder slowdown; the fixture is never sent to an ingest server.
-        model.telemetry.fps = "56"
-        model.telemetry.bitrate = "5712 kbps"
-        model.telemetry.speed = "0.93x"
-        model.telemetry.droppedFrames = 36
-        model.telemetry.framesSent = 46080
-        model.bitrateHistory = [
-            5840, 5920, 6010, 5980, 6040, 5950, 6020, 6080, 5990, 6010,
-            5960, 6050, 6010, 5950, 5890, 5840, 5800, 5770, 5740, 5712
-        ]
+        var report = StreamTelemetry()
+        report.fps = "56"
+        report.bitrate = "5980 kbps"
+        report.speed = "0.93x"
+        report.droppedFrames = 36
+        report.framesSent = 45_000
+        var bytes: Int64 = 573_000_000
+        let rates = [6010, 5990, 6060, 5980, 6000, 5950, 5890, 5840, 5800, 5770, 5740, 5712]
+        let start = ProcessInfo.processInfo.systemUptime - Double(rates.count - 1)
+        for (second, rate) in rates.enumerated() {
+            report.framesSent += 56
+            bytes += Int64(rate * 125)
+            report.muxedBytes = bytes
+            model.updateEncoderProgress(report, at: start + Double(second))
+        }
+        XCTAssertNotNil(model.recentBitrateKbps)
+        XCTAssertEqual(model.streamHealth, .fair)
         try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-dark.png"))
         model.streamState = .idle

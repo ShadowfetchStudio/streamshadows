@@ -53,7 +53,7 @@ struct InspectorSidebar: View {
         .onChange(of: selectedTab) { _, tab in
             if tab != .destinations { revealedKeys.removeAll() }
         }
-        .onChange(of: viewModel.streamState.isActive) { _, active in
+        .onChange(of: viewModel.isEncodingActive) { _, active in
             if active { revealedKeys.removeAll() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
@@ -531,7 +531,7 @@ struct InspectorSidebar: View {
 
     @ViewBuilder
     private func destinationFields(_ dest: StreamDestinationConfig) -> some View {
-        let isRevealed = revealedKeys.contains(dest.platform)
+        let isRevealed = !viewModel.isEncodingActive && revealedKeys.contains(dest.platform)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Ingest server")
@@ -558,7 +558,7 @@ struct InspectorSidebar: View {
                 }
             )
             Group {
-                if viewModel.streamState.isActive && dest.ingestURL != dest.platform.defaultIngestURL {
+                if viewModel.isEncodingActive && dest.ingestURL != dest.platform.defaultIngestURL {
                     SecureField("Ingest server", text: address)
                 } else {
                     TextField("rtmps://…", text: address)
@@ -568,7 +568,7 @@ struct InspectorSidebar: View {
             .font(.callout.monospaced())
             .privacySensitive()
             .accessibilityLabel("\(dest.platform.displayName) ingest server")
-            .disabled(viewModel.streamState.isActive)
+            .disabled(viewModel.isEncodingActive)
 
             if dest.isEnabled && !dest.hasValidIngestURL {
                 Label("Enter a valid rtmp:// or rtmps:// server URL.", systemImage: "exclamationmark.circle.fill")
@@ -628,8 +628,8 @@ struct InspectorSidebar: View {
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("\(isRevealed ? "Hide" : "Show") \(dest.platform.displayName) stream key")
-                .disabled(viewModel.streamState.isActive)
-                .help(viewModel.streamState.isActive ? "Keys are hidden during a broadcast" : (isRevealed ? "Hide key" : "Show key"))
+                .disabled(viewModel.isEncodingActive)
+                .help(viewModel.isEncodingActive ? "Keys are hidden while streaming or recording" : (isRevealed ? "Hide key" : "Show key"))
             }
         }
 
@@ -701,7 +701,7 @@ struct InspectorSidebar: View {
             }
 
             GroupBox {
-                LocalLatencyCheckView(preset: viewModel.publishingPreset, encoder: viewModel.encoderPreference,
+                LocalLatencyCheckView(preset: viewModel.qualityPreset, encoder: viewModel.encoderPreference,
                                       ffmpegPath: viewModel.customFFmpegPath, outputActive: viewModel.isEncodingActive)
             }
 

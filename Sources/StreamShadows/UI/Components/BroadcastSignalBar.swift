@@ -76,8 +76,14 @@ struct BroadcastSignalBar: View {
         .help(issue ?? "Open \(tab.rawValue) settings")
     }
 
+    private var healthInspector: InspectorTab {
+        if !viewModel.failedDestinations.isEmpty { return .destinations }
+        return viewModel.captureSetupIssue == nil ? .output : .sources
+    }
+
     private var liveStatus: some View {
         let telemetry = viewModel.telemetry
+        let recentBitrate = viewModel.recentBitrateKbps
         let health = viewModel.streamHealth
         let color = health == .excellent ? StudioStyle.accentInk : (health == .fair ? StudioStyle.warningInk : StudioStyle.dangerInk)
         return Group {
@@ -100,29 +106,29 @@ struct BroadcastSignalBar: View {
             .frame(maxWidth: 270, alignment: .leading)
             .popover(isPresented: $showHealthDetails, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("Encoder health", systemImage: "waveform.path.ecg")
+                    Label("Stream health", systemImage: "waveform.path.ecg")
                         .font(.headline)
                     Text(viewModel.streamHealthDetail)
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
-                    let tab: InspectorTab = viewModel.failedDestinations.isEmpty ? .output : .destinations
-                    Button("Open \(tab.rawValue)") {
+                    Button("Open \(healthInspector.rawValue)") {
                         showHealthDetails = false
-                        inspectorTab = tab
+                        inspectorTab = healthInspector
                     }
                     .controlSize(.small)
                 }
                 .padding(14)
                 .frame(width: 270, alignment: .leading)
             }
-            .accessibilityLabel("Encoder health, \(health.label)")
+            .accessibilityLabel("Stream health, \(health.label)")
             .accessibilityValue(viewModel.streamHealthDetail)
             .help(viewModel.streamHealthDetail)
             Divider().frame(height: 28)
 
             HStack(spacing: 8) {
-                readout("Average bitrate", value: telemetry.bitrateKbps.map(mbps) ?? "Unavailable")
-                if !viewModel.bitrateHistory.isEmpty {
+                readout(recentBitrate == nil ? "Average bitrate" : "Recent bitrate",
+                        value: (recentBitrate ?? telemetry.bitrateKbps).map(mbps) ?? "Unavailable")
+                if recentBitrate != nil && !viewModel.bitrateHistory.isEmpty {
                     BitrateSparklineView(samples: viewModel.bitrateHistory,
                                          targetKbps: Double(viewModel.publishingPreset.videoBitrateKbps),
                                          health: health)
@@ -130,7 +136,9 @@ struct BroadcastSignalBar: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help("FFmpeg's average since the encoder started. The dotted line is the target video bitrate.")
+            .help(recentBitrate == nil
+                  ? "FFmpeg’s average since the encoder started. Recent output size is unavailable."
+                  : "Recent encoded output over approximately five seconds. The dotted line is the target video bitrate.")
             Divider().frame(height: 28)
             readout("Encode speed", value: telemetry.speedMultiplier.map { String(format: "%.2f×", $0) } ?? "—")
                 .frame(maxWidth: .infinity, alignment: .leading)

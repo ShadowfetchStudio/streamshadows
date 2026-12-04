@@ -247,6 +247,19 @@ public final class StreamViewModel: ObservableObject {
                                     recent: progressWindow.performance)
     }
 
+    func updateEncoderProgress(_ stats: StreamTelemetry, at timestamp: TimeInterval) {
+        progressWindow.update(stats, at: timestamp, targetFPS: publishingPreset.fps)
+        telemetry = stats
+        if let kbps = recentBitrateKbps {
+            bitrateHistory.append(kbps)
+            if bitrateHistory.count > 32 {
+                bitrateHistory.removeFirst(bitrateHistory.count - 32)
+            }
+        } else if !bitrateHistory.isEmpty {
+            bitrateHistory.removeAll(keepingCapacity: true)
+        }
+    }
+
     var recentBitrateKbps: Double? { progressWindow.performance?.bitrateKbps }
     public var streamHealth: StreamHealthLevel { healthAssessment.level }
     public var streamHealthDetail: String { healthAssessment.detail }
@@ -1511,16 +1524,7 @@ public final class StreamViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.streamState == .starting || self.streamState.isLive else { return }
                 if case .live(let start) = self.streamState, Date().timeIntervalSince(start) >= 30 { self.reconnectAttempt = 0 }
-                self.progressWindow.update(stats, at: timestamp, targetFPS: self.publishingPreset.fps)
-                self.telemetry = stats
-                if let kbps = self.recentBitrateKbps {
-                    self.bitrateHistory.append(kbps)
-                    if self.bitrateHistory.count > 32 {
-                        self.bitrateHistory.removeFirst(self.bitrateHistory.count - 32)
-                    }
-                } else if !self.bitrateHistory.isEmpty {
-                    self.bitrateHistory.removeAll(keepingCapacity: true)
-                }
+                self.updateEncoderProgress(stats, at: timestamp)
                 if self.streamState == .starting && stats.framesSent > 0 {
                     let startTime = Date()
                     self.streamState = .live(startedAt: startTime)
