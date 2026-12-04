@@ -17,7 +17,7 @@ The reported problem was stream latency that kept rising during YouTube broadcas
 | Encoded hardware packets went to an unbounded `DispatchQueue`. The 1-slot “latest frame” mailbox sits *before* the asynchronous encoder, so it never dropped anything. | `RTMPStreamer` (native VideoToolbox path) | `LiveSendQueue`: each packet carries its capture time. Video older than the budget (500 ms Ultra-Low, 1.2 s Balanced) is skipped to the next keyframe and an IDR is requested. Stale audio is skipped. The header is never dropped. |
 | macOS auto-tunes the TCP send buffer up to 4 MB (`net.inet.tcp.autosndbufmax`), roughly 7 s of a 4.66 Mbps stream, all invisible to the app | FFmpeg RTMP socket | `-send_buffer_size` = 400 ms (Ultra-Low) or 1 s (Balanced) of stream bitrate, at least 192 KB so long round trips keep full throughput. Applied to single and multistream (tee) outputs. |
 | The bitrate never adapted to the uplink | VideoToolbox | `AdaptiveBitrateController` lowers the bitrate by 30% when packets wait more than 30% of the budget above the machine's rolling delay floor, or when a drop occurs (2 s cooldown, floor 40% of the preset). It raises the bitrate by 15% after 10 calm seconds. VideoToolbox ignores CBR changes on a live session (verified), so the session is replaced. SPS/PPS go in-band on every keyframe, and the H.264 level is fixed so parameter sets stay stable. |
-| Software x264: `-r 30` on wall-clock timestamps made FFmpeg invent duplicate frames, encode them at full CBR and fall further behind (speed 0.84× and dropping, picture frozen) | FFmpeg arguments | `-fps_mode vfr`: skipped frames stay skipped |
+| Software x264: `-r 30` on wall-clock timestamps made FFmpeg invent duplicate frames, encode them at full CBR and fall further behind (speed 0.84× and dropping, picture frozen) | FFmpeg arguments | `-fps_mode vfr`: skipped frames stay skipped. Filter and encoder timebases are 1 ms so frames read in a burst keep distinct timestamps (found by CI on a slower runner, where a 1/30 timebase discarded about half the frames), and `fps=` tells x264's rate control the real frame rate |
 | Audio timestamps counted emitted chunks, so lost chunks shifted later audio earlier relative to video | `RTMPStreamer` | `LiveAudioClock` derives chunk timestamps from the shared video clock and resynchronizes when the gap exceeds 3 chunks |
 | Header showed “4 ms enc” (encoder time) while viewers fell seconds behind | UI | Shows **ms send** (capture to network handoff) and **Uplink limited · N kbps**. Stream Health uses both. |
 
@@ -53,7 +53,7 @@ Other configurations:
 
 | Run | v2.2.0 | v2.3.0 |
 | --- | --- | --- |
-| Software x264, congested, 90 s | Picture froze after the first dip. 123/872 markers decoded, max **47,956 ms** | 829/871 decoded, median 454 ms, p95 1,648 ms, max **1,865 ms**, last 10 s 215 ms |
+| Software x264, congested, 90 s (2 runs) | Picture froze after the first dip. 123/872 markers decoded, max **47,956 ms** | 806/865 and 852/870 decoded, median 627 / 402 ms, p95 1,906 / 479 ms, max **2,351 / 2,089 ms**, last 10 s 394 / 407 ms (no growth). Software has no adaptive bitrate, so it skips frames instead |
 | Hardware, steady, 60 s (paired runs) | 290 / 188 ms median | 262 / 188 ms median. Full 4.5 Mbps, 0 drops (no regression) |
 | Software, steady, 60 s | 146 ms median | 158 ms median (within load noise) |
 | Hardware 1440p60, congested, 60 s | — | median 117 ms, p95 1,122 ms, 7.95 Mbps delivered |
@@ -71,7 +71,7 @@ These numbers cover the path StreamShadows controls, from capture to an RTMP ing
 | --- | --- | --- |
 | `LiveSendQueue`, `AdaptiveBitrateController`, `LiveAudioClock` | Verified | `LiveSendQueueTests` (9 tests): ordering, stale skip to keyframe, late keyframe re-request, header never dropped, memory cap, back-off/recovery, warm-up, loaded-machine floor, audio resync/monotonicity, FFmpeg arguments |
 | Hardware live path (VT session swap, in-band SPS/PPS, fixed level 4.2/5.1, encoder start failure surfaced) | Verified | Uplink bench and soak; `testExtendedMatrix` all presets incl. 1440p30/60 multistream; `testDecodedLoopbackLatency`; `testHardwareGameplayLowMotionBitrateStaysConstant` (2,736 kbps of 3,000 target, 0 drops) |
-| Software live path (`-fps_mode vfr`) | Verified | Uplink bench congested/steady; `testSoftwarePresetMatrix`; multistream recover/late-join/outage tests; `testSoftwareGameplayLowMotionBitrateStaysConstant` (2,910 kbps) |
+| Software live path (`-fps_mode vfr`, 1 ms timebases, x264 `fps=`) | Verified | Uplink bench congested/steady; `testSoftwarePresetMatrix`; multistream recover/late-join/outage tests; `testSoftwareGameplayLowMotionBitrateStaysConstant` (2,910 kbps) |
 | Multistream tee + per-target send buffer | Verified | `testExtendedMatrix` (4 destinations), `testTransientMultistreamDisconnectRecovers`, `testLateMultistreamReceiverJoinsRunningBroadcast` |
 | Recording (MP4/MKV/MOV, pause, high quality, disk full) | Verified (unchanged code) | Stress suite, endurance soak |
 | Unit/workflow suites | Verified | 67 tests, 0 failures |

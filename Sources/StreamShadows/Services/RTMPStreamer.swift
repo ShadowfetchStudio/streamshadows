@@ -196,11 +196,15 @@ public final class RTMPStreamer: @unchecked Sendable {
                 "-map", "1:a:0",
                 "-c:v", encoder.rawValue,
                 "-pix_fmt", encoder == .hardwareVideoToolbox ? "nv12" : "yuv420p",
-                "-vf", "setpts=(RTCTIME-RTCSTART)/(1000000*TB)",
+                // Millisecond filter and encoder timebases: frames FFmpeg reads in a burst keep distinct
+                // wall-clock stamps, so variable-frame-rate output never discards them as duplicates of
+                // the same 1/fps tick (which halved the frame rate on slower Macs).
+                "-vf", "settb=1/1000,setpts=(RTCTIME-RTCSTART)/(1000000*TB)",
                 // Never duplicate frames to hit a constant rate: on a slow uplink invented duplicates
                 // would be encoded at full CBR ahead of fresh pictures and the delay would only grow.
                 // Frames StreamShadows skipped stay skipped, which also lowers the bitrate to fit.
                 "-fps_mode", "vfr",
+                "-enc_time_base:v", "1/1000",
                 "-bf", "0",
                 "-g", "\(fps * keyframeSeconds)",
                 "-b:v", "\(preset.videoBitrateKbps)k",
@@ -226,7 +230,9 @@ public final class RTMPStreamer: @unchecked Sendable {
                     "-bufsize", "\(bufsizeKbps)k",
                     "-preset", "veryfast",
                     "-tune", "zerolatency",
-                    "-x264-params", "nal-hrd=cbr:force-cfr=1:rc-lookahead=0:sync-lookahead=0:sliced-threads=1"
+                    // fps= tells x264's rate control the real frame rate; with the millisecond timebase it
+                    // would otherwise budget CBR for 1000 fps and collapse to about 100 kbps on static scenes.
+                    "-x264-params", "nal-hrd=cbr:rc-lookahead=0:sync-lookahead=0:sliced-threads=1:fps=\(fps)"
                 ])
             }
         }

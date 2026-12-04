@@ -150,6 +150,8 @@ final class LiveSendQueueTests: XCTestCase {
                                                        encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/k"])
         XCTAssertFalse(single.contains("-r"))
         XCTAssertEqual(single[single.firstIndex(of: "-fps_mode")! + 1], "vfr")
+        XCTAssertEqual(single[single.firstIndex(of: "-enc_time_base:v")! + 1], "1/1000")
+        XCTAssertTrue(single.contains { $0.hasPrefix("settb=1/1000,") })
         let buffer = RTMPStreamer.sendBufferBytes(preset: .p1080_30, latencyMode: .ultraLow)
         XCTAssertEqual(single[single.firstIndex(of: "-send_buffer_size")! + 1], "\(buffer)")
         XCTAssertLessThan(buffer, 512 * 1024, "A 4 MB autotuned buffer would hide seconds of delay")
