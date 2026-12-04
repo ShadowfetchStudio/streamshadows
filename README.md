@@ -22,7 +22,7 @@ Use a trusted FFmpeg executable. During a broadcast, local tools able to inspect
 
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
 
-In a 720p30 test on an M6 Mac mini, a VideoToolbox stream facing sustained encoder backpressure delivered picture changes to a local decoder in 256 ms, down from 582 ms in 2.0. The software encoder measured 194 ms, down from 494 ms. On a healthy path the improvement was much smaller. [Measurements and workload](docs/QA.md) · [YouTube setup and troubleshooting](docs/YOUTUBE.md)
+On an M6 Mac mini, three paired 720p30 tests measured how quickly a picture change reached a local decoder while the encoder input was throttled. VideoToolbox latency fell from **574 to 261 ms (54.5%)** and software H.264 fell from **534 to 197 ms (63.1%)**. In the unthrottled controls, VideoToolbox measured 191 ms in 2.0 and 225 ms in 2.1, while software H.264 measured 87 and 92 ms. [Measurements and workload](docs/QA.md) · [YouTube setup and troubleshooting](docs/YOUTUBE.md)
 
 ## Capturing a game
 

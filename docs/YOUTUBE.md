@@ -15,6 +15,10 @@ With recording and streaming stopped, open **Output → Local latency check** an
 
 ![The Output inspector with the local latency check in the native Mac studio](images/studio-output.png)
 
+## Read the studio during a broadcast
+
+The live strip reports recent encoded output when FFmpeg provides a byte counter. Its graph compares that output with the target video bitrate. When a running total is the only rate available, the label reads **Average bitrate**. Recent frame cadence and input drops help distinguish an encoder that is falling behind from a lost capture source. Click the health indicator for the relevant source, output or destination settings. For a multistream, check each platform’s dashboard to see what it received.
+
 ## If the picture falls behind
 
 | What you see | What to check |

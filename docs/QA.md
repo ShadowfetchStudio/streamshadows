@@ -4,35 +4,39 @@
 
 On the Apple Silicon Mac, a paced reader accepted 15 frames per second from the 720p30 publisher's video FIFO. The compositor and audio mixer continued at their normal rates. A real FFmpeg encoder sent H.264 and stereo AAC over loopback RTMP. A second FFmpeg process decoded the video and reported each black-to-white or white-to-black transition. Timestamps use a monotonic clock.
 
-Each run measured eight changes 1.217 seconds apart under pressure, released the reader while the same stream remained connected, waited one second, then measured four more changes 617 ms apart. An independent 720p30 control measured eight changes without a relay. Three runs of the same benchmark compared source revision `ccf8075` with that revision plus the latest-frame queue change, keeping the remaining publisher code identical. Each table cell shows the median of the three run medians.
+Each pressure trial measured eight changes 1.217 seconds apart, released the reader while the same stream remained connected, waited one second, then measured four more changes 617 ms apart. Each trial also ran an independent unthrottled 720p30 stream with eight changes. Three alternating pairs compared unmodified 2.0.0 production source at `ccf8075` with the integrated 2.1.0 publisher, including its latest-frame queue, timestamped PCM and video timestamps assigned at input. Both used the same fixture. Each summary cell shows the median of the three run medians.
 
-| Local software H.264 workload | 2.0.0 | Queue change |
+| Local software H.264 workload | 2.0.0 | 2.1.0 |
 | --- | ---: | ---: |
-| Reader limited to 15 fps | 493.79 ms | 193.81 ms |
-| Same stream after restoring full read speed | 153.90 ms | 146.03 ms |
-| Independent run without the relay | 85.37 ms | 83.80 ms |
+| Reader limited to 15 fps | 534.45 ms | 197.03 ms |
+| Same stream after restoring full read speed | 201.97 ms | 165.63 ms |
+| Independent run without the relay | 87.39 ms | 91.55 ms |
 
-Under pressure the median decreased **60.7%**. All 24 transitions per version arrived. The highest individual delay was 559.05 ms before and 416.98 ms after. The baseline dropped 148 incoming pictures in each measured pressure phase. The candidate dropped 148, 149 and 152 respectively. Both produced zero additional drops during the recovery phases. Frame replacement changes the age of the picture waiting for the encoder. The steady control showed a 1.8% change. These figures measure local delivery using synthetic video. The [YouTube workflow](YOUTUBE.md) describes measuring playback on a viewer's device.
+Under pressure, the median decreased **63.1%**. The three pairs measured 534.45 to 197.03 ms, 569.85 to 186.56 ms, 493.32 to 206.59 ms. All 24 loaded transitions per version arrived. The slowest individual change was 600.48 ms before and 224.98 ms after. Loaded input drop counts were 148/148/148 for 2.0.0 and 149/149/148 for 2.1.0. During recovery they were 0/0/0 and 0/0/0, respectively. These figures measure local delivery using synthetic video. The [YouTube workflow](YOUTUBE.md) describes measuring playback on a viewer's device.
 
 ### Native Apple hardware encoder
 
-A signed native XCTest host ran three alternating baseline/candidate pairs on the connected Apple Silicon Mac using VideoToolbox H.264, the standard constant-bitrate settings and the same Python relay embedded in both signed test bundles. Each pair compared the unmodified `ccf8075` production source with the integrated candidate. Each pressure trial observed eight decoded changes and each recovery phase observed four.
+A signed native XCTest host ran three alternating baseline/candidate pairs on the connected Apple Silicon Mac. Both signed test bundles contained the same Python relay. Each trial used VideoToolbox H.264 with the standard constant-bitrate settings. The candidate used the publisher source at `f53b6d7`, including timestamped live audio and video timestamps assigned at input.
 
-| Trial | 2.0.0 under pressure | Candidate under pressure | 2.0.0 after recovery | Candidate after recovery |
-| --- | ---: | ---: | ---: | ---: |
-| 1 | 617.80 ms | 268.11 ms | 221.39 ms | 193.74 ms |
-| 2 | 582.03 ms | 256.16 ms | 192.95 ms | 186.59 ms |
-| 3 | 541.24 ms | 246.76 ms | 193.14 ms | 164.32 ms |
-| Median of trial medians | **582.03 ms** | **256.16 ms** | **193.14 ms** | **186.59 ms** |
+| Trial | 2.0.0 under pressure | 2.1.0 under pressure | 2.0.0 after recovery | 2.1.0 after recovery | 2.0.0 steady | 2.1.0 steady |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 574.45 ms | 252.93 ms | 204.43 ms | 237.82 ms | 188.64 ms | 221.21 ms |
+| 2 | 579.73 ms | 261.11 ms | 209.06 ms | 200.24 ms | 288.44 ms | 225.37 ms |
+| 3 | 568.44 ms | 272.54 ms | 232.84 ms | 211.30 ms | 191.44 ms | 248.58 ms |
+| Median of trial medians | **574.45 ms** | **261.11 ms** | **209.06 ms** | **211.30 ms** | **191.44 ms** | **225.37 ms** |
 
-Hardware capture-to-decoded latency decreased **56.0% under the controlled bottleneck**. The slowest individual loaded change was 667.97 ms on 2.0.0 and 281.72 ms on the candidate. Loaded input drops were 148/148/147 on 2.0.0 and 148/149/149 on the candidate. All six recovery phases recorded zero further input drops. All three candidate trials passed the regression guard. The older publisher exceeded its 250 ms budget for the extra delay under load in all three runs. Source footage, encoding and receiving stayed on the Mac.
+Hardware capture-to-decoded latency decreased **54.5% under the controlled bottleneck**. The slowest individual loaded change was 602.36 ms on 2.0.0 and 303.84 ms on 2.1.0. Loaded input drops were 147/149/146 on 2.0.0 and 149/148/149 on 2.1.0. Both versions recorded zero additional drops in all recovery phases. The unthrottled hardware median increased by 33.93 ms. Each version delivered all 24 loaded pulses, 12 recovery pulses and 24 steady pulses. Source footage, encoding and receiving stayed on the Mac.
 
 Run these commands on an Apple Silicon Mac with Python 3, FFmpeg and FFprobe. VideoToolbox tests require access to the native encoder.
 
 ```sh
 STREAMSHADOWS_STRESS=1 swift test -c release --filter testSoftwareDecoded
-STREAMSHADOWS_STRESS=1 swift test -c release --filter testHardwareDecodedLatencyUnderBackpressureAndRecovery
+STREAMSHADOWS_STRESS=1 swift test -c release --filter 'testHardwareDecodedLatencyUnderBackpressureAndRecovery|testDecodedLoopbackLatency'
 ```
+
+A separate test, `PublisherIntegrationTests/testSoftwareMultistreamRecoversAfterReceiverDisconnects`, verifies audio synchronization after an encoder stall. It interrupts one synthetic RTMP receiver, suspends the publisher for 1.8 seconds, resumes it and emits a simultaneous white flash and 1 kHz tone. Before timestamping live PCM, one run dropped 63 audio callbacks and ended with track-length differences of 1.708 seconds on the continuously connected receiver and 1.749 seconds on the recovered receiver. With timestamped PCM, two runs placed the decoded flash and tone 38.6 ms and 72.0 ms apart on the healthy feed, within the 250 ms regression budget. Track lengths and flash-to-tone offsets measure different properties.
+
+`PublisherIntegrationTests/testSoftwareMultistreamRecoversWhenReceiverStartsLate` adds a video filter running at 90% of real time while the second RTMP receiver joins the live stream. Both receivers decode a flash and tone. With the audio fix alone, their marker offsets were 545 ms and 539 ms. Assigning video timestamps before the filter reduced them to 45 ms and 39 ms.
 
 The test-only relay ships in `Tests/Fixtures/pace-video-input.py`. To reproduce the prior source measurement, use a separate checkout of `ccf8075`, copy that fixture and the latency test methods from the candidate (including the shared `verifyDecodedLoopbackLatency` implementation), and build in release mode. The new regression guard can fail against the old publisher after printing the observed timings. For a hardware comparison, run on the same unlocked Mac with the same FFmpeg binary and no other encoder job. Use the same workload and report per-run medians, input drops and recovery.
 
