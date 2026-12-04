@@ -51,164 +51,48 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
-    @Published public var pipPosition: PiPPosition = .bottomRight {
-        didSet {
-            savePreferences()
-            updateCompositorConfig()
-        }
-    }
-
-    @Published public var pipSize: PiPSize = .medium {
-        didSet {
-            savePreferences()
-            updateCompositorConfig()
-        }
-    }
-
-    @Published public var pipShape: PiPShape = .rounded {
-        didSet {
-            savePreferences()
-            updateCompositorConfig()
-        }
-    }
-
-    @Published public var mirrorCamera: Bool = true {
-        didSet {
-            savePreferences()
-            updateCompositorConfig()
-        }
-    }
-
-    @Published public var excludeSelfFromCapture: Bool = true {
-        didSet {
-            savePreferences()
-            Task { await reconfigureScreenCapture() }
-        }
-    }
+    @Published public var pipPosition: PiPPosition = .bottomRight { didSet { savePreferences(); updateCompositorConfig() } }
+    @Published public var pipSize: PiPSize = .medium { didSet { savePreferences(); updateCompositorConfig() } }
+    @Published public var pipShape: PiPShape = .rounded { didSet { savePreferences(); updateCompositorConfig() } }
+    @Published public var mirrorCamera: Bool = true { didSet { savePreferences(); updateCompositorConfig() } }
+    @Published public var excludeSelfFromCapture: Bool = true { didSet { savePreferences(); Task { await reconfigureScreenCapture() } } }
 
     // MARK: - Audio Mixer
-    @Published public var systemAudioEnabled: Bool = true {
-        didSet {
-            savePreferences()
-            pushAudioMixerSettings()
-        }
-    }
-    @Published public var systemAudioMuted: Bool = false {
-        didSet { pushAudioMixerSettings() }
-    }
-    @Published public var systemAudioVolume: Float = 1.0 {
-        didSet {
-            savePreferences()
-            pushAudioMixerSettings()
-        }
-    }
-
-    @Published public var micAudioEnabled: Bool = true {
-        didSet {
-            savePreferences()
-            pushAudioMixerSettings()
-            reconfigureMicCapture()
-        }
-    }
-    @Published public var micAudioMuted: Bool = false {
-        didSet { pushAudioMixerSettings() }
-    }
-    @Published public var micAudioVolume: Float = 1.0 {
-        didSet {
-            savePreferences()
-            pushAudioMixerSettings()
-        }
-    }
-    @Published public var micNoiseGateThreshold: Float = 0.0 {
-        didSet {
-            savePreferences()
-            pushAudioMixerSettings()
-        }
-    }
-    @Published public var micDelayMs: Int = 0 {
-        didSet {
-            savePreferences()
-            pushAudioMixerSettings()
-        }
-    }
-    @Published public var audioDuckingAmount: Float = 0.0 {
-        didSet {
-            savePreferences()
-            pushAudioMixerSettings()
-        }
-    }
-    @Published public var micMonitoringEnabled: Bool = false {
-        didSet { pushAudioMixerSettings() }
-    }
+    @Published public var systemAudioEnabled: Bool = true { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var systemAudioMuted: Bool = false { didSet { pushAudioMixerSettings() } }
+    @Published public var systemAudioVolume: Float = 1.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var micAudioEnabled: Bool = true { didSet { savePreferences(); pushAudioMixerSettings(); reconfigureMicCapture() } }
+    @Published public var micAudioMuted: Bool = false { didSet { pushAudioMixerSettings() } }
+    @Published public var micAudioVolume: Float = 1.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var micNoiseGateThreshold: Float = 0.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var micDelayMs: Int = 0 { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var audioDuckingAmount: Float = 0.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var micMonitoringEnabled: Bool = false { didSet { pushAudioMixerSettings() } }
 
     // MARK: - Scene Presets
     @Published public var scenes: [ScenePreset] = ScenePreset.defaults
     @Published public var activeSceneID: String?
-
-    @Published public var masterMuted: Bool = false {
-        didSet { pushAudioMixerSettings() }
-    }
-    @Published public var masterVolume: Float = 1.0 {
-        didSet {
-            savePreferences()
-            pushAudioMixerSettings()
-        }
-    }
-
+    @Published public var masterMuted: Bool = false { didSet { pushAudioMixerSettings() } }
+    @Published public var masterVolume: Float = 1.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
     let meterDisplay = DisplayValue(AudioLevels())
 
-    // MARK: - Destinations
+    // MARK: - Destinations & Output
     @Published public var destinations: [StreamDestinationConfig] = []
-
-    // MARK: - Output & Engine
-    @Published public var qualityPreset: VideoQualityPreset = .p1080_30 {
-        didSet {
-            savePreferences()
-            updateCompositorConfig()
-            Task { await reconfigureScreenCapture() }
-        }
-    }
-
-    @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox {
-        didSet { savePreferences() }
-    }
-
-    @Published public var latencyMode: StreamLatencyMode = .ultraLow {
-        didSet { savePreferences() }
-    }
-
+    @Published public var qualityPreset: VideoQualityPreset = .p1080_30 { didSet { savePreferences(); updateCompositorConfig(); Task { await reconfigureScreenCapture() } } }
+    @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox { didSet { savePreferences() } }
+    @Published public var latencyMode: StreamLatencyMode = .ultraLow { didSet { savePreferences() } }
     @Published public var isFocusPreview: Bool = false
-
-    @Published public var autoReconnectEnabled: Bool = true {
-        didSet { savePreferences() }
-    }
-
-    @Published public var customFFmpegPath: String = "" {
-        didSet {
-            savePreferences()
-            refreshFFmpegDetection()
-        }
-    }
-
+    @Published public var autoReconnectEnabled: Bool = true { didSet { savePreferences() } }
+    @Published public var customFFmpegPath: String = "" { didSet { savePreferences(); refreshFFmpegDetection() } }
     @Published public var detectedFFmpegPath: String?
 
     // MARK: - Recording Settings & State
-    @Published public var recordingFormat: RecordingFormat = .mp4 {
-        didSet { savePreferences() }
-    }
-    @Published public var highQualityRecording = false {
-        didSet { savePreferences() }
-    }
-    @Published public var recordingDirectoryPath: String = LocalRecorder.defaultRecordingsDirectory().path {
-        didSet { savePreferences() }
-    }
+    @Published public var recordingFormat: RecordingFormat = .mp4 { didSet { savePreferences() } }
+    @Published public var highQualityRecording = false { didSet { savePreferences() } }
+    @Published public var recordingDirectoryPath: String = LocalRecorder.defaultRecordingsDirectory().path { didSet { savePreferences() } }
     /// When enabled (default), clicking Record prompts with a native Save dialog to pick exact location & filename.
-    @Published public var askRecordingLocationOnRecord: Bool = true {
-        didSet { savePreferences() }
-    }
-    @Published public var recordingCountdownEnabled: Bool = false {
-        didSet { savePreferences() }
-    }
+    @Published public var askRecordingLocationOnRecord: Bool = true { didSet { savePreferences() } }
+    @Published public var recordingCountdownEnabled: Bool = false { didSet { savePreferences() } }
     @Published public var recordingState: RecordingState = .idle
     @Published public var recordingElapsedText: String = "00:00:00"
     @Published public var recordingFileSizeText: String = ""
@@ -216,6 +100,9 @@ public final class StreamViewModel: ObservableObject {
 
     // MARK: - Live State
     @Published public var streamState: StreamState = .idle
+    @Published public var isPreviewManuallyPaused = false {
+        didSet { updateCompositorConfig() }
+    }
     let previewDisplay = DisplayValue<CGImage?>(nil)
     @Published public private(set) var failedDestinations: Set<StreamingPlatform> = []
     @Published public var telemetry = StreamTelemetry()
@@ -258,7 +145,8 @@ public final class StreamViewModel: ObservableObject {
     private var restoringPreferences = true
     private var pendingKeyWrites: Set<StreamingPlatform> = []
     private var isBootstrapped = false
-    private var isPreviewWindowHidden = true
+    private var isPreviewWindowHidden = false
+    private var lastSavedScenes: [ScenePreset]?
     private var isRequestingMicPermission = false
     private var hasAutoPromptedMic = false
     private var isRequestingCameraPermission = false
@@ -417,6 +305,20 @@ public final class StreamViewModel: ObservableObject {
         compositor.start()
         audioMixer.start()
         await reconfigureCaptureSources()
+    }
+
+    public var activeSourceSummary: String {
+        if sourceMode == .cameraOnly {
+            return cameras.first(where: { $0.id == selectedCameraID })?.name ?? "Camera"
+        }
+        if screenTargetMode == .window {
+            return selectedWindow?.pickerLabel ?? "Window"
+        }
+        return displays.first(where: { $0.id == selectedDisplayID })?.name ?? "Display"
+    }
+
+    public func togglePreviewPaused() {
+        isPreviewManuallyPaused.toggle()
     }
 
     func setPreviewWindowVisible(_ visible: Bool) {
@@ -731,6 +633,7 @@ public final class StreamViewModel: ObservableObject {
         captured.hasScreenFrame = false
         captured.window = nil
         captured.displayID = nil
+        previewDisplay.value = nil
         Task { await reconfigureScreenCapture(forceRestart: true) }
     }
 
@@ -1540,7 +1443,7 @@ public final class StreamViewModel: ObservableObject {
         cfg.height = qualityPreset.height
         cfg.fps = qualityPreset.fps
         cfg.isStreaming = isPipelineProducingFrames
-        cfg.isPreviewPaused = isPreviewWindowHidden
+        cfg.isPreviewPaused = isPreviewWindowHidden || isPreviewManuallyPaused
         compositor.updateConfig(cfg)
     }
 
@@ -1635,81 +1538,53 @@ public final class StreamViewModel: ObservableObject {
         return min(maximum, max(0, value))
     }
 
+    private func loadRaw<T: RawRepresentable>(_ key: String, into target: inout T) where T.RawValue == String {
+        if let raw = defaults.string(forKey: key), let value = T(rawValue: raw) { target = value }
+    }
+
+    private func loadBool(_ key: String, into target: inout Bool) {
+        if defaults.object(forKey: key) != nil { target = defaults.bool(forKey: key) }
+    }
+
     private func loadPreferences() {
-        if let raw = defaults.string(forKey: "sourceMode"), let mode = StreamSourceMode(rawValue: raw) {
-            sourceMode = mode
-        }
-        if let raw = defaults.string(forKey: "screenTargetMode"), let target = ScreenCaptureTargetMode(rawValue: raw) {
-            screenTargetMode = target
-        }
-        if let raw = defaults.string(forKey: "pipPosition"), let pos = PiPPosition(rawValue: raw) {
-            pipPosition = pos
-        }
-        if let raw = defaults.string(forKey: "pipSize"), let sz = PiPSize(rawValue: raw) {
-            pipSize = sz
-        }
-        if let raw = defaults.string(forKey: "pipShape"), let shape = PiPShape(rawValue: raw) {
-            pipShape = shape
-        }
-        if defaults.object(forKey: "mirrorCamera") != nil {
-            mirrorCamera = defaults.bool(forKey: "mirrorCamera")
-        }
-        if defaults.object(forKey: "excludeSelfFromCapture") != nil {
-            excludeSelfFromCapture = defaults.bool(forKey: "excludeSelfFromCapture")
-        }
-        if defaults.object(forKey: "systemAudioEnabled") != nil {
-            systemAudioEnabled = defaults.bool(forKey: "systemAudioEnabled")
-        }
+        loadRaw("sourceMode", into: &sourceMode)
+        loadRaw("screenTargetMode", into: &screenTargetMode)
+        loadRaw("pipPosition", into: &pipPosition)
+        loadRaw("pipSize", into: &pipSize)
+        loadRaw("pipShape", into: &pipShape)
+        loadBool("mirrorCamera", into: &mirrorCamera)
+        loadBool("excludeSelfFromCapture", into: &excludeSelfFromCapture)
+        loadBool("systemAudioEnabled", into: &systemAudioEnabled)
         systemAudioVolume = Float(mixerPreference("systemAudioVolume", maximum: 1.5, fallback: 1))
-        if defaults.object(forKey: "micAudioEnabled") != nil {
-            micAudioEnabled = defaults.bool(forKey: "micAudioEnabled")
-        }
+        loadBool("micAudioEnabled", into: &micAudioEnabled)
         micAudioVolume = Float(mixerPreference("micAudioVolume", maximum: 2, fallback: 1))
         micNoiseGateThreshold = Float(mixerPreference("micNoiseGateThreshold", maximum: 0.15, fallback: 0))
         micDelayMs = Int(mixerPreference("micDelayMs", maximum: 300, fallback: 0))
         audioDuckingAmount = Float(mixerPreference("audioDuckingAmount", maximum: 0.70, fallback: 0))
         masterVolume = Float(mixerPreference("masterVolume", maximum: 1.5, fallback: 1))
         if let sceneData = defaults.data(forKey: "scenePresets"),
-           let decoded = try? JSONDecoder().decode([ScenePreset].self, from: sceneData),
-           !decoded.isEmpty {
+           let decoded = try? JSONDecoder().decode([ScenePreset].self, from: sceneData), !decoded.isEmpty {
             scenes = decoded
         }
-        if let raw = defaults.string(forKey: "qualityPreset"), let preset = VideoQualityPreset(rawValue: raw) {
-            qualityPreset = preset
-        }
-        if let raw = defaults.string(forKey: "encoderPreference"), let enc = VideoEncoderPreference(rawValue: raw) {
-            encoderPreference = enc
-        }
-        if let raw = defaults.string(forKey: "streamLatencyMode"), let mode = StreamLatencyMode(rawValue: raw) {
-            latencyMode = mode
-        }
-        if defaults.object(forKey: "autoReconnectEnabled") != nil {
-            autoReconnectEnabled = defaults.bool(forKey: "autoReconnectEnabled")
-        }
+        loadRaw("qualityPreset", into: &qualityPreset)
+        loadRaw("encoderPreference", into: &encoderPreference)
+        loadRaw("streamLatencyMode", into: &latencyMode)
+        loadBool("autoReconnectEnabled", into: &autoReconnectEnabled)
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
         highQualityRecording = defaults.bool(forKey: "highQualityRecording")
-        if let raw = defaults.string(forKey: "recordingFormat"), let fmt = RecordingFormat(rawValue: raw) {
-            recordingFormat = fmt
-        }
+        loadRaw("recordingFormat", into: &recordingFormat)
         if let savedDir = defaults.string(forKey: "recordingDirectoryPath"), !savedDir.isEmpty {
             recordingDirectoryPath = savedDir
         }
-        if defaults.object(forKey: "askRecordingLocationOnRecord") != nil {
-            askRecordingLocationOnRecord = defaults.bool(forKey: "askRecordingLocationOnRecord")
-        }
-        if defaults.object(forKey: "recordingCountdownEnabled") != nil {
-            recordingCountdownEnabled = defaults.bool(forKey: "recordingCountdownEnabled")
-        }
+        loadBool("askRecordingLocationOnRecord", into: &askRecordingLocationOnRecord)
+        loadBool("recordingCountdownEnabled", into: &recordingCountdownEnabled)
 
         destinations = StreamingPlatform.allCases.map { platform in
-            let enabled = defaults.bool(forKey: "dest_enabled_\(platform.rawValue)")
-            let url = defaults.string(forKey: "dest_url_\(platform.rawValue)") ?? platform.defaultIngestURL
-            let key = keychain.loadStreamKey(for: platform)
-            return StreamDestinationConfig(
+            StreamDestinationConfig(
                 platform: platform,
-                isEnabled: enabled,
-                ingestURL: url,
-                streamKey: key
+                isEnabled: defaults.bool(forKey: "dest_enabled_\(platform.rawValue)"),
+                ingestURL: defaults.string(forKey: "dest_url_\(platform.rawValue)") ?? platform.defaultIngestURL,
+                streamKey: keychain.loadStreamKey(for: platform)
             )
         }
     }
@@ -1731,8 +1606,9 @@ public final class StreamViewModel: ObservableObject {
         defaults.set(micDelayMs, forKey: "micDelayMs")
         defaults.set(audioDuckingAmount, forKey: "audioDuckingAmount")
         defaults.set(masterVolume, forKey: "masterVolume")
-        if let sceneData = try? JSONEncoder().encode(scenes) {
+        if lastSavedScenes != scenes, let sceneData = try? JSONEncoder().encode(scenes) {
             defaults.set(sceneData, forKey: "scenePresets")
+            lastSavedScenes = scenes
         }
         defaults.set(qualityPreset.rawValue, forKey: "qualityPreset")
         defaults.set(encoderPreference.rawValue, forKey: "encoderPreference")

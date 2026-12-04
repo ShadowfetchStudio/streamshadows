@@ -335,8 +335,10 @@ public final class FrameCompositor: @unchecked Sendable {
         }
         guard needsPreview || (shouldEmitStreamFrame && onEncodedVideoFrame != nil) else { return }
 
-        let canvasWidth = cfg.width
-        let canvasHeight = cfg.height
+        let previewOnly = !shouldEmitStreamFrame && needsPreview
+        let previewScale = min(1.0, 960.0 / CGFloat(cfg.width))
+        let canvasWidth = previewOnly ? Int((CGFloat(cfg.width) * previewScale).rounded()) : cfg.width
+        let canvasHeight = previewOnly ? Int((CGFloat(cfg.height) * previewScale).rounded()) : cfg.height
         let canvasRect = CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight)
 
         // Direct BGRA fast path: when capturing a 1:1 full-screen BGRA frame with no PiP or crop,
@@ -370,30 +372,23 @@ public final class FrameCompositor: @unchecked Sendable {
         switch cfg.mode {
         case .screenOnly:
             if let screenImage {
-                let screenImg = Self.aspectFitImage(screenImage, into: canvasRect)
-                composite = screenImg.composited(over: composite)
+                composite = Self.fittedImage(screenImage, into: canvasRect, fill: false).composited(over: composite)
             }
 
         case .cameraOnly:
             if let cameraBuf {
                 var camImg = CIImage(cvPixelBuffer: cameraBuf)
-                if cfg.mirrorCamera {
-                    camImg = Self.mirrorHorizontally(camImg)
-                }
-                let fitted = Self.aspectFillImage(camImg, into: canvasRect)
-                composite = fitted.composited(over: composite)
+                if cfg.mirrorCamera { camImg = Self.mirrorHorizontally(camImg) }
+                composite = Self.fittedImage(camImg, into: canvasRect, fill: true).composited(over: composite)
             }
 
         case .screenWithCameraPiP:
             if let screenImage {
-                let screenImg = Self.aspectFitImage(screenImage, into: canvasRect)
-                composite = screenImg.composited(over: composite)
+                composite = Self.fittedImage(screenImage, into: canvasRect, fill: false).composited(over: composite)
             }
             if let cameraBuf {
                 var camImg = CIImage(cvPixelBuffer: cameraBuf)
-                if cfg.mirrorCamera {
-                    camImg = Self.mirrorHorizontally(camImg)
-                }
+                if cfg.mirrorCamera { camImg = Self.mirrorHorizontally(camImg) }
                 let pipRect = Self.pipFrame(
                     canvasWidth: CGFloat(canvasWidth),
                     canvasHeight: CGFloat(canvasHeight),
@@ -401,7 +396,7 @@ public final class FrameCompositor: @unchecked Sendable {
                     size: cfg.pipSize,
                     shape: cfg.pipShape
                 )
-                let pipImg = Self.aspectFillImage(camImg, into: pipRect)
+                let pipImg = Self.fittedImage(camImg, into: pipRect, fill: true)
                 let key = PiPMaskKey(width: canvasWidth, height: canvasHeight,
                                      position: cfg.pipPosition, size: cfg.pipSize, shape: cfg.pipShape)
                 composite = compositePiP(pipImg, in: pipRect, shape: cfg.pipShape, key: key, over: composite)
@@ -427,8 +422,7 @@ public final class FrameCompositor: @unchecked Sendable {
         }
 
         if needsPreview, let onPreviewFrame {
-            let previewScale = min(1.0, 960.0 / CGFloat(canvasWidth))
-            let previewImage = previewScale < 1.0
+            let previewImage = (!previewOnly && previewScale < 1.0)
                 ? finalImage.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale))
                 : finalImage
             if let cgImage = ciContext.createCGImage(previewImage, from: previewImage.extent) {
@@ -581,28 +575,13 @@ public final class FrameCompositor: @unchecked Sendable {
         return image.transformed(by: transform)
     }
 
-    private static func aspectFitImage(_ image: CIImage, into target: CGRect) -> CIImage {
+    private static func fittedImage(_ image: CIImage, into target: CGRect, fill: Bool) -> CIImage {
         let src = image.extent
         guard src.width > 0, src.height > 0 else { return image }
-        let scale = min(target.width / src.width, target.height / src.height)
-        let scaledWidth = src.width * scale
-        let scaledHeight = src.height * scale
-        let tx = target.origin.x + (target.width - scaledWidth) / 2.0 - src.origin.x * scale
-        let ty = target.origin.y + (target.height - scaledHeight) / 2.0 - src.origin.y * scale
-        return image
-            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .transformed(by: CGAffineTransform(translationX: tx, y: ty))
-            .cropped(to: target)
-    }
-
-    private static func aspectFillImage(_ image: CIImage, into target: CGRect) -> CIImage {
-        let src = image.extent
-        guard src.width > 0, src.height > 0 else { return image }
-        let scale = max(target.width / src.width, target.height / src.height)
-        let scaledWidth = src.width * scale
-        let scaledHeight = src.height * scale
-        let tx = target.origin.x + (target.width - scaledWidth) / 2.0 - src.origin.x * scale
-        let ty = target.origin.y + (target.height - scaledHeight) / 2.0 - src.origin.y * scale
+        let sx = target.width / src.width, sy = target.height / src.height
+        let scale = fill ? max(sx, sy) : min(sx, sy)
+        let tx = target.origin.x + (target.width - src.width * scale) / 2.0 - src.origin.x * scale
+        let ty = target.origin.y + (target.height - src.height * scale) / 2.0 - src.origin.y * scale
         return image
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             .transformed(by: CGAffineTransform(translationX: tx, y: ty))

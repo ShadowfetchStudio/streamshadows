@@ -1,6 +1,7 @@
 import Foundation
 import CoreMedia
 import AVFoundation
+import Accelerate
 
 public struct AudioMixerSettings: Sendable {
     public var systemAudioEnabled: Bool = true
@@ -280,14 +281,7 @@ public final class AudioMixer: @unchecked Sendable {
         defer { lock.unlock() }
         guard revision == systemInputRevision else { return }
         let stereo = systemResampler.convert(input.samples, from: input.rate)
-        let effectiveGain = settings.systemAudioVolume
-        var peak: Float = 0
-        for sample in stereo {
-            let v = abs(sample * effectiveGain)
-            if v > peak { peak = v }
-        }
-        currentSystemPeak = max(peak, currentSystemPeak * 0.7)
-
+        currentSystemPeak = max(Self.peakMagnitude(stereo) * abs(settings.systemAudioVolume), currentSystemPeak * 0.7)
         systemBuffer.push(stereo)
     }
 
@@ -298,15 +292,15 @@ public final class AudioMixer: @unchecked Sendable {
         defer { lock.unlock() }
         guard revision == micInputRevision else { return }
         let stereo = micResampler.convert(input.samples, from: input.rate)
-        let effectiveGain = settings.micAudioVolume
-        var peak: Float = 0
-        for sample in stereo {
-            let v = abs(sample * effectiveGain)
-            if v > peak { peak = v }
-        }
-        currentMicPeak = max(peak, currentMicPeak * 0.7)
-
+        currentMicPeak = max(Self.peakMagnitude(stereo) * abs(settings.micAudioVolume), currentMicPeak * 0.7)
         micBuffer.push(stereo)
+    }
+
+    private static func peakMagnitude(_ samples: [Float]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var peak: Float = 0
+        vDSP_maxmgv(samples, 1, &peak, vDSP_Length(samples.count))
+        return peak.isFinite ? peak : 0
     }
 
     private func mixTick() {
@@ -465,11 +459,7 @@ public final class AudioMixer: @unchecked Sendable {
             currentGain = 1.0
             return 1.0
         }
-        var micPeak: Float = 0
-        for sample in micSamples {
-            let v = abs(sample * micGain)
-            if v > micPeak { micPeak = v }
-        }
+        let micPeak = peakMagnitude(micSamples) * abs(micGain)
         let target: Float = micPeak >= 0.025 ? (1.0 - clampedAmount) : 1.0
         // Fast attack (~40ms) when speaking, smooth release (~450ms) when silent
         let alpha: Float = target < currentGain ? 0.45 : 0.06
@@ -481,25 +471,18 @@ public final class AudioMixer: @unchecked Sendable {
     }
 
     public static func applyNoiseGate(_ samples: [Float], threshold: Float, currentGain: inout Float) -> [Float] {
-        guard threshold > 0 else { return samples }
-        var peak: Float = 0
-        for s in samples {
-            let v = abs(s)
-            if v > peak { peak = v }
-        }
-        let targetGain: Float = peak >= threshold ? 1.0 : 0.0
+        guard threshold > 0, !samples.isEmpty else { return samples }
+        let targetGain: Float = peakMagnitude(samples) >= threshold ? 1.0 : 0.0
         // Fast attack (open immediately), smooth release (~120ms across 20ms chunks)
         let alpha: Float = targetGain > currentGain ? 0.85 : 0.25
-        var out = [Float](repeating: 0, count: samples.count)
-        let startGain = currentGain
+        var startGain = currentGain
         let endGain = currentGain + (targetGain - currentGain) * alpha
         currentGain = endGain
+        if startGain == 1.0 && endGain == 1.0 { return samples }
 
-        let denom = Float(max(1, samples.count - 1))
-        for i in 0..<samples.count {
-            let g = startGain + (endGain - startGain) * (Float(i) / denom)
-            out[i] = samples[i] * g
-        }
+        var out = [Float](repeating: 0, count: samples.count)
+        var step = (endGain - startGain) / Float(max(1, samples.count - 1))
+        vDSP_vrampmul(samples, 1, &startGain, &step, &out, 1, vDSP_Length(samples.count))
         return out
     }
 
@@ -512,18 +495,51 @@ public final class AudioMixer: @unchecked Sendable {
         masterGain: Float
     ) -> (Data, Float) {
         let count = min(systemSamples.count, micSamples.count)
-        var int16Samples = [Int16](repeating: 0, count: count)
-        var peak: Float = 0
+        guard count > 0 else { return (Data(), 0) }
+        let effSys = systemGain * masterGain
+        let effMic = micGain * masterGain
+        var data = Data(count: count * MemoryLayout<Int16>.size)
+        if effSys == 0 && effMic == 0 { return (data, 0) }
 
-        for i in 0..<count {
-            let mixed = (systemSamples[i] * systemGain + micSamples[i] * micGain) * masterGain
-            let limited = softClip(mixed)
-            let absVal = abs(limited)
-            if absVal > peak { peak = absVal }
-            int16Samples[i] = Int16(max(-32768, min(32767, Int32(limited * 32767.0))))
+        var mixed = [Float](unsafeUninitializedCapacity: count) { buf, initialized in
+            let n = vDSP_Length(count)
+            guard let dst = buf.baseAddress else { initialized = 0; return }
+            if effSys != 0 && effMic != 0 {
+                var sGain = effSys, mGain = effMic
+                vDSP_vsmul(systemSamples, 1, &sGain, dst, 1, n)
+                vDSP_vsma(micSamples, 1, &mGain, dst, 1, dst, 1, n)
+            } else if effSys != 0 {
+                var sGain = effSys
+                vDSP_vsmul(systemSamples, 1, &sGain, dst, 1, n)
+            } else {
+                var mGain = effMic
+                vDSP_vsmul(micSamples, 1, &mGain, dst, 1, n)
+            }
+            initialized = count
         }
 
-        let data = int16Samples.withUnsafeBytes { Data($0) }
+        var peak: Float = 0
+        vDSP_maxmgv(mixed, 1, &peak, vDSP_Length(count))
+        if peak.isFinite && peak <= 0.92 {
+            var scale: Float = 32767.0
+            vDSP_vsmul(mixed, 1, &scale, &mixed, 1, vDSP_Length(count))
+            data.withUnsafeMutableBytes { raw in
+                guard let dst = raw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
+                vDSP_vfix16(mixed, 1, dst, 1, vDSP_Length(count))
+            }
+            return (data, peak)
+        }
+
+        peak = 0
+        data.withUnsafeMutableBytes { raw in
+            guard let dst = raw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
+            for i in 0..<count {
+                let limited = softClip(mixed[i])
+                let absVal = abs(limited)
+                if absVal > peak { peak = absVal }
+                dst[i] = Int16(max(-32768, min(32767, Int32(limited * 32767.0))))
+            }
+        }
         return (data, min(peak, 1.0))
     }
 
@@ -646,74 +662,60 @@ public final class AudioMixer: @unchecked Sendable {
               audioBuffers.count >= buffersNeeded,
               audioBuffers.prefix(buffersNeeded).allSatisfy({ numFrames <= Int($0.mDataByteSize) / expectedStride }) else { return nil }
 
-        var stereo = [Float](repeating: 0, count: numFrames * 2)
-
+        let stereo: [Float]
         if isFloat && asbd.mBitsPerChannel == 32 {
-            if isNonInterleaved {
-                guard let leftData = audioBuffers[0].mData?.assumingMemoryBound(to: Float.self) else { return nil }
-                let rightData = audioBuffers.count > 1
-                    ? audioBuffers[1].mData?.assumingMemoryBound(to: Float.self)
-                    : leftData
-                guard let rData = rightData else { return nil }
-                for f in 0..<numFrames {
-                    stereo[f * 2] = leftData[f]
-                    stereo[f * 2 + 1] = rData[f]
-                }
+            if !isNonInterleaved && channelCount == 2,
+               let src = audioBuffers[0].mData?.assumingMemoryBound(to: Float.self) {
+                stereo = Array(UnsafeBufferPointer(start: src, count: numFrames * 2))
             } else {
-                guard let data = audioBuffers[0].mData?.assumingMemoryBound(to: Float.self) else { return nil }
-                for f in 0..<numFrames {
-                    let base = f * channelCount
-                    stereo[f * 2] = data[base]
-                    stereo[f * 2 + 1] = channelCount > 1 ? data[base + 1] : data[base]
-                }
+                guard let decoded = decodePCM(Float.self, buffers: audioBuffers, numFrames: numFrames,
+                                              channels: channelCount, nonInterleaved: isNonInterleaved, convert: { $0 }) else { return nil }
+                stereo = decoded
             }
         } else if isSignedInt && asbd.mBitsPerChannel == 16 {
             let scale: Float = 1.0 / 32_768.0
-            if isNonInterleaved {
-                guard let leftData = audioBuffers[0].mData?.assumingMemoryBound(to: Int16.self) else { return nil }
-                let rightData = audioBuffers.count > 1
-                    ? audioBuffers[1].mData?.assumingMemoryBound(to: Int16.self)
-                    : leftData
-                guard let rData = rightData else { return nil }
-                for f in 0..<numFrames {
-                    stereo[f * 2] = Float(leftData[f]) * scale
-                    stereo[f * 2 + 1] = Float(rData[f]) * scale
-                }
-            } else {
-                guard let data = audioBuffers[0].mData?.assumingMemoryBound(to: Int16.self) else { return nil }
-                for f in 0..<numFrames {
-                    let base = f * channelCount
-                    stereo[f * 2] = Float(data[base]) * scale
-                    stereo[f * 2 + 1] = Float(channelCount > 1 ? data[base + 1] : data[base]) * scale
-                }
-            }
+            guard let decoded = decodePCM(Int16.self, buffers: audioBuffers, numFrames: numFrames,
+                                          channels: channelCount, nonInterleaved: isNonInterleaved, convert: { Float($0) * scale }) else { return nil }
+            stereo = decoded
         } else if isSignedInt && asbd.mBitsPerChannel == 24 && !isNonInterleaved {
             guard let bytes = audioBuffers[0].mData?.assumingMemoryBound(to: UInt8.self) else { return nil }
             stereo = decode24BitSignedInterleaved(bytes, numFrames: numFrames, channels: channelCount)
         } else if isSignedInt && asbd.mBitsPerChannel == 32 {
-            let scale: Float = 1.0 / 2_147_483_648.0 // 2^31
-            if isNonInterleaved {
-                guard let leftData = audioBuffers[0].mData?.assumingMemoryBound(to: Int32.self) else { return nil }
-                let rightData = audioBuffers.count > 1
-                    ? audioBuffers[1].mData?.assumingMemoryBound(to: Int32.self)
-                    : leftData
-                guard let rData = rightData else { return nil }
-                for f in 0..<numFrames {
-                    stereo[f * 2] = Float(leftData[f]) * scale
-                    stereo[f * 2 + 1] = Float(rData[f]) * scale
-                }
-            } else {
-                guard let data = audioBuffers[0].mData?.assumingMemoryBound(to: Int32.self) else { return nil }
-                for f in 0..<numFrames {
-                    let base = f * channelCount
-                    stereo[f * 2] = Float(data[base]) * scale
-                    stereo[f * 2 + 1] = Float(channelCount > 1 ? data[base + 1] : data[base]) * scale
-                }
-            }
+            let scale: Float = 1.0 / 2_147_483_648.0
+            guard let decoded = decodePCM(Int32.self, buffers: audioBuffers, numFrames: numFrames,
+                                          channels: channelCount, nonInterleaved: isNonInterleaved, convert: { Float($0) * scale }) else { return nil }
+            stereo = decoded
         } else {
             return nil
         }
 
         return (stereo, asbd.mSampleRate)
+    }
+
+    private static func decodePCM<T>(
+        _ type: T.Type,
+        buffers: UnsafeMutableAudioBufferListPointer,
+        numFrames: Int,
+        channels: Int,
+        nonInterleaved: Bool,
+        convert: (T) -> Float
+    ) -> [Float]? {
+        var stereo = [Float](repeating: 0, count: numFrames * 2)
+        if nonInterleaved {
+            guard let left = buffers[0].mData?.assumingMemoryBound(to: T.self),
+                  let right = (buffers.count > 1 ? buffers[1].mData : buffers[0].mData)?.assumingMemoryBound(to: T.self) else { return nil }
+            for f in 0..<numFrames {
+                stereo[f * 2] = convert(left[f])
+                stereo[f * 2 + 1] = convert(right[f])
+            }
+        } else {
+            guard let data = buffers[0].mData?.assumingMemoryBound(to: T.self) else { return nil }
+            for f in 0..<numFrames {
+                let base = f * channels
+                stereo[f * 2] = convert(data[base])
+                stereo[f * 2 + 1] = convert(channels > 1 ? data[base + 1] : data[base])
+            }
+        }
+        return stereo
     }
 }

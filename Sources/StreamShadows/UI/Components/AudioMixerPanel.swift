@@ -136,96 +136,49 @@ struct AudioMixerPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label("Microphone processing", systemImage: "waveform.badge.mic")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
+                    .font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if micProcessingActive {
-                    Button("Reset") {
-                        viewModel.resetMicProcessing()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .accessibilityLabel("Reset microphone processing")
+                    Button("Reset", action: viewModel.resetMicProcessing)
+                        .buttonStyle(.borderless).font(.caption)
+                        .accessibilityLabel("Reset microphone processing")
                 }
             }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Noise gate")
-                        .font(.subheadline.weight(.medium))
-                    Spacer()
-                    Text(gateLabel)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { Double(viewModel.micNoiseGateThreshold) },
-                        set: { viewModel.micNoiseGateThreshold = Float($0) }
-                    ),
-                    in: 0...0.15
-                )
-                .accessibilityLabel("Noise gate")
-                .accessibilityValue(gateLabel)
-                Text("Suppress microphone input below this level.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
+            fxSlider(title: "Noise gate", valueLabel: gateLabel, accessibilityLabel: "Noise gate", accessibilityValue: gateLabel,
+                     help: "Suppress microphone input below this level.", range: 0...0.15, step: nil,
+                     binding: Binding(get: { Double(viewModel.micNoiseGateThreshold) }, set: { viewModel.micNoiseGateThreshold = Float($0) }))
             Divider()
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Mic sync delay")
-                        .font(.subheadline.weight(.medium))
-                    Spacer()
-                    Text("\(viewModel.micDelayMs) ms")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { Double(viewModel.micDelayMs) },
-                        set: { viewModel.micDelayMs = Int($0.rounded()) }
-                    ),
-                    in: 0...300,
-                    step: 10
-                )
-                .accessibilityLabel("Microphone sync delay")
-                .accessibilityValue("\(viewModel.micDelayMs) milliseconds")
-                Text("Delay microphone audio to line up with the camera.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
+            fxSlider(title: "Mic sync delay", valueLabel: "\(viewModel.micDelayMs) ms", accessibilityLabel: "Microphone sync delay",
+                     accessibilityValue: "\(viewModel.micDelayMs) milliseconds", help: "Delay microphone audio to line up with the camera.",
+                     range: 0...300, step: 10,
+                     binding: Binding(get: { Double(viewModel.micDelayMs) }, set: { viewModel.micDelayMs = Int($0.rounded()) }))
             Divider()
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Auto audio ducking")
-                        .font(.subheadline.weight(.medium))
-                    Spacer()
-                    Text(duckingLabel)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { Double(viewModel.audioDuckingAmount) },
-                        set: { viewModel.audioDuckingAmount = Float($0) }
-                    ),
-                    in: 0...0.70,
-                    step: 0.05
-                )
-                .accessibilityLabel("Auto audio ducking")
-                .accessibilityValue(duckingLabel)
-                Text("Smoothly lower Desktop Sound while you speak.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            fxSlider(title: "Auto audio ducking", valueLabel: duckingLabel, accessibilityLabel: "Auto audio ducking", accessibilityValue: duckingLabel,
+                     help: "Smoothly lower Desktop Sound while you speak.", range: 0...0.70, step: 0.05,
+                     binding: Binding(get: { Double(viewModel.audioDuckingAmount) }, set: { viewModel.audioDuckingAmount = Float($0) }))
         }
         .padding(16)
         .frame(width: 275)
+    }
+
+    private func fxSlider(
+        title: String, valueLabel: String, accessibilityLabel: String, accessibilityValue: String,
+        help: String, range: ClosedRange<Double>, step: Double?, binding: Binding<Double>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.subheadline.weight(.medium))
+                Spacer()
+                Text(valueLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Group {
+                if let step { Slider(value: binding, in: range, step: step) }
+                else { Slider(value: binding, in: range) }
+            }
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(accessibilityValue)
+            Text(help).font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private func mixerStrip(
@@ -314,6 +267,8 @@ struct AudioMixerPanel: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 32, alignment: .trailing)
+                    .onTapGesture(count: 2) { if isActive { volume.wrappedValue = 1.0 } }
+                    .help("Double-click to reset to 100%")
                     .accessibilityHidden(true)
             }
         }

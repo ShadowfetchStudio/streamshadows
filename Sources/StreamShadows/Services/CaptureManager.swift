@@ -356,21 +356,32 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
             filter = SCContentFilter(display: targetDisplay, excludingWindows: [])
         }
 
+        let config = Self.makeStreamConfiguration(width: width, height: height, fps: fps, isWindow: false)
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try await startCapture(stream, displayID: displayID, window: nil, width: width, height: height,
+                               fps: fps, excludeSelf: excludeSelf)
+    }
+
+    private static func makeStreamConfiguration(width: Int, height: Int, fps: Int, isWindow: Bool) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
+        if isWindow {
+            config.scalesToFit = true
+            config.preservesAspectRatio = true
+            config.ignoreShadowsSingleWindow = true
+        }
         config.width = width
         config.height = height
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = true
-        config.queueDepth = 3
+        // Use 6 buffers so ScreenCaptureKit's IOSurface pool never starves while the compositor
+        // retains the latest surface and Metal renders asynchronously.
+        config.queueDepth = 6
         config.capturesAudio = true
         config.excludesCurrentProcessAudio = true
         config.sampleRate = 48_000
         config.channelCount = 2
-
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try await startCapture(stream, displayID: displayID, window: nil, width: width, height: height,
-                               fps: fps, excludeSelf: excludeSelf)
+        return config
     }
 
     /// Captures a single application window via ScreenCaptureKit.
@@ -405,21 +416,7 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         }
 
         let filter = SCContentFilter(desktopIndependentWindow: targetWindow)
-        let config = SCStreamConfiguration()
-        config.scalesToFit = true
-        config.preservesAspectRatio = true
-        config.ignoreShadowsSingleWindow = true
-        config.width = width
-        config.height = height
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.showsCursor = true
-        config.queueDepth = 3
-        config.capturesAudio = true
-        config.excludesCurrentProcessAudio = true
-        config.sampleRate = 48_000
-        config.channelCount = 2
-
+        let config = Self.makeStreamConfiguration(width: width, height: height, fps: fps, isWindow: true)
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try await startCapture(stream, displayID: nil, window: window, width: width, height: height,
                                fps: fps, excludeSelf: false)

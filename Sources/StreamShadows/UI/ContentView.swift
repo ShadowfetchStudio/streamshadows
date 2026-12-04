@@ -278,6 +278,14 @@ struct ContentView: View {
                     .foregroundStyle(StudioStyle.accentInk)
                     .accessibilityHidden(true)
                 Text("Preview").font(.headline)
+                Text(viewModel.activeSourceSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(StudioStyle.surfaceSubtle, in: Capsule())
                 if viewModel.streamState.isLive || viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
                     HStack(spacing: 5) {
                         if viewModel.streamState.isLive {
@@ -298,6 +306,13 @@ struct ContentView: View {
                     Divider().frame(height: 12)
                     Text(viewModel.encoderPreference == .hardwareVideoToolbox ? "VideoToolbox" : "x264")
                     Divider().frame(height: 12)
+                    Button(action: viewModel.togglePreviewPaused) {
+                        Image(systemName: viewModel.isPreviewManuallyPaused ? "play.circle.fill" : "pause.circle")
+                            .foregroundStyle(viewModel.isPreviewManuallyPaused ? .orange : .secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(viewModel.isPreviewManuallyPaused ? "Resume live preview" : "Pause live preview")
+                    .help(viewModel.isPreviewManuallyPaused ? "Resume Live Preview" : "Pause Preview (saves GPU while streaming)")
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             viewModel.isFocusPreview.toggle()
@@ -322,6 +337,20 @@ struct ContentView: View {
                     inspectorTab = .sources
                 }
                 .background(PreviewWindowObserver(viewModel: viewModel))
+                if viewModel.isPreviewManuallyPaused {
+                    VStack(spacing: 8) {
+                        Label("PREVIEW PAUSED", systemImage: "pause.circle.fill")
+                            .font(.caption.weight(.bold))
+                            .tracking(0.6)
+                        Button("Resume Live Preview", action: viewModel.togglePreviewPaused)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .environment(\.colorScheme, .dark)
+                }
                 if case .countdown(let remaining, _) = viewModel.recordingState {
                     ZStack {
                         Color.black.opacity(0.68)
@@ -583,9 +612,7 @@ private struct PreviewPicture: View {
     var body: some View {
         let issue = viewModel.captureSetupIssue
         if issue == nil, let image = preview.value {
-            Image(image, scale: 1, label: Text("\(viewModel.sourceMode.title) preview"))
-                .resizable()
-                .scaledToFit()
+            PreviewLayerView(image: image, accessibilityLabel: "\(viewModel.sourceMode.title) preview")
         } else {
             VStack(spacing: 11) {
                 Image(systemName: viewModel.sourceMode == .cameraOnly ? "video.slash" : "display")
@@ -631,8 +658,35 @@ private struct PreviewPicture: View {
     }
 }
 
-// Bind preview work to the window that actually contains it. The app can remain
-// active through its menu bar while the main window is closed or fully covered.
+// Hardware-composited CALayer preview surface: avoids SwiftUI Image diffing & re-upload overhead
+// on every live frame while maintaining crisp aspect-fit scaling.
+private struct PreviewLayerView: NSViewRepresentable {
+    let image: CGImage
+    let accessibilityLabel: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.contentsGravity = .resizeAspect
+        view.layer?.magnificationFilter = .linear
+        view.layer?.minificationFilter = .trilinear
+        view.setAccessibilityRole(.image)
+        view.setAccessibilityLabel(accessibilityLabel)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        nsView.layer?.contents = image
+        CATransaction.commit()
+        nsView.setAccessibilityLabel(accessibilityLabel)
+    }
+}
+
+// Pause preview only when the window is genuinely miniaturized, closed, or the app is hidden.
+// Never pause solely on occlusionState (which can falsely report non-visible across Spaces,
+// Stage Manager, popovers, or initial layout and freeze the preview on a static frame).
 private struct PreviewWindowObserver: NSViewRepresentable {
     let viewModel: StreamViewModel
 
@@ -642,30 +696,45 @@ private struct PreviewWindowObserver: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: ObserverView, context: Context) {}
+    func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.viewModel = viewModel
+        nsView.syncVisibility()
+    }
 
     final class ObserverView: NSView {
         weak var viewModel: StreamViewModel?
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             let center = NotificationCenter.default
             center.removeObserver(self)
             if let window {
-                center.addObserver(self, selector: #selector(visibilityChanged(_:)),
-                                   name: NSWindow.didChangeOcclusionStateNotification, object: window)
+                for name in [NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
+                             NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+                    center.addObserver(self, selector: #selector(visibilityChanged(_:)), name: name, object: window)
+                }
                 center.addObserver(self, selector: #selector(closing(_:)),
                                    name: NSWindow.willCloseNotification, object: window)
             }
-            updateVisibility()
+            for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification,
+                         NSApplication.didBecomeActiveNotification] {
+                center.addObserver(self, selector: #selector(visibilityChanged(_:)), name: name, object: NSApp)
+            }
+            syncVisibility()
         }
 
         @objc private func visibilityChanged(_ notification: Notification) {
-            updateVisibility()
+            syncVisibility()
         }
 
-        private func updateVisibility() {
-            viewModel?.setPreviewWindowVisible(window?.occlusionState.contains(.visible) == true)
+        func syncVisibility() {
+            guard let window else { return }
+            let visible = !window.isMiniaturized && !NSApp.isHidden
+            viewModel?.setPreviewWindowVisible(visible)
         }
 
         @objc private func closing(_ notification: Notification) {

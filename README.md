@@ -10,6 +10,8 @@ Stream your desktop, a single application window, your camera, or both (with rou
 
 ## Download for Mac
 
+> **Platform Support:** StreamShadows is built and maintained exclusively for **macOS on Apple silicon (macOS 14+)**. Linux and Windows versions are not supported and will not be updated going forward.
+
 [Download the latest Apple silicon release](https://github.com/ShadowfetchStudio/streamshadows/releases/latest). Choose the ZIP ending in `-mac-arm64.zip`. The release notes identify the build, signature and SHA-256 digest.
 
 1. On an Apple silicon Mac running macOS 14 or later, quit StreamShadows, expand the ZIP, and drag **StreamShadows.app** into **Applications**. Choose **Replace** when updating an existing installation.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0
+
+Build 19 for Apple silicon, macOS 14 or later.
+
+- **Fixed frozen / locked-pause live preview screen.** Previously, `isPreviewWindowHidden` initialized to `true` and relied on `NSWindow.occlusionState` notifications (which frequently report non-visible across macOS Spaces, Stage Manager, sheets/popovers, or initial layout), locking the preview compositor paused on a static screenshot. In addition, `SCStreamConfiguration.queueDepth = 3` could starve ScreenCaptureKit's IOSurface pool under GPU load. Preview now defaults to active, only auto-pauses when the window is genuinely miniaturized/closed or the app is hidden, raises `queueDepth` to `6`, clears stale frames on source retry, and adds an explicit **Pause / Resume Preview** button with a visible `PREVIEW PAUSED` overlay when manually paused.
+- **Hardware-composited `CALayer` live preview & studio UI polish.** Replaced SwiftUI `Image(cgImage)` frame diffing with a direct `CALayer.contents` preview surface (`PreviewLayerView`), added an active source badge in the preview header, and added double-click-to-reset (`100%`) on audio mixer volume readouts.
+- **Major hot-path performance gains (84.6% faster combined DSP + packet framing).** Vectorized `AudioMixer` (`mixToInt16PCM`, `stepDuckingGain`, `applyNoiseGate`, and peak metering) with Apple `Accelerate` (`vDSP`), added preview-resolution direct compositing when offline, replaced `NSRegularExpression` in `RTMPStreamer.parseProgressLine` with a zero-regex scanner, and eliminated intermediate array allocations in `TimestampedCapture.packetPrefix`. Release benchmark (`PerformanceBenchmarkTests`): `mixToInt16PCM` **4.20 ms → 1.01 ms (−76.0%)**, `dspGateDuck` **4.47 ms → 0.23 ms (−94.9%)**, `mkvPrefix` **12.29 ms → 1.98 ms (−83.9%)**.
+- **5.5% leaner codebase & security hardening.** Reduced `Sources/StreamShadows/` from **9,511 → 8,989 LOC (−5.49%)** with zero functionality removed; hardened `KeychainStore` updates with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and guarded relative recording paths in `LocalRecorder.buildFFmpegArguments`.
+- **Platform policy.** Explicitly documented that StreamShadows is maintained for macOS Apple silicon only (Linux and Windows are not supported or updated going forward).
+
 ## 2.3.0
 
 Build 18 for Apple silicon, macOS 14 or later.

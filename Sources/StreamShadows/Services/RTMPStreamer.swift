@@ -994,36 +994,32 @@ public final class RTMPStreamer: @unchecked Sendable {
         EncoderDiagnostics.priority(of: line) != nil
     }
 
-    private static let progressRegex: NSRegularExpression? = try? NSRegularExpression(pattern: #"(\w+)=\s*([^\s]+)"#)
-
     public static func parseProgressLine(_ line: String) -> StreamTelemetry? {
         var telemetry = StreamTelemetry()
-        guard let regex = progressRegex else { return nil }
-        let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
-        let matches = regex.matches(in: line, range: nsRange)
-
         var matched = false
-        for match in matches {
-            guard match.numberOfRanges == 3,
-                  let keyRange = Range(match.range(at: 1), in: line),
-                  let valRange = Range(match.range(at: 2), in: line) else { continue }
-            let key = String(line[keyRange])
-            let val = String(line[valRange])
+        var i = line.startIndex
+        let end = line.endIndex
+        while i < end {
+            while i < end && line[i].isWhitespace { i = line.index(after: i) }
+            let keyStart = i
+            while i < end && line[i] != "=" && !line[i].isWhitespace { i = line.index(after: i) }
+            guard i < end && line[i] == "=" else {
+                while i < end && !line[i].isWhitespace { i = line.index(after: i) }
+                continue
+            }
+            let key = line[keyStart..<i]
+            i = line.index(after: i)
+            while i < end && line[i].isWhitespace { i = line.index(after: i) }
+            let valStart = i
+            while i < end && !line[i].isWhitespace { i = line.index(after: i) }
+            let val = line[valStart..<i]
+            guard !val.isEmpty else { continue }
             switch key {
-            case "frame":
-                telemetry.framesSent = Int(val) ?? 0
-                matched = true
-            case "fps":
-                telemetry.fps = val
-                matched = true
-            case "bitrate":
-                telemetry.bitrate = val
-                matched = true
-            case "speed":
-                telemetry.speed = val
-                matched = true
-            default:
-                break
+            case "frame": telemetry.framesSent = Int(val) ?? 0; matched = true
+            case "fps": telemetry.fps = String(val); matched = true
+            case "bitrate": telemetry.bitrate = String(val); matched = true
+            case "speed": telemetry.speed = String(val); matched = true
+            default: break
             }
         }
         return matched ? telemetry : nil

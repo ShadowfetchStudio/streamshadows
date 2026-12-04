@@ -324,6 +324,23 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(eventually { audible.value > 0 })
     }
 
+    @MainActor
+    func testLivePreviewStartsActiveAndManualPauseTogglesCleanly() throws {
+        let suite = "streamshadows.preview.live.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        final class DummyKeychain: StreamKeyStorage {
+            func loadStreamKey(for platform: StreamingPlatform) -> String { "" }
+            func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus { errSecSuccess }
+        }
+        let vm = StreamViewModel(defaults: defaults, keychain: DummyKeychain())
+        XCTAssertFalse(vm.isPreviewManuallyPaused)
+        vm.togglePreviewPaused()
+        XCTAssertTrue(vm.isPreviewManuallyPaused)
+        vm.togglePreviewPaused()
+        XCTAssertFalse(vm.isPreviewManuallyPaused)
+    }
+
     private func tonePacket() throws -> CMSampleBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
                                                  channels: 2, interleaved: true))

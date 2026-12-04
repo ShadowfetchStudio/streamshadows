@@ -154,7 +154,7 @@ public final class LocalRecorder: @unchecked Sendable {
             args.append(contentsOf: ["-movflags", "+frag_keyframe+empty_moov+default_base_moof"])
         }
 
-        args.append(outputPath)
+        args.append(outputPath.hasPrefix("-") ? "./\(outputPath)" : outputPath)
         return args
     }
 
