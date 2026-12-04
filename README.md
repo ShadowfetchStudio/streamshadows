@@ -4,9 +4,9 @@ A native macOS livestreaming and recording studio built with SwiftUI, ScreenCapt
 
 Stream your desktop, a single application window, your camera, or both (with rounded or circular Picture-in-Picture) to **YouTube**, **Twitch**, **X (Twitter)**, and **Custom RTMP(S)** (Kick, Rumble, Restream, etc.) — individually or simultaneously — up to **1440p60**, and record locally to **MP4**, **MKV**, or **MOV**.
 
-![StreamShadows in dark mode showing the studio preview, mixer and Sources inspector with sample content](docs/images/studio-dark.png)
+![StreamShadows in dark mode showing the studio preview, live Ultra-Low latency telemetry, mixer, and Sources inspector](docs/images/studio-dark.png)
 
-[View the compact studio in light mode](docs/images/studio-light.png)
+[View the Output & Stream Latency controls](docs/images/studio-output.png) · [View the compact studio in light mode](docs/images/studio-light.png)
 
 ## Download for Mac
 
@@ -42,10 +42,13 @@ For exclusive fullscreen games that macOS exposes only as a display, choose **Fu
 - **Local Recording (MP4, MKV, MOV)**:
   - Clicking **Record** prompts with a native macOS **Save dialog** so you can choose the exact folder and filename for each recording (configurable in the **Output** tab to either ask every time or save directly to your default folder).
   - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
-- **Multi-Platform Streaming (YouTube, Twitch, X)**:
-  - Built-in presets for **YouTube**, **Twitch**, and **X (Twitter)** with editable `rtmp://` / `rtmps://` ingest URLs, inline validation, and simultaneous multi-streaming (`tee` muxer with target escaping).
-  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, real `ffmpeg` error extraction, bounded video buffering, encoder progress and per-destination disconnect warnings, and **macOS Keychain** stream key storage with log redaction.
+- **Apple Silicon Ultra-Low Latency Streaming (YouTube, Twitch, X, Custom RTMP)**:
+  - Native in-process **`VideoToolboxEncoder` (`VTCompressionSession`)** with zero-probe single-pipe Matroska remuxing (`-c:v copy`), phase-locked `FrameCompositor` dispatch, 1-slot drop-oldest latest-frame backpressure, `-tcp_nodelay 1`, and selectable **Ultra-Low (1s keyframes)** / **Balanced (2s keyframes)** latency modes in **Output**.
+  - Built-in presets for **YouTube**, **Twitch**, **X (Twitter)**, and **Custom RTMP(S)** with editable `rtmp://` / `rtmps://` ingest URLs, inline validation, YouTube Ultra-Low readiness hints, and simultaneous multi-streaming (`tee` muxer with target escaping).
+  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, live **Stream Health**, **32-sample Bitrate Sparkline**, and **encode latency (`ms enc`)** readouts, plus **macOS Keychain** stream key storage with log redaction and automatic key masking during streams and recordings.
 - **Native macOS Studio Ergonomics**:
+  - **Focus Preview (`⌘⇧F`)**: Collapse the inspector sidebar with one click or shortcut for a distraction-free monitor during gameplay.
+  - **Scene Presets (`⌘1`–`⌘3`)**: Switch between **Gameplay**, **Game + Cam**, and **Just Chatting** layouts instantly and save custom layouts back into any scene.
   - **Menu Bar Extra** with live `SENDING` / `REC` / `PAUSED` status and quick Show, Record, Pause, Go Live, and Mute Mic controls.
   - **Quit confirmation & graceful flush**: warns before quitting during an active stream/recording and synchronously finalizes the recording file before exit.
   - Automatic macOS display sleep prevention (`IOPMAssertion`) while live or recording.
@@ -84,6 +87,8 @@ Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`
 | `⌘⇧T` | Switch between full-screen and single-window capture |
 | `⌘⇧D` | Cycle connected displays |
 | `⌘⇧U` | Refresh displays and windows |
+| `⌘⇧F` | Toggle Focus Preview (hide / show inspector sidebar) |
+| `⌘1`–`⌘3` | Switch between saved Scene Presets |
 
 ## Requirements
 
@@ -133,4 +138,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build and GitHub checks, see the [release audit](docs/RELEASE-1.6.0-AUDIT.md). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build, latency benchmarks, and GitHub checks, see the [release audit](docs/RELEASE-2.2.0-AUDIT.md). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.

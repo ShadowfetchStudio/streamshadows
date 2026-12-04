@@ -105,6 +105,13 @@ struct StreamShadowsApp: App {
 
                 Divider()
 
+                Button(viewModel.isFocusPreview ? "Show Inspector" : "Focus Preview") {
+                    viewModel.isFocusPreview.toggle()
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+
+                Divider()
+
                 ForEach(Array(viewModel.scenes.prefix(3).enumerated()), id: \.element.id) { index, scene in
                     Button("Scene: \(scene.name)") {
                         viewModel.applyScene(scene)

@@ -28,7 +28,8 @@ final class StudioSnapshotTests: XCTestCase {
         model.selectedMicID = model.microphones.first?.id
         model.cameras = [CaptureDeviceOption(id: "sample-camera", name: "Studio Camera")]
         model.selectedCameraID = model.cameras.first?.id
-        model.detectedFFmpegPath = "/usr/local/bin/ffmpeg"
+        model.detectedFFmpegPath = "/opt/homebrew/bin/ffmpeg"
+        model.recordingDirectoryPath = "/Users/studio/Movies/StreamShadows"
         model.qualityPreset = .p1080_60
         model.destinations = StreamingPlatform.allCases.map {
             StreamDestinationConfig(platform: $0, isEnabled: $0 == .youtube, streamKey: $0 == .youtube ? "example" : "")
@@ -43,11 +44,13 @@ final class StudioSnapshotTests: XCTestCase {
 
         model.streamState = .live(startedAt: Date(timeIntervalSince1970: 0))
         model.activeSceneID = "gameplay"
+        model.latencyMode = .ultraLow
         model.elapsedTimeText = "00:12:48"
         model.telemetry.fps = "60"
         model.telemetry.bitrate = "6000 kbps"
         model.telemetry.speed = "1.00x"
         model.telemetry.framesSent = 46080
+        model.telemetry.pipelineLatencyMs = 4.0
         model.bitrateHistory = [
             5840, 5920, 6010, 5980, 6040, 5950, 6020, 6080, 5990, 6010,
             5960, 6050, 6010, 5990, 6030, 6000, 5980, 6020, 6040, 6000
@@ -55,6 +58,8 @@ final class StudioSnapshotTests: XCTestCase {
         try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-dark.png"))
         model.streamState = .idle
+        try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
+                         to: output.appendingPathComponent("studio-output.png"))
         try await render(model, tab: .destinations, appearance: .light, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-light.png"))
     }

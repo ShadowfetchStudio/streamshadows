@@ -18,6 +18,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreMedia"),
                 .linkedFramework("CoreVideo"),
+                .linkedFramework("VideoToolbox"),
                 .linkedFramework("CoreImage"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("Accelerate"),

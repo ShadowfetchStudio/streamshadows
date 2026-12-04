@@ -23,7 +23,7 @@ An explicit FFmpeg path must point to an executable file. Clear the path to resu
 | Source selection, permissions, destination settings and transport state | `ViewModels/StreamViewModel.swift`, `Models/StreamModels.swift` |
 | Screen, camera, microphone and composition | `Services/CaptureManager.swift`, `Services/FrameCompositor.swift`, `Services/AudioMixer.swift` |
 | Capture timing and FFmpeg inputs | `Services/TimestampedCapture.swift`, `Services/RawCaptureInputs.swift` |
-| Streaming, recording, credential storage | `Services/RTMPStreamer.swift`, `Services/LocalRecorder.swift`, `Services/KeychainStore.swift` |
+| Streaming, hardware encoding, recording, credential storage | `Services/RTMPStreamer.swift`, `Services/VideoToolboxEncoder.swift`, `Services/LocalRecorder.swift`, `Services/KeychainStore.swift` |
 
 Source paths are relative to `Sources/StreamShadows/`. Preferences persist under `com.shadowfetch.streamshadows`. Stream keys are stored in the user's macOS Keychain and redacted from encoder diagnostics. During a broadcast FFmpeg receives the destination URL and stream key as process arguments. Local tools with permission to inspect the running encoder can read those arguments. Select a trusted executable and omit process listings from shared diagnostics. A release build should retain the bundle identifier and signing identity so an update can continue using the existing configuration.
 
@@ -42,8 +42,8 @@ The extended suite uses synthetic frames and audio, local RTMP receivers, ffprob
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v2.0.0
-(cd dist && shasum -a 256 -c StreamShadows-2.0.0-mac-arm64.zip.sha256)
+./scripts/package-release.sh v2.2.0
+(cd dist && shasum -a 256 -c StreamShadows-2.2.0-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 
