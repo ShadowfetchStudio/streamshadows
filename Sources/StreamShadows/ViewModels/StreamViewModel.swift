@@ -94,7 +94,10 @@ public final class StreamViewModel: ObservableObject {
         }
     }
     @Published public var systemAudioMuted: Bool = false {
-        didSet { pushAudioMixerSettings() }
+        didSet {
+            savePreferences()
+            pushAudioMixerSettings()
+        }
     }
     @Published public var systemAudioVolume: Float = 1.0 {
         didSet {
@@ -111,7 +114,10 @@ public final class StreamViewModel: ObservableObject {
         }
     }
     @Published public var micAudioMuted: Bool = false {
-        didSet { pushAudioMixerSettings() }
+        didSet {
+            savePreferences()
+            pushAudioMixerSettings()
+        }
     }
     @Published public var micAudioVolume: Float = 1.0 {
         didSet {
@@ -146,7 +152,10 @@ public final class StreamViewModel: ObservableObject {
     @Published public var activeSceneID: String?
 
     @Published public var masterMuted: Bool = false {
-        didSet { pushAudioMixerSettings() }
+        didSet {
+            savePreferences()
+            pushAudioMixerSettings()
+        }
     }
     @Published public var masterVolume: Float = 1.0 {
         didSet {
@@ -174,7 +183,10 @@ public final class StreamViewModel: ObservableObject {
     }
 
     @Published public var autoReconnectEnabled: Bool = true {
-        didSet { savePreferences() }
+        didSet {
+            savePreferences()
+            if !autoReconnectEnabled, case .reconnecting = streamState { stopStream() }
+        }
     }
 
     @Published public var customFFmpegPath: String = "" {
@@ -216,12 +228,28 @@ public final class StreamViewModel: ObservableObject {
     @Published public var bitrateHistory: [Double] = []
     @Published public var elapsedTimeText: String = "00:00:00"
 
-    public var streamHealth: StreamHealthLevel {
-        telemetry.healthLevel(
-            targetBitrateKbps: qualityPreset.videoBitrateKbps,
-            hasFailedDestination: !failedDestinations.isEmpty
-        )
+    private var progressWindow = EncoderProgressWindow()
+
+    var publishingPreset: VideoQualityPreset {
+        qualityPreset.publishingPreset(includesX: readyDestinations.contains { $0.platform == .x })
     }
+
+    private var healthAssessment: (level: StreamHealthLevel, detail: String) {
+        if streamState.isLive, failedDestinations.isEmpty, let issue = captureSetupIssue {
+            return (.poor, issue)
+        }
+        if streamState.isLive, failedDestinations.isEmpty, let last = progressWindow.lastUpdate,
+           ProcessInfo.processInfo.systemUptime - last > 5 {
+            return (.poor, "No encoder progress for five seconds. Check the connection and the platform dashboard.")
+        }
+        return telemetry.assessment(targetBitrateKbps: publishingPreset.videoBitrateKbps,
+                                    hasFailedDestination: !failedDestinations.isEmpty,
+                                    recent: progressWindow.performance)
+    }
+
+    var recentBitrateKbps: Double? { progressWindow.performance?.bitrateKbps }
+    public var streamHealth: StreamHealthLevel { healthAssessment.level }
+    public var streamHealthDetail: String { healthAssessment.detail }
     @Published public var logs: [String] = []
     @Published public var statusBanner: String?
     private var screenCaptureNotice: String?
@@ -250,6 +278,7 @@ public final class StreamViewModel: ObservableObject {
     private var appIconCache: [pid_t: NSImage] = [:]
 
     private var restoringPreferences = true
+    private var pendingURLWrites: Set<StreamingPlatform> = []
     private var pendingKeyWrites: Set<StreamingPlatform> = []
     private var isBootstrapped = false
     private var isPreviewWindowHidden = true
@@ -475,8 +504,16 @@ public final class StreamViewModel: ObservableObject {
 
     public func refreshPermissionStatus() {
         hasScreenPermission = CaptureManager.hasScreenCapturePermission()
-        hasCameraPermission = CaptureManager.cameraAuthorizationStatus() == .authorized
-        hasMicPermission = CaptureManager.microphoneAuthorizationStatus() == .authorized
+        let cameraAllowed = CaptureManager.cameraAuthorizationStatus() == .authorized
+        let micAllowed = CaptureManager.microphoneAuthorizationStatus() == .authorized
+        if hasCameraPermission != cameraAllowed {
+            hasCameraPermission = cameraAllowed
+            reconfigureCameraCapture()
+        }
+        if hasMicPermission != micAllowed {
+            hasMicPermission = micAllowed
+            reconfigureMicCapture()
+        }
     }
 
     public func requestScreenPermission() {
@@ -916,7 +953,10 @@ public final class StreamViewModel: ObservableObject {
                 }
                 return
             }
-            guard status == .authorized else { return }
+            guard status == .authorized else {
+                captureManager.stopMicrophoneCapture()
+                return
+            }
             do {
                 try captureManager.startMicrophoneCapture(deviceID: micID, forceRestart: forceRestart)
             } catch {
@@ -933,6 +973,7 @@ public final class StreamViewModel: ObservableObject {
         if let idx = destinations.firstIndex(where: { $0.platform == updated.platform }) {
             let platform = updated.platform
             if destinations[idx].streamKey != updated.streamKey { pendingKeyWrites.insert(platform) }
+            if destinations[idx].ingestURL != updated.ingestURL { pendingURLWrites.insert(platform) }
             let enabledChanged = destinations[idx].isEnabled != updated.isEnabled
             destinations[idx] = updated
 
@@ -945,6 +986,7 @@ public final class StreamViewModel: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(400))
                 guard !Task.isCancelled, let self else { return }
                 self.savePreferences()
+                self.savePendingURL(for: platform)
                 self.savePendingKey(for: platform)
                 self.destinationSaveTasks.removeValue(forKey: platform)
             }
@@ -953,9 +995,35 @@ public final class StreamViewModel: ObservableObject {
 
     public func resetIngestURL(for platform: StreamingPlatform) {
         if let idx = destinations.firstIndex(where: { $0.platform == platform }) {
-            destinations[idx].ingestURL = platform.defaultIngestURL
-            savePreferences()
+            var destination = destinations[idx]
+            destination.ingestURL = platform.defaultIngestURL
+            updateDestination(destination)
         }
+    }
+
+    // An ingest address can contain credentials in userinfo, path or query.
+    // Keep only the built-in address or an explicitly empty field in preferences.
+    private func savePendingURL(for platform: StreamingPlatform) {
+        guard pendingURLWrites.contains(platform),
+              let destination = destinations.first(where: { $0.platform == platform }) else { return }
+        let url = destination.ingestURL
+        let protected = !url.isEmpty && url != platform.defaultIngestURL
+        let preference = "dest_url_\(platform.rawValue)"
+        if protected || defaults.object(forKey: preference) is NSNumber {
+            let status = keychain.saveIngestURL(protected ? url : "", for: platform)
+            guard status == errSecSuccess || (!protected && status == errSecItemNotFound) else {
+                statusBanner = "Could not save the \(platform.displayName) server address to Keychain."
+                appendLog("Keychain address save warning for \(platform.displayName): OSStatus \(status)")
+                return
+            }
+        }
+        if protected {
+            // One preference replacement both removes the plaintext and selects the protected item.
+            defaults.set(true, forKey: preference)
+        } else {
+            defaults.set(url, forKey: preference)
+        }
+        pendingURLWrites.remove(platform)
     }
 
     private func savePendingKey(for platform: StreamingPlatform) {
@@ -971,9 +1039,10 @@ public final class StreamViewModel: ObservableObject {
     }
 
     private func flushPendingDestinationSaves() {
-        guard !destinationSaveTasks.isEmpty || !pendingKeyWrites.isEmpty else { return }
+        guard !destinationSaveTasks.isEmpty || !pendingKeyWrites.isEmpty || !pendingURLWrites.isEmpty else { return }
         for task in destinationSaveTasks.values { task.cancel() }
         destinationSaveTasks.removeAll()
+        for platform in Array(pendingURLWrites) { savePendingURL(for: platform) }
         for platform in Array(pendingKeyWrites) { savePendingKey(for: platform) }
         savePreferences()
     }
@@ -1012,6 +1081,7 @@ public final class StreamViewModel: ObservableObject {
     private func launchStreamerProcess() {
         failedDestinations.removeAll()
         streamState = .starting
+        progressWindow = EncoderProgressWindow()
         telemetry = StreamTelemetry()
         bitrateHistory.removeAll()
         elapsedTimeText = "00:00:00"
@@ -1037,7 +1107,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public func stopStream() {
-        guard streamState.isActive else { return }
+        guard streamState.isActive, streamState != .stopping else { return }
         userRequestedStreamStop = true
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -1224,7 +1294,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public func stopRecording() {
-        guard recordingState.isActive else { return }
+        guard recordingState.isActive, recordingState != .stopping else { return }
         if recordingState.isCountdown {
             countdownTask?.cancel()
             countdownTask = nil
@@ -1437,15 +1507,19 @@ public final class StreamViewModel: ObservableObject {
         }
 
         streamer.onTelemetry = { [weak self] stats in
+            let timestamp = ProcessInfo.processInfo.systemUptime
             Task { @MainActor in
                 guard let self, self.streamState == .starting || self.streamState.isLive else { return }
                 if case .live(let start) = self.streamState, Date().timeIntervalSince(start) >= 30 { self.reconnectAttempt = 0 }
+                self.progressWindow.update(stats, at: timestamp, targetFPS: self.publishingPreset.fps)
                 self.telemetry = stats
-                if let kbps = stats.bitrateKbps {
+                if let kbps = self.recentBitrateKbps {
                     self.bitrateHistory.append(kbps)
                     if self.bitrateHistory.count > 32 {
                         self.bitrateHistory.removeFirst(self.bitrateHistory.count - 32)
                     }
+                } else if !self.bitrateHistory.isEmpty {
+                    self.bitrateHistory.removeAll(keepingCapacity: true)
                 }
                 if self.streamState == .starting && stats.framesSent > 0 {
                     let startTime = Date()
@@ -1502,6 +1576,7 @@ public final class StreamViewModel: ObservableObject {
                 self.recordingTimer?.invalidate()
                 self.recordingTimer = nil
                 self.recordingFileSizeText = ""
+                if let savedURL { self.lastRecordingURL = savedURL }
 
                 if let errorMessage {
                     self.recordingState = .error(errorMessage)
@@ -1509,7 +1584,6 @@ public final class StreamViewModel: ObservableObject {
                 } else {
                     self.recordingState = .idle
                     if let savedURL {
-                        self.lastRecordingURL = savedURL
                         self.appendLog("Recording saved: \(savedURL.path)")
                     } else {
                         self.appendLog("Recording stopped (exit \(code)).")
@@ -1646,6 +1720,9 @@ public final class StreamViewModel: ObservableObject {
         if defaults.object(forKey: "systemAudioEnabled") != nil {
             systemAudioEnabled = defaults.bool(forKey: "systemAudioEnabled")
         }
+        systemAudioMuted = defaults.bool(forKey: "systemAudioMuted")
+        micAudioMuted = defaults.bool(forKey: "micAudioMuted")
+        masterMuted = defaults.bool(forKey: "masterMuted")
         systemAudioVolume = Float(mixerPreference("systemAudioVolume", maximum: 1.5, fallback: 1))
         if defaults.object(forKey: "micAudioEnabled") != nil {
             micAudioEnabled = defaults.bool(forKey: "micAudioEnabled")
@@ -1686,7 +1763,17 @@ public final class StreamViewModel: ObservableObject {
 
         destinations = StreamingPlatform.allCases.map { platform in
             let enabled = defaults.bool(forKey: "dest_enabled_\(platform.rawValue)")
-            let url = defaults.string(forKey: "dest_url_\(platform.rawValue)") ?? platform.defaultIngestURL
+            let url: String
+            let preference = "dest_url_\(platform.rawValue)"
+            if defaults.object(forKey: preference) is NSNumber {
+                url = keychain.loadIngestURL(for: platform)
+                if url.isEmpty {
+                    statusBanner = "Could not read the \(platform.displayName) server address. Unlock Keychain and reopen StreamShadows, or enter the address in Destinations."
+                }
+            } else {
+                url = defaults.string(forKey: preference) ?? platform.defaultIngestURL
+                if !url.isEmpty && url != platform.defaultIngestURL { pendingURLWrites.insert(platform) }
+            }
             let key = keychain.loadStreamKey(for: platform)
             return StreamDestinationConfig(
                 platform: platform,
@@ -1695,6 +1782,7 @@ public final class StreamViewModel: ObservableObject {
                 streamKey: key
             )
         }
+        for platform in Array(pendingURLWrites) { savePendingURL(for: platform) }
     }
 
     private func savePreferences() {
@@ -1706,6 +1794,9 @@ public final class StreamViewModel: ObservableObject {
         defaults.set(pipShape.rawValue, forKey: "pipShape")
         defaults.set(mirrorCamera, forKey: "mirrorCamera")
         defaults.set(excludeSelfFromCapture, forKey: "excludeSelfFromCapture")
+        defaults.set(systemAudioMuted, forKey: "systemAudioMuted")
+        defaults.set(micAudioMuted, forKey: "micAudioMuted")
+        defaults.set(masterMuted, forKey: "masterMuted")
         defaults.set(systemAudioEnabled, forKey: "systemAudioEnabled")
         defaults.set(systemAudioVolume, forKey: "systemAudioVolume")
         defaults.set(micAudioEnabled, forKey: "micAudioEnabled")
@@ -1729,7 +1820,6 @@ public final class StreamViewModel: ObservableObject {
 
         for dest in destinations {
             defaults.set(dest.isEnabled, forKey: "dest_enabled_\(dest.platform.rawValue)")
-            defaults.set(dest.ingestURL, forKey: "dest_url_\(dest.platform.rawValue)")
         }
     }
 }

@@ -29,6 +29,7 @@ final class StudioSnapshotTests: XCTestCase {
         model.cameras = [CaptureDeviceOption(id: "sample-camera", name: "Studio Camera")]
         model.selectedCameraID = model.cameras.first?.id
         model.detectedFFmpegPath = "/usr/local/bin/ffmpeg"
+        model.recordingDirectoryPath = "/Users/studio/Movies/StreamShadows"
         model.qualityPreset = .p1080_60
         model.destinations = StreamingPlatform.allCases.map {
             StreamDestinationConfig(platform: $0, isEnabled: $0 == .youtube, streamKey: $0 == .youtube ? "example" : "")
@@ -44,19 +45,23 @@ final class StudioSnapshotTests: XCTestCase {
         model.streamState = .live(startedAt: Date(timeIntervalSince1970: 0))
         model.activeSceneID = "gameplay"
         model.elapsedTimeText = "00:12:48"
-        model.telemetry.fps = "60"
-        model.telemetry.bitrate = "6000 kbps"
-        model.telemetry.speed = "1.00x"
+        // Illustrative encoder slowdown; the fixture is never sent to an ingest server.
+        model.telemetry.fps = "56"
+        model.telemetry.bitrate = "5712 kbps"
+        model.telemetry.speed = "0.93x"
+        model.telemetry.droppedFrames = 36
         model.telemetry.framesSent = 46080
         model.bitrateHistory = [
             5840, 5920, 6010, 5980, 6040, 5950, 6020, 6080, 5990, 6010,
-            5960, 6050, 6010, 5990, 6030, 6000, 5980, 6020, 6040, 6000
+            5960, 6050, 6010, 5950, 5890, 5840, 5800, 5770, 5740, 5712
         ]
         try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-dark.png"))
         model.streamState = .idle
         try await render(model, tab: .destinations, appearance: .light, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-light.png"))
+        try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1080, height: 720),
+                         to: output.appendingPathComponent("studio-output.png"))
     }
 
     @MainActor
@@ -93,6 +98,8 @@ final class StudioSnapshotTests: XCTestCase {
     }
 
     private struct SampleKeys: StreamKeyStorage {
+        func loadIngestURL(for platform: StreamingPlatform) -> String { "" }
+        func saveIngestURL(_ url: String, for platform: StreamingPlatform) -> OSStatus { errSecSuccess }
         func loadStreamKey(for platform: StreamingPlatform) -> String { "" }
         func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus { errSecSuccess }
     }

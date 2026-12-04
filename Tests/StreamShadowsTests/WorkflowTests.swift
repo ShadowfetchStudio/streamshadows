@@ -7,6 +7,16 @@ private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
     private let lock = NSLock()
     private var keys: [StreamingPlatform: String] = [:]
 
+    private var urls: [StreamingPlatform: String] = [:]
+    var urlWriteStatus = errSecSuccess
+    func loadIngestURL(for platform: StreamingPlatform) -> String {
+        lock.withLock { urls[platform] ?? "" }
+    }
+    func saveIngestURL(_ url: String, for platform: StreamingPlatform) -> OSStatus {
+        if urlWriteStatus == errSecSuccess { lock.withLock { urls[platform] = url } }
+        return urlWriteStatus
+    }
+
     func loadStreamKey(for platform: StreamingPlatform) -> String {
         lock.withLock { keys[platform] ?? "" }
     }
@@ -18,6 +28,115 @@ private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
 }
 
 final class WorkflowTests: XCTestCase {
+    @MainActor
+    func testCustomServerMigrationSurvivesKeychainFailureAndReset() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = TestKeys()
+        let address = "rtmps://studio:fixture-password@example.invalid/live?ticket=fixture-token"
+        defaults.set(address, forKey: "dest_url_youtube")
+        keys.urlWriteStatus = errSecInteractionNotAllowed
+        let first = StreamViewModel(defaults: defaults, keychain: keys)
+        XCTAssertEqual(first.destinations.first { $0.platform == .youtube }?.ingestURL, address)
+        XCTAssertEqual(defaults.string(forKey: "dest_url_youtube"), address, "Retain the original until the protected copy succeeds")
+        XCTAssertTrue(first.statusBanner?.contains("Keychain") == true)
+        keys.urlWriteStatus = errSecSuccess
+        first.shutdownSynchronously()
+        XCTAssertEqual(defaults.object(forKey: "dest_url_youtube") as? Bool, true)
+        XCTAssertEqual(keys.loadIngestURL(for: .youtube), address)
+        let reopened = StreamViewModel(defaults: defaults, keychain: keys)
+        XCTAssertEqual(reopened.destinations.first { $0.platform == .youtube }?.ingestURL, address)
+        reopened.resetIngestURL(for: .youtube)
+        reopened.shutdownSynchronously()
+        XCTAssertEqual(keys.loadIngestURL(for: .youtube), "")
+        XCTAssertEqual(StreamViewModel(defaults: defaults, keychain: keys).destinations.first?.ingestURL, StreamingPlatform.youtube.defaultIngestURL)
+    }
+
+    func testNumericStreamKeyCannotCorruptEncoderProgress() throws {
+        let helper = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: helper) }
+        let script = "#!/bin/sh\nprintf '%s\\n' 'frame= 120 fps= 30 bitrate=3080.0kbits/s speed=1.00x' >&2\n"
+        try Data(script.utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        let publisher = RTMPStreamer()
+        let progress = expectation(description: "Numeric progress survives diagnostic masking")
+        publisher.onTelemetry = { stats in
+            XCTAssertEqual(stats.framesSent, 120)
+            XCTAssertEqual(stats.speed, "1.00x")
+            progress.fulfill()
+        }
+        try publisher.start(destinations: [.init(platform: .custom, isEnabled: true, ingestURL: "rtmp://127.0.0.1/local", streamKey: "1")],
+                            preset: .p720_30, encoder: .softwareX264, customFFmpegPath: helper.path)
+        defer { publisher.stopAndWait() }
+        wait(for: [progress], timeout: 3)
+        XCTAssertNil(RTMPStreamer.parseProgressLine("frame= 120 fps=private"))
+        XCTAssertNil(RTMPStreamer.parseProgressLine("Server said frame=123 fps=30"))
+    }
+
+    func testSignedServerAndStreamKeyQueriesReachTheSelectedResource() throws {
+        let destination = StreamDestinationConfig(platform: .custom, isEnabled: true,
+            ingestURL: "rtmps://studio:p%2Bword@example.invalid/app/path%2Btoken?token=first%2Bvalue",
+            streamKey: "key?signature=second%2Bvalue")
+        XCTAssertEqual(destination.fullRTMPURL,
+            "rtmps://studio:p%2Bword@example.invalid/app/path%2Btoken/key?token=first%2Bvalue&signature=second%2Bvalue")
+        let diagnostics = "credentials p+word p%2Bword first+value first%2Bvalue second+value second%2Bvalue path+token path%2Btoken"
+        let redacted = RTMPStreamer.redactSecrets(in: diagnostics, secrets: destination.urlSecretsToRedact)
+        for privateText in ["word", "first", "second", "path"] {
+            XCTAssertFalse(redacted.contains(privateText), "A fixture field remained after redaction: \(privateText)")
+        }
+    }
+
+    func testRecentMuxerBitrateUsesMeasuredSizeAndHandlesMissingOrResetCounters() throws {
+        var window = EncoderProgressWindow()
+        func update(_ time: Int, _ size: String) throws {
+            let line = "frame= \(600 + 30 * time) fps=30 size= \(size) bitrate=6000kbits/s speed=1x"
+            let progress = try XCTUnwrap(RTMPStreamer.parseProgressLine(line))
+            window.update(progress, at: Double(time), targetFPS: 30)
+        }
+        try update(0, "20000KiB")
+        try update(2, "20250KiB")
+        XCTAssertEqual(try XCTUnwrap(window.performance?.bitrateKbps), 1024, accuracy: 0.1)
+        try update(3, "N/A")
+        XCTAssertNil(window.performance?.bitrateKbps)
+        try update(5, "21000kB")
+        try update(10, "21000kB")
+        XCTAssertEqual(window.performance?.bitrateKbps, 0, "A stopped muxer can still have a healthy lifetime average")
+        try update(11, "1KiB")
+        XCTAssertNil(window.performance)
+        try update(13, "251KiB")
+        XCTAssertEqual(try XCTUnwrap(window.performance?.bitrateKbps), 1024, accuracy: 0.1)
+    }
+
+    func testHealthReactsToRecentPressureAndRecoversDuringLongBroadcast() throws {
+        var window = EncoderProgressWindow()
+        var stats = StreamTelemetry(fps: "30", bitrate: "3000kbits/s", speed: "1.0x", framesSent: 108_000)
+        for second in 0...5 {
+            stats.framesSent = 108_000 + 30 * second
+            window.update(stats, at: Double(second), targetFPS: 30)
+        }
+        func level() -> StreamHealthLevel {
+            stats.assessment(targetBitrateKbps: 3000, hasFailedDestination: false, recent: window.performance).level
+        }
+        XCTAssertEqual(level(), .excellent)
+        for second in 6...10 {
+            stats.framesSent += 15
+            stats.droppedFrames += 15
+            window.update(stats, at: Double(second), targetFPS: 30)
+        }
+        XCTAssertEqual(stats.healthLevel(targetBitrateKbps: 3000, hasFailedDestination: false), .excellent,
+                       "Whole-session averages cannot detect the late-session slowdown")
+        XCTAssertEqual(level(), .poor)
+        for second in 11...15 {
+            stats.framesSent += 30
+            window.update(stats, at: Double(second), targetFPS: 30)
+        }
+        XCTAssertEqual(level(), .excellent)
+        stats.speed = "0.94x"
+        stats.bitrate = "900kbits/s"
+        XCTAssertEqual(stats.healthLevel(targetBitrateKbps: 3000, hasFailedDestination: false), .poor)
+    }
+
     @MainActor
     func testExplicitDeviceThenSystemDefaultThenConnectedFallback() {
         let devices = [CaptureDeviceOption(id: "wireless", name: "Phone"), CaptureDeviceOption(id: "usb", name: "USB")]
@@ -43,12 +162,16 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(vm.masterVolume, 1)
         XCTAssertEqual(vm.micNoiseGateThreshold, 0.15)
         XCTAssertEqual(vm.micDelayMs, 300)
+        vm.systemAudioMuted = true
+        vm.micAudioMuted = true
+        vm.masterMuted = true
 
         defaults.set("1.25", forKey: "micAudioVolume")
         defaults.set("inf", forKey: "micDelayMs")
         let legacy = StreamViewModel(defaults: defaults, keychain: TestKeys())
         XCTAssertEqual(legacy.micAudioVolume, 1.25)
         XCTAssertEqual(legacy.micDelayMs, 0)
+        XCTAssertTrue(legacy.systemAudioMuted && legacy.micAudioMuted && legacy.masterMuted)
     }
 
     @MainActor
@@ -157,8 +280,8 @@ final class WorkflowTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(vm.streamState, .reconnecting(attempt: 1, maxAttempts: 5))
-        vm.stopStream()
-        XCTAssertEqual(vm.streamState, .idle)
+        vm.autoReconnectEnabled = false
+        XCTAssertEqual(vm.streamState, .idle, "Disabling retry must cancel the pending encoder launch")
     }
 
     func testFullscreenGameWindowEligibility() {
@@ -290,6 +413,12 @@ final class WorkflowTests: XCTestCase {
         XCTAssertFalse(vm.canStartStream)
         vm.captured.hasCameraFrame = true
         XCTAssertTrue(vm.canStartRecording)
+        vm.streamState = .live(startedAt: Date())
+        XCTAssertEqual(vm.streamHealth, .excellent)
+        vm.captured.hasCameraFrame = false
+        XCTAssertEqual(vm.streamHealth, .poor)
+        XCTAssertTrue(vm.streamHealthDetail.contains("camera"))
+        vm.streamState = .idle
         vm.selectedCameraID = "replacement"
         XCTAssertFalse(vm.canStartStream, "The previous device's frame cannot ready a new selection")
     }

@@ -254,3 +254,40 @@ private struct ResourceUsage {
                     peakMiB: Double(current.ru_maxrss) / mib, childPeakMiB: Double(children.ru_maxrss) / mib)
     }
 }
+
+extension PublisherIntegrationTests {
+    func testLowDiskReserveFinalizesAndKeepsLastTake() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent("ss-reserve-\(UUID())")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("take.mkv")
+        let encoder = folder.appendingPathComponent("fixture-encoder")
+        let script = """
+        #!/bin/sh
+        for destination do :; done
+        cat >/dev/null
+        printf complete > "$destination"
+        """
+        try Data(script.utf8).write(to: encoder)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+
+        let pressure = folder.appendingPathComponent("simulated-pressure")
+        let recorder = LocalRecorder(diskCheckInterval: .milliseconds(20)) { _ in
+            FileManager.default.fileExists(atPath: pressure.path) ? 1 : Int64.max
+        }
+        let done = expectation(description: "low-space stop saves take")
+        recorder.onFinished = { url, status, message in
+            XCTAssertEqual(url, output)
+            XCTAssertEqual(status, 0)
+            XCTAssertTrue(message?.contains("low on space") == true)
+            done.fulfill()
+        }
+        try recorder.start(outputURL: output, format: .mkv, preset: .p720_30,
+                           encoder: .softwareX264, customFFmpegPath: encoder.path)
+        defer { recorder.stopAndWait() }
+        try Data().write(to: pressure)
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(try Data(contentsOf: output), Data("complete".utf8))
+    }
+}

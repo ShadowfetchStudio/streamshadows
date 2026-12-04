@@ -182,7 +182,7 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
               let url = URL(string: base),
               let scheme = url.scheme?.lowercased(),
               (scheme == "rtmp" || scheme == "rtmps"),
-              let host = url.host, !host.isEmpty else {
+              let host = url.host, !host.isEmpty, url.fragment == nil else {
             return false
         }
         return true
@@ -196,15 +196,37 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
 
     public var urlSecretsToRedact: [String] {
         let base = ingestURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: base) else { return [] }
+        guard let address = URLComponents(string: base) else { return [] }
         var secrets: [String] = []
-        if let password = url.password, !password.isEmpty {
-            secrets.append(password)
+        if base != platform.defaultIngestURL {
+            secrets.append(base)
+            // Servers may echo only an application path or token segment on a failed publish.
+            let path = address.percentEncodedPath
+            for component in [path] + path.split(separator: "/").map(String.init) where !component.isEmpty && component != "/" {
+                secrets += [component, component.removingPercentEncoding ?? ""]
+            }
         }
-        if let user = url.user, !user.isEmpty, url.password != nil {
-            secrets.append("\(user):\(url.password ?? "")")
+        if let user = address.percentEncodedUser {
+            secrets += [user, address.user ?? ""]
         }
-        return secrets
+        if let password = address.percentEncodedPassword {
+            secrets += [password, address.password ?? ""]
+            if let user = address.percentEncodedUser { secrets.append("\(user):\(password)") }
+        }
+        // FFmpeg diagnostics can render the entire URL or individual, decoded query values.
+        for query in [address.percentEncodedQuery, streamKey.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init)].compactMap({ $0 }) {
+            secrets.append(query)
+            for pair in query.split(separator: "&") {
+                guard let separator = pair.firstIndex(of: "=") else { continue }
+                let encoded = String(pair[pair.index(after: separator)...])
+                secrets += [encoded, encoded.removingPercentEncoding ?? ""]
+            }
+        }
+        if let keyPath = streamKey.split(separator: "?", maxSplits: 1).first {
+            secrets.append(String(keyPath).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if let fullRTMPURL { secrets.append(fullRTMPURL) }
+        return secrets.filter { !$0.isEmpty }
     }
 
     public var fullRTMPURL: String? {
@@ -213,12 +235,12 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
         guard hasValidIngestURL,
               !key.isEmpty,
               key.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-              key.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        if base.hasSuffix("/") {
-            return base + key
-        } else {
-            return base + "/" + key
-        }
+              key.rangeOfCharacter(from: .controlCharacters) == nil, !key.contains("#") else { return nil }
+        let server = base.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let resource = key.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let path = server.first, let name = resource.first, !name.isEmpty else { return nil }
+        let query = (Array(server.dropFirst()) + Array(resource.dropFirst())).filter { !$0.isEmpty }.joined(separator: "&")
+        return String(path) + (path.hasSuffix("/") ? "" : "/") + name + (query.isEmpty ? "" : "?" + query)
     }
 
     public static func setupIssue(in destinations: [Self]) -> String? {
@@ -274,8 +296,16 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         }
     }
 
+    func publishingPreset(includesX: Bool) -> Self {
+        guard includesX else { return self }
+        switch self {
+        case .p1080_60, .p1440_30, .p1440_60: return .p1080_30
+        default: return self
+        }
+    }
+
     func publishingFPS(includesX: Bool) -> Int {
-        includesX && (self == .p1080_60 || self == .p1440_60) ? 30 : fps
+        publishingPreset(includesX: includesX).fps
     }
 
     public var fps: Int {
@@ -446,6 +476,7 @@ public struct StreamTelemetry: Equatable, Sendable {
     public var speed: String = "0x"
     public var framesSent: Int = 0
     public var droppedFrames: Int = 0
+    var muxedBytes: Int64?
 
     public var bitrateKbps: Double? {
         let lower = bitrate.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -466,22 +497,80 @@ public struct StreamTelemetry: Equatable, Sendable {
     }
 
     public func healthLevel(targetBitrateKbps: Int, hasFailedDestination: Bool) -> StreamHealthLevel {
-        if hasFailedDestination { return .poor }
-        if let mult = speedMultiplier {
-            if mult < 0.88 { return .poor }
-            if mult < 0.96 { return .fair }
+        assessment(targetBitrateKbps: targetBitrateKbps, hasFailedDestination: hasFailedDestination).level
+    }
+
+    func assessment(targetBitrateKbps: Int, hasFailedDestination: Bool,
+                    recent: RecentEncoderPerformance? = nil) -> (level: StreamHealthLevel, detail: String) {
+        if hasFailedDestination { return (.poor, "A destination disconnected. Check its status in Destinations.") }
+        let rate = recent?.cadenceRatio ?? speedMultiplier
+        let dropRatio = recent?.dropRatio ?? (framesSent > 60 ? Double(droppedFrames) / Double(framesSent) : nil)
+        let measuredBitrate = recent?.bitrateKbps ?? bitrateKbps
+        let bitrateRatio = framesSent > 30 && targetBitrateKbps > 0
+            ? measuredBitrate.map { $0 / Double(targetBitrateKbps) } : nil
+        // Report the worst condition first, even when an earlier signal is only mildly degraded.
+        for level in [StreamHealthLevel.poor, .fair] {
+            let severe = level == .poor
+            if let dropRatio, dropRatio > (severe ? 0.05 : 0.015) {
+                return (level, "Video input is dropping frames. Check game load and the encoder preset.")
+            }
+            if let rate, rate < (severe ? 0.88 : 0.96) {
+                return (level, "Encoder output is below the selected frame rate. Check Mac load and upload capacity.")
+            }
+            if let bitrateRatio, bitrateRatio < (severe ? 0.55 : 0.78) {
+                let period = recent?.bitrateKbps == nil ? "Average" : "Recent"
+                return (level, "\(period) output bitrate is below target. Check bitrate and ingest health in the platform dashboard.")
+            }
         }
-        if let kbps = bitrateKbps, targetBitrateKbps > 0, framesSent > 30 {
-            let ratio = kbps / Double(targetBitrateKbps)
-            if ratio < 0.55 { return .poor }
-            if ratio < 0.78 { return .fair }
+        return (.excellent, "Encoder is keeping up. Check the platform preview for viewer delay.")
+    }
+}
+
+struct RecentEncoderPerformance {
+    let cadenceRatio: Double
+    let dropRatio: Double
+    let bitrateKbps: Double?
+}
+
+/// Rates over recent FFmpeg progress reports, independent of time spent healthy earlier in the session.
+struct EncoderProgressWindow {
+    private struct Sample {
+        let time: TimeInterval
+        let frames: Int
+        let drops: Int
+        let bytes: Int64?
+    }
+    private var samples: [Sample] = []
+    private(set) var performance: RecentEncoderPerformance?
+    var lastUpdate: TimeInterval? { samples.last?.time }
+
+    mutating func update(_ progress: StreamTelemetry, at time: TimeInterval, targetFPS: Int) {
+        if let last = samples.last, time <= last.time { return }
+        if let last = samples.last {
+            let bytesRolledBack = last.bytes.flatMap { previous in progress.muxedBytes.map { $0 < previous } } ?? false
+            if progress.framesSent < last.frames || progress.droppedFrames < last.drops || bytesRolledBack {
+                samples.removeAll(keepingCapacity: true)
+                performance = nil
+            }
         }
-        if framesSent > 60 {
-            let dropRatio = Double(droppedFrames) / Double(framesSent)
-            if dropRatio > 0.05 { return .poor }
-            if dropRatio > 0.015 { return .fair }
+        samples.append(Sample(time: time, frames: progress.framesSent, drops: progress.droppedFrames, bytes: progress.muxedBytes))
+        while samples.count > 1 && (samples[1].time <= time - 5 || samples.count > 32) {
+            samples.removeFirst()
         }
-        return .excellent
+        guard let first = samples.first, targetFPS > 0, time - first.time >= 2 else { return }
+        let frames = progress.framesSent - first.frames
+        let drops = progress.droppedFrames - first.drops
+        let elapsed = time - first.time
+        var bitrate: Double?
+        if let startBytes = first.bytes, let endBytes = progress.muxedBytes, endBytes >= startBytes,
+           samples.allSatisfy({ $0.bytes != nil }) {
+            bitrate = Double(endBytes - startBytes) * 8 / (elapsed * 1_000)
+        }
+        performance = RecentEncoderPerformance(
+            cadenceRatio: Double(frames) / (elapsed * Double(targetFPS)),
+            dropRatio: Double(drops) / Double(max(1, frames)),
+            bitrateKbps: bitrate
+        )
     }
 }
 

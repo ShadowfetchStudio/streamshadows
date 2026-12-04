@@ -523,7 +523,10 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         session.commitConfiguration()
 
         attachCameraSession(session, deviceID: deviceID, output: output)
-        cameraQueue.async { session.startRunning() }
+        cameraQueue.async { [weak self] in
+            guard let self, self.stateLock.withLock({ self.cameraSession === session }) else { return }
+            session.startRunning()
+        }
     }
 
     func attachCameraSession(_ session: AVCaptureSession, deviceID: String, output: AVCaptureVideoDataOutput) {
@@ -604,7 +607,10 @@ public final class CaptureManager: NSObject, @unchecked Sendable {
         session.commitConfiguration()
 
         attachMicrophoneSession(session, deviceID: deviceID, output: output)
-        micQueue.async { session.startRunning() }
+        micQueue.async { [weak self] in
+            guard let self, self.stateLock.withLock({ self.micSession === session }) else { return }
+            session.startRunning()
+        }
     }
 
     func attachMicrophoneSession(_ session: AVCaptureSession, deviceID: String, output: AVCaptureAudioDataOutput) {
@@ -678,16 +684,18 @@ extension CaptureManager: SCStreamOutput, SCStreamDelegate {
 
     /// ScreenCaptureKit puts aspect-fitted window pixels at the top left of its surface.
     /// The content size and display scale can change on each frame as the window moves or resizes.
-    static func windowContentRect(_ info: [SCStreamFrameInfo: Any], pixelBuffer: CVPixelBuffer) -> CGRect? {
+    static func windowContentRect(_ info: [SCStreamFrameInfo: Any], pixelBuffer: CVPixelBuffer) -> CGRect {
+        // Preserve window semantics on a startup frame without geometry. Its alpha can
+        // still require compositing even when the whole capture surface is used.
+        let surface = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
         guard let dict = info[.contentRect] as? NSDictionary,
               let points = CGRect(dictionaryRepresentation: dict),
-              let scale = info[.scaleFactor] as? CGFloat, scale.isFinite, scale > 0 else { return nil }
-        let surface = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+              let scale = info[.scaleFactor] as? CGFloat, scale.isFinite, scale > 0 else { return surface }
         let rect = points.applying(CGAffineTransform(scaleX: scale, y: scale))
         // Convert the surface's top-down coordinates to Core Image's bottom-up coordinates.
         let imageRect = CGRect(x: rect.minX.rounded(), y: (surface.height - rect.maxY).rounded(),
                                width: rect.width.rounded(), height: rect.height.rounded()).intersection(surface)
-        return imageRect.isEmpty ? nil : imageRect
+        return imageRect.isEmpty ? surface : imageRect
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {

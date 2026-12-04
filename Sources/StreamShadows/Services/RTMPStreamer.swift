@@ -27,7 +27,8 @@ public enum RTMPStreamerError: LocalizedError, Sendable {
 
 /// Manages FFmpeg hardware/software encoding and RTMP(S) output to one or multiple platforms.
 public final class RTMPStreamer: @unchecked Sendable {
-    public static let maxPendingVideoFrames = 6
+    /// One frame can be inside the FIFO write and one can wait for it.
+    public static let maxPendingVideoFrames = 2
     public static let maxPendingAudioFrames = 24
 
     private let lock = NSLock()
@@ -48,7 +49,8 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var platforms: [StreamingPlatform] = []
     public var onDestinationFailure: (@Sendable (StreamingPlatform) -> Void)?
 
-    private var pendingVideoFrames: Int = 0
+    private var queuedVideoFrame: PooledFrameBuffer?
+    private var videoWriterActive = false
     private var pendingAudioFrames: Int = 0
     private var droppedFrames = 0
     public var droppedVideoFrames: Int { lock.withLock { droppedFrames } }
@@ -129,7 +131,11 @@ public final class RTMPStreamer: @unchecked Sendable {
         includesX: Bool = false,
         autoReconnect: Bool = true
     ) -> [String] {
-        let fps = preset.publishingFPS(includesX: includesX)
+        let output = preset.publishingPreset(includesX: includesX)
+        let fps = output.fps
+        let timestamps = "setpts=(RTCTIME-RTCSTART)/(1000000*TB)"
+        let videoFilter = output.width == preset.width ? timestamps
+            : "\(timestamps),scale=\(output.width):\(output.height):flags=fast_bilinear"
         var args: [String] = [
             "-nostdin", "-hide_banner",
             "-loglevel", "warning",
@@ -141,11 +147,11 @@ public final class RTMPStreamer: @unchecked Sendable {
             "-map", "1:a:0",
             "-c:v", encoder.rawValue,
             "-pix_fmt", encoder == .hardwareVideoToolbox ? "nv12" : "yuv420p",
-            "-vf", "setpts=(RTCTIME-RTCSTART)/(1000000*TB)",
+            "-vf", videoFilter,
             "-r", "\(fps)",
             "-bf", "0",
             "-g", "\(fps * (includesX && destinationURLs.count == 1 ? 3 : 2))",
-            "-b:v", "\(preset.videoBitrateKbps)k"
+            "-b:v", "\(output.videoBitrateKbps)k"
         ]
 
         if encoder == .hardwareVideoToolbox {
@@ -160,9 +166,9 @@ public final class RTMPStreamer: @unchecked Sendable {
             ])
         } else {
             args.append(contentsOf: [
-                "-minrate", "\(preset.videoBitrateKbps)k",
-                "-maxrate", "\(preset.videoBitrateKbps)k",
-                "-bufsize", "\(preset.videoBitrateKbps * 2)k",
+                "-minrate", "\(output.videoBitrateKbps)k",
+                "-maxrate", "\(output.videoBitrateKbps)k",
+                "-bufsize", "\(output.videoBitrateKbps * 2)k",
                 "-preset", "veryfast",
                 "-tune", "zerolatency",
                 "-x264-params", "nal-hrd=cbr:force-cfr=1"
@@ -242,8 +248,8 @@ public final class RTMPStreamer: @unchecked Sendable {
             try launch(activeDestinations: activeDestinations, preset: preset, encoder: encoder,
                        customFFmpegPath: customFFmpegPath, autoReconnect: autoReconnect)
         }
-        let fps = preset.publishingFPS(includesX: activeDestinations.contains { $0.platform == .x })
-        onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(fps)fps) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
+        let output = preset.publishingPreset(includesX: activeDestinations.contains { $0.platform == .x })
+        onLogLine?("Starting \(encoder.title) stream (\(output.width)x\(output.height) @ \(output.fps)fps) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
     }
 
     private func launch(activeDestinations: [StreamDestinationConfig], preset: VideoQualityPreset,
@@ -310,7 +316,8 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.latestFrame = 0
         self.lastProgress = .now()
         self.platforms = activeDestinations.map(\.platform)
-        self.pendingVideoFrames = 0
+        self.queuedVideoFrame = nil
+        self.videoWriterActive = false
         self.pendingAudioFrames = 0
         self.droppedFrames = 0
         self.activeVideoSize = (preset.width, preset.height)
@@ -440,49 +447,49 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
     }
 
-    /// Writes a pooled BGRA video frame with backpressure dropping and synchronized dual-FIFO gating.
+    /// Preserve the in-flight write, but replace a waiting picture with the freshest capture.
+    /// Admission never waits for FFmpeg to drain its FIFO.
     public func writeVideoFrame(_ buffer: PooledFrameBuffer) {
         lock.lock()
-        guard !isStopping, videoFD >= 0, audioFD >= 0,
+        guard !isStopping, videoFD >= 0, audioFD >= 0, let owner = process,
               videoCadence?.admitsFrame(at: DispatchTime.now().uptimeNanoseconds) != false else {
             lock.unlock()
             buffer.recycle()
             return
         }
-        guard pendingVideoFrames < Self.maxPendingVideoFrames else {
-            droppedFrames += 1
-            lock.unlock()
-            buffer.recycle()
-            return
+        let replaced = queuedVideoFrame
+        queuedVideoFrame = buffer
+        if replaced != nil { droppedFrames += 1 }
+        if !videoWriterActive {
+            videoWriterActive = true
+            videoWriteQueue.async { self.drainVideo(for: owner) }
         }
-        let owner = process
-        pendingVideoFrames += 1
         lock.unlock()
+        replaced?.recycle()
+    }
 
-        videoWriteQueue.async { [weak self] in
-            defer {
-                if let self {
-                    self.lock.lock()
-                    if self.process === owner { self.pendingVideoFrames -= 1 }
-                    self.lock.unlock()
-                }
-                buffer.recycle()
+    private func drainVideo(for owner: Process) {
+        while true {
+            lock.lock()
+            guard process === owner else { lock.unlock(); return }
+            guard !isStopping, let frame = queuedVideoFrame else {
+                videoWriterActive = false
+                lock.unlock()
+                return
             }
-            guard let self else { return }
-            self.lock.lock()
-            let fd = self.videoFD
-            let ready = (self.videoFD >= 0 && self.audioFD >= 0)
-            let stopping = self.isStopping || self.process !== owner
-            let size = self.activeVideoSize
-            self.lock.unlock()
-            guard ready, fd >= 0, !stopping else { return }
-            if self.nv12Converter?.width != size.width || self.nv12Converter?.height != size.height {
-                self.nv12Converter = NV12Converter(width: size.width, height: size.height)
+            queuedVideoFrame = nil
+            let size = activeVideoSize
+            let fd = videoFD
+            lock.unlock()
+
+            if nv12Converter?.width != size.width || nv12Converter?.height != size.height {
+                nv12Converter = NV12Converter(width: size.width, height: size.height)
             }
-            if let converter = self.nv12Converter,
-               let nv12Base = converter.convertBGRA(buffer.pointer, byteCount: buffer.byteCount) {
-                Self.writeAll(fd: fd, base: nv12Base, count: converter.nv12ByteCount)
+            if let converter = nv12Converter,
+               let base = converter.convertBGRA(frame.pointer, byteCount: frame.byteCount) {
+                Self.writeAll(fd: fd, base: base, count: converter.nv12ByteCount)
             }
+            frame.recycle()
         }
     }
 
@@ -581,9 +588,12 @@ public final class RTMPStreamer: @unchecked Sendable {
         let dir = tempDirURL
         tempDirURL = nil
         process = nil
+        let pendingFrame = queuedVideoFrame
+        queuedVideoFrame = nil
         watchdog?.cancel()
         watchdog = nil
         lock.unlock()
+        pendingFrame?.recycle()
 
         if vfd >= 0 {
             videoWriteQueue.async { [weak self] in
@@ -617,8 +627,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     private func handleStderrLine(_ raw: String, from owner: Process) {
         let state = lock.withLock { process === owner ? (secretsToRedact, droppedFrames) : nil }
         guard let (secrets, dropped) = state else { return }
-        let line = Self.redactSecrets(in: raw, secrets: secrets)
-        if line.contains("frame="), line.contains("fps="), var telemetry = Self.parseProgressLine(line) {
+        if var telemetry = Self.parseProgressLine(raw) {
             lock.withLock {
                 if telemetry.framesSent > latestFrame {
                     latestFrame = telemetry.framesSent
@@ -629,7 +638,8 @@ public final class RTMPStreamer: @unchecked Sendable {
             onTelemetry?(telemetry)
             return
         }
-        if let index = Self.failedOutputIndex(line),
+        let line = Self.redactSecrets(in: raw, secrets: secrets)
+        if let index = Self.failedOutputIndex(raw),
            let platform = lock.withLock({ platforms.indices.contains(index) ? platforms[index] : nil }) {
             onDestinationFailure?(platform)
         }
@@ -649,36 +659,51 @@ public final class RTMPStreamer: @unchecked Sendable {
     private static let progressRegex: NSRegularExpression? = try? NSRegularExpression(pattern: #"(\w+)=\s*([^\s]+)"#)
 
     public static func parseProgressLine(_ line: String) -> StreamTelemetry? {
-        var telemetry = StreamTelemetry()
-        guard let regex = progressRegex else { return nil }
-        let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
-        let matches = regex.matches(in: line, range: nsRange)
-
-        var matched = false
+        // Parse only the numeric progress fields. Redacting a numeric stream key
+        // first could change counters, preventing the progress watchdog from resetting.
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("frame="), let regex = progressRegex else { return nil }
+        let matches = regex.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed))
+        var telemetry = StreamTelemetry(bitrate: "N/A", speed: "N/A")
+        var hasFrame = false
+        var hasFPS = false
+        func nonnegativeNumber(_ text: Substring) -> Bool {
+            guard let value = Double(text), value.isFinite else { return false }
+            return value >= 0
+        }
         for match in matches {
-            guard match.numberOfRanges == 3,
-                  let keyRange = Range(match.range(at: 1), in: line),
-                  let valRange = Range(match.range(at: 2), in: line) else { continue }
-            let key = String(line[keyRange])
-            let val = String(line[valRange])
-            switch key {
+            guard let keyRange = Range(match.range(at: 1), in: trimmed),
+                  let valRange = Range(match.range(at: 2), in: trimmed) else { continue }
+            let value = trimmed[valRange]
+            switch trimmed[keyRange] {
             case "frame":
-                telemetry.framesSent = Int(val) ?? 0
-                matched = true
+                guard let frame = Int(value), frame >= 0 else { return nil }
+                telemetry.framesSent = frame
+                hasFrame = true
             case "fps":
-                telemetry.fps = val
-                matched = true
+                guard nonnegativeNumber(value) else { return nil }
+                telemetry.fps = String(value)
+                hasFPS = true
+            case "size", "Lsize":
+                // Human-readable FFmpeg stats use 1024-byte KiB (historically spelled kB).
+                let unit = value.hasSuffix("KiB") ? "KiB" : "kB"
+                if value.hasSuffix(unit), let kib = Int64(value.dropLast(unit.count)), kib >= 0,
+                   kib <= Int64.max / 1024 {
+                    telemetry.muxedBytes = kib * 1024
+                }
             case "bitrate":
-                telemetry.bitrate = val
-                matched = true
+                guard value == "N/A" || ["kbits/s", "Mbits/s"].contains(where: {
+                    value.hasSuffix($0) && nonnegativeNumber(value.dropLast($0.count))
+                }) else { return nil }
+                telemetry.bitrate = String(value)
             case "speed":
-                telemetry.speed = val
-                matched = true
+                guard value == "N/A" || (value.hasSuffix("x") && nonnegativeNumber(value.dropLast())) else { return nil }
+                telemetry.speed = String(value)
             default:
                 break
             }
         }
-        return matched ? telemetry : nil
+        return hasFrame && hasFPS ? telemetry : nil
     }
 }
 

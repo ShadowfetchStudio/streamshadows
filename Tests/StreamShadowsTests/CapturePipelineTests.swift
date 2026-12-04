@@ -188,6 +188,85 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(eventually { mirrored.value > 0 })
     }
 
+    func testFullSurfaceWindowPreservesOpaquePixelsAndCompositesTransparency() throws {
+        // Width 17 also exercises the partial SIMD group and Core Video row padding.
+        let w = 17, h = 8
+        func window(transparentCorner: Bool) throws -> CVPixelBuffer {
+            var pixel: CVPixelBuffer?
+            XCTAssertEqual(CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+            let buffer = try XCTUnwrap(pixel)
+            CVPixelBufferLockBaseAddress(buffer, [])
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            let bytes = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
+            let stride = CVPixelBufferGetBytesPerRow(buffer)
+            memset(bytes, 255, stride * h)
+            if transparentCorner {
+                memset(bytes.advanced(by: (h - 1) * stride + (w - 1) * 4), 0, 4)
+            }
+            return buffer
+        }
+        let compositor = FrameCompositor(metalDevice: nil)
+        var config = CompositorConfig()
+        config.width = w
+        config.height = h
+        config.isStreaming = true
+        config.isPreviewPaused = true
+        compositor.updateConfig(config)
+        let opaqueFrames = Counts(), blendedFrames = Counts()
+        compositor.onEncodedVideoFrame = { buffer in
+            defer { buffer.recycle() }
+            let rgba = buffer.pointer.advanced(by: buffer.byteCount - 4).assumingMemoryBound(to: UInt8.self)
+            if rgba[0] == 255 && rgba[3] == 255 { opaqueFrames.increment() }
+            if (1..<50).contains(rgba[0]) && rgba[3] == 255 { blendedFrames.increment() }
+        }
+        let entireWindow = CGRect(x: 0, y: 0, width: w, height: h)
+        compositor.updateScreenFrame(try window(transparentCorner: false), contentRect: entireWindow)
+        compositor.start()
+        defer { compositor.stop() }
+        XCTAssertTrue(eventually { opaqueFrames.value > 0 })
+        let translucent = try window(transparentCorner: true)
+        let missingGeometry = CaptureManager.windowContentRect([:], pixelBuffer: translucent)
+        XCTAssertEqual(missingGeometry, entireWindow)
+        compositor.updateScreenFrame(translucent, contentRect: missingGeometry)
+        XCTAssertTrue(eventually { blendedFrames.value > 0 })
+    }
+
+    func testFullWindowCompositorServiceTime() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["STREAMSHADOWS_COMPOSITOR_BENCHMARK"] == "1",
+                          "Opt-in 1080p Quartz render-service benchmark")
+        let width = 1920, height = 1080
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+        let source = try XCTUnwrap(pixel)
+        CVPixelBufferLockBaseAddress(source, [])
+        memset(CVPixelBufferGetBaseAddress(source), 255, CVPixelBufferGetBytesPerRow(source) * height)
+        CVPixelBufferUnlockBaseAddress(source, [])
+        let compositor = FrameCompositor(metalDevice: nil)
+        var config = CompositorConfig()
+        config.width = width
+        config.height = height
+        config.isStreaming = true
+        config.isPreviewPaused = true
+        config.fps = 60
+        compositor.updateConfig(config)
+        let frames = Counts()
+        compositor.onEncodedVideoFrame = { frame in frames.increment(); frame.recycle() }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        var samples = [Double]()
+        for tick in 0..<150 {
+            // Keep normal 60 fps clock gating while measuring only the rendering work.
+            Thread.sleep(forTimeInterval: 0.018)
+            compositor.updateScreenFrame(source, contentRect: rect)
+            let start = DispatchTime.now().uptimeNanoseconds
+            compositor.renderTick()
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            if tick >= 20 { samples.append(elapsed) }
+        }
+        XCTAssertEqual(frames.value, 150)
+        samples.sort()
+        print("Full-window service time (ms), 130 samples: p50=\(samples[65]), p95=\(samples[123])")
+    }
+
     func testWindowPaddingIsCenteredAfterResizeOnRetinaCapture() throws {
         let width = 160, height = 90
         var pixel: CVPixelBuffer?
@@ -214,7 +293,6 @@ final class CapturePipelineTests: XCTestCase {
         func setContent(_ points: CGRect) {
             let info: [SCStreamFrameInfo: Any] = [.contentRect: points.dictionaryRepresentation, .scaleFactor: CGFloat(2)]
             let rect = CaptureManager.windowContentRect(info, pixelBuffer: source)
-            XCTAssertNotNil(rect)
             compositor.updateScreenFrame(source, contentRect: rect)
         }
         setContent(CGRect(x: 0, y: 0, width: 50, height: 45))
@@ -324,10 +402,43 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(eventually { audible.value > 0 })
     }
 
-    private func tonePacket() throws -> CMSampleBuffer {
+    func testMixerBoundsTheAgeOfBothLiveInputsAfterAStall() throws {
+        let silence = try tonePacket(amplitude: 0)
+        let marker = try tonePacket()
+        for microphone in [false, true] {
+            let mixer = AudioMixer()
+            var settings = AudioMixerSettings()
+            settings.isStreaming = true
+            mixer.updateSettings(settings)
+            let submit = microphone ? mixer.appendMicAudio : mixer.appendSystemAudio
+            // Simulate capture callbacks accumulating during a half-second mixer stall.
+            for _ in 0..<24 { submit(silence) }
+            submit(marker)
+            let silentChunks = Counts(), markerSeen = Counts()
+            let received = expectation(description: "Newest input reaches the output")
+            mixer.onMixedPCMFrame = { data in
+                guard markerSeen.value == 0 else { return }
+                if data.contains(where: { $0 != 0 }) {
+                    markerSeen.increment()
+                    received.fulfill()
+                } else {
+                    silentChunks.increment()
+                }
+            }
+            let start = DispatchTime.now().uptimeNanoseconds
+            mixer.start()
+            wait(for: [received], timeout: 2)
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            mixer.stop()
+            print("MIXER buffered marker microphone=\(microphone): \(silentChunks.value) preceding chunks, \(elapsed) ms")
+            XCTAssertLessThanOrEqual(silentChunks.value, 5)
+        }
+    }
+
+    private func tonePacket(amplitude: Float = 0.5) throws -> CMSampleBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
                                                  channels: 2, interleaved: true))
-        let samples = [Float](repeating: 0.5, count: AudioMixer.chunkFrames * 2)
+        let samples = [Float](repeating: amplitude, count: AudioMixer.chunkFrames * 2)
         let size = samples.count * MemoryLayout<Float>.size
         var block: CMBlockBuffer?
         XCTAssertEqual(CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: size,

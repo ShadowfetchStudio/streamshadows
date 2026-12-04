@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import os
 
 /// Low-latency local headphone monitor for processed microphone audio (48 kHz stereo Float32).
 /// Only runs an AVAudioEngine while monitoring is explicitly enabled.
@@ -8,8 +9,8 @@ final class MicMonitorEngine: @unchecked Sendable {
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private let format = AVAudioFormat(standardFormatWithSampleRate: AudioMixer.sampleRate, channels: AVAudioChannelCount(AudioMixer.channels))
-    private var scheduledBuffers: Int = 0
-    private let maxScheduledBuffers = 4
+    // Completion can run during stop(). Each player owns its count and its own lock.
+    private var scheduledBuffers = OSAllocatedUnfairLock(initialState: 0)
 
     func setEnabled(_ enabled: Bool) {
         lock.lock()
@@ -27,14 +28,14 @@ final class MicMonitorEngine: @unchecked Sendable {
         guard frameCount > 0 else { return }
 
         lock.lock()
-        guard let engine, engine.isRunning, let player, let format, scheduledBuffers < maxScheduledBuffers else {
-            lock.unlock()
+        defer { lock.unlock() }
+        guard let engine, engine.isRunning, let player, let format,
+              scheduledBuffers.withLock({ $0 < 4 }) else {
             return
         }
         guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)),
               let left = pcmBuffer.floatChannelData?[0],
               let right = pcmBuffer.floatChannelData?[1] else {
-            lock.unlock()
             return
         }
         pcmBuffer.frameLength = AVAudioFrameCount(frameCount)
@@ -42,16 +43,9 @@ final class MicMonitorEngine: @unchecked Sendable {
             left[i] = AudioMixer.softClip(samples[i * 2] * gain)
             right[i] = AudioMixer.softClip(samples[i * 2 + 1] * gain)
         }
-        scheduledBuffers += 1
-        lock.unlock()
-
-        player.scheduleBuffer(pcmBuffer) { [weak self] in
-            self?.lock.withLock {
-                if let self, self.scheduledBuffers > 0 {
-                    self.scheduledBuffers -= 1
-                }
-            }
-        }
+        let count = scheduledBuffers
+        count.withLock { $0 += 1 }
+        player.scheduleBuffer(pcmBuffer) { count.withLock { $0 -= 1 } }
     }
 
     func stop() {
@@ -59,7 +53,8 @@ final class MicMonitorEngine: @unchecked Sendable {
     }
 
     private func startLocked() {
-        guard engine == nil, let format else { return }
+        guard engine?.isRunning != true, let format else { return }
+        stopLocked()
         let newEngine = AVAudioEngine()
         let newPlayer = AVAudioPlayerNode()
         newEngine.attach(newPlayer)
@@ -69,7 +64,7 @@ final class MicMonitorEngine: @unchecked Sendable {
             newPlayer.play()
             self.engine = newEngine
             self.player = newPlayer
-            self.scheduledBuffers = 0
+            self.scheduledBuffers = OSAllocatedUnfairLock(initialState: 0)
         } catch {
             newEngine.stop()
         }
@@ -80,7 +75,6 @@ final class MicMonitorEngine: @unchecked Sendable {
         engine?.stop()
         player = nil
         engine = nil
-        scheduledBuffers = 0
     }
 
     deinit {

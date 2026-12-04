@@ -4,9 +4,11 @@ A native macOS livestreaming and recording studio built with SwiftUI, ScreenCapt
 
 Stream your desktop, a single application window, your camera, or both (with rounded or circular Picture-in-Picture) to **YouTube**, **Twitch**, **X (Twitter)**, and **Custom RTMP(S)** (Kick, Rumble, Restream, etc.) — individually or simultaneously — up to **1440p60**, and record locally to **MP4**, **MKV**, or **MOV**.
 
-![StreamShadows in dark mode showing the studio preview, mixer and Sources inspector with sample content](docs/images/studio-dark.png)
+![StreamShadows in dark mode showing the live encoder slowdown, studio preview, mixer and Sources inspector with sample content](docs/images/studio-dark.png)
 
-[View the compact studio in light mode](docs/images/studio-light.png)
+[Compact preflight and YouTube setup](docs/images/studio-light.png) · [Output and local latency check](docs/images/studio-output.png)
+
+The screenshots render the native studio with sample footage and telemetry.
 
 ## Download for Mac
 
@@ -19,6 +21,8 @@ Stream your desktop, a single application window, your camera, or both (with rou
 Use a trusted FFmpeg executable. During a broadcast, local tools able to inspect its process arguments can read the destination stream keys.
 
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
+
+For YouTube game streams, see the [latency and troubleshooting guide](docs/YOUTUBE.md).
 
 ## Capturing a game
 
@@ -64,7 +68,7 @@ With the Apple hardware encoder, high quality targets 12 Mbps at 720p30, 20 Mbps
 
 1. Choose a source and check the picture and audio meters in the preview.
 2. In **Destinations**, enable the platforms you want. Paste the stream key for each one. For X, also paste the regional server address supplied by X Producer. **Set Up Stream** takes you to the missing setting.
-3. Press **Go Live**. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
+3. The preflight strip opens the relevant inspector for each source, destination or output issue. Press **Go Live**. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
 4. For an interactive YouTube stream, select low or ultra-low latency in YouTube Live Control Room before going live. The app controls capture and encoder buffering. The platform controls viewer playback delay.
 
 When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 kbps AAC. A simultaneous recording keeps the selected resolution and frame rate. With **Auto-reconnect** enabled before going live, the encoder retries a dropped multistream destination up to three times while the other feeds and local recording continue. If those retries fail, the header marks the disconnected destination. If the whole encoder exits unexpectedly, the app can restart it up to five times with increasing delays.
@@ -77,6 +81,7 @@ Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`
 
 | Shortcut | Action |
 | --- | --- |
+| `⌥⌘P` | Toggle Focus Preview |
 | `⌘⇧R` | Start / Stop Recording |
 | `⌘⇧P` | Pause / Resume Recording |
 | `⌘⇧L` | Go Live / Stop Stream |
@@ -133,4 +138,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build and GitHub checks, see the [release audit](docs/RELEASE-1.6.0-AUDIT.md). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build and GitHub checks, see the [2.1.0 release audit](docs/RELEASE-2.1.0-AUDIT.md). The [1.5.0 QA report](docs/QA.md) retains the earlier endurance measurements and their coverage limits.

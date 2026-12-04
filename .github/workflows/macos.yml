@@ -27,9 +27,13 @@ jobs:
           ffprobe -version
           swift --version
       - name: Run unit and workflow tests
-        run: swift test -c release --filter '(^|\.)(StreamShadowsTests|WorkflowTests|AudioTimingTests|CapturePipelineTests)/'
+        run: swift test -c release --skip 'PublisherIntegrationTests/|StudioSnapshotTests/'
       - name: Exercise software streaming and recording over loopback
-        run: swift test -c release --filter 'PublisherIntegrationTests/test(ActiveEncoders|PublisherKeeps|RecorderKeeps|StartupFailure|SoftwareMultistream|SoftwareGameplayLowMotionBitrateStaysConstant|SimultaneousStreamAndRecording|RecordingClockAfterVideoGapAndPause)'
+        run: swift test -c release --filter 'PublisherIntegrationTests/test(ActiveEncoders|PublisherKeeps|RecorderKeeps|StartupFailure|DiskFullEncoderExit|RecordingFolderConflict|LowDiskReserve|SoftwareMultistream|SoftwareGameplayLowMotionBitrateStaysConstant|SimultaneousStreamAndRecording|RecordingClockAfterVideoGapAndPause)'
+      - name: Measure software capture-to-decoded-pixel latency
+        env:
+          STREAMSHADOWS_STRESS: '1'
+        run: swift test -c release --skip-build --filter 'PublisherIntegrationTests/testSoftwareDecoded(LoopbackLatency|LatencyUnderBackpressureAndRecovery)'
       - name: Verify release bundle and archive
         env:
           CODESIGN_IDENTITY: '-'
@@ -39,4 +43,9 @@ jobs:
             ./scripts/package-release.sh --allow-adhoc "$GITHUB_REF_NAME"
           else
             ./scripts/package-release.sh --allow-adhoc
+          fi
+          (cd dist && shasum -a 256 -c StreamShadows-*-mac-arm64.zip.sha256)
+          if ./scripts/package-release.sh; then
+            echo "::error::Public packaging accepted an ad-hoc signature."
+            exit 1
           fi

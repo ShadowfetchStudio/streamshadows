@@ -40,14 +40,16 @@ public struct FloatRingBuffer: Sendable {
         self.storage = [Float](repeating: 0, count: self.capacity)
     }
 
-    public mutating func push(_ samples: [Float]) {
+    public mutating func push(_ samples: [Float], maximumQueuedSamples: Int? = nil) {
         guard !samples.isEmpty else { return }
         // If incoming chunk exceeds total capacity, keep only the newest `capacity` samples
         let sliceStart = max(0, samples.count - capacity)
         let incomingCount = samples.count - sliceStart
 
-        // Drop oldest samples if buffer would overflow
-        let overflow = (count + incomingCount) - capacity
+        // Keep the current callback intact when the device supplies a large block.
+        // Under load, retire older blocks before they make live audio lag the picture.
+        let limit = min(capacity, max(incomingCount, maximumQueuedSamples ?? capacity))
+        let overflow = (count + incomingCount) - limit
         if overflow > 0 {
             head = (head + overflow) % capacity
             count -= overflow
@@ -152,6 +154,9 @@ public final class AudioMixer: @unchecked Sendable {
     private var settings = AudioMixerSettings()
 
     // Interleaved stereo Float32 ring buffers (max ~0.5s = 48000 floats)
+    // Six 20 ms callbacks cover normal capture jitter while bounding backlog after a stall.
+    // The separate, user-configured microphone delay line keeps its full capacity.
+    private static let liveInputSampleLimit = chunkFrames * channels * 6
     private var systemBuffer = FloatRingBuffer(capacity: 48_000)
     private var micBuffer = FloatRingBuffer(capacity: 48_000)
     private var micDelayLine = FloatRingBuffer(capacity: 48_000)
@@ -288,7 +293,7 @@ public final class AudioMixer: @unchecked Sendable {
         }
         currentSystemPeak = max(peak, currentSystemPeak * 0.7)
 
-        systemBuffer.push(stereo)
+        systemBuffer.push(stereo, maximumQueuedSamples: Self.liveInputSampleLimit)
     }
 
     public func appendMicAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -306,7 +311,7 @@ public final class AudioMixer: @unchecked Sendable {
         }
         currentMicPeak = max(peak, currentMicPeak * 0.7)
 
-        micBuffer.push(stereo)
+        micBuffer.push(stereo, maximumQueuedSamples: Self.liveInputSampleLimit)
     }
 
     private func mixTick() {

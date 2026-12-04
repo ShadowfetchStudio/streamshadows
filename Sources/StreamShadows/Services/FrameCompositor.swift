@@ -260,7 +260,8 @@ public final class FrameCompositor: @unchecked Sendable {
         }
     }
 
-    private func renderTick() {
+    // The timer owns this call while running. A benchmark can drive an unstarted compositor synchronously.
+    func renderTick() {
         let nowNs = DispatchTime.now().uptimeNanoseconds
 
         lock.lock()
@@ -312,9 +313,10 @@ public final class FrameCompositor: @unchecked Sendable {
         if shouldEmitStreamFrame,
            let onEncodedVideoFrame,
            cfg.mode == .screenOnly,
-           contentRect == nil,
+           (contentRect == nil || contentRect == canvasRect),
            let screenBuf,
-           let directBuffer = copyDirectBGRA(screenBuf, width: canvasWidth, height: canvasHeight) {
+           let directBuffer = copyDirectBGRA(screenBuf, width: canvasWidth, height: canvasHeight,
+                                             requiresOpaqueWindow: contentRect != nil) {
             emitEncodedFrame(directBuffer, revision: revision, handler: onEncodedVideoFrame)
             shouldEmitStreamFrame = false
             if !needsPreview {
@@ -406,7 +408,8 @@ public final class FrameCompositor: @unchecked Sendable {
         }
     }
 
-    private func copyDirectBGRA(_ pixelBuffer: CVPixelBuffer, width: Int, height: Int) -> PooledFrameBuffer? {
+    private func copyDirectBGRA(_ pixelBuffer: CVPixelBuffer, width: Int, height: Int,
+                                requiresOpaqueWindow: Bool) -> PooledFrameBuffer? {
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
               CVPixelBufferGetWidth(pixelBuffer) == width,
               CVPixelBufferGetHeight(pixelBuffer) == height,
@@ -419,6 +422,23 @@ public final class FrameCompositor: @unchecked Sendable {
         let dstRowBytes = width * 4
         guard srcRowBytes >= dstRowBytes else { return nil }
 
+        if requiresOpaqueWindow {
+            // A translucent window still needs the studio backdrop behind its pixels.
+            let alpha = SIMD8<UInt32>(repeating: 0xff00_0000)
+            for row in 0..<height {
+                let pixels = srcBase.advanced(by: row * srcRowBytes)
+                var x = 0
+                while x + 8 <= width {
+                    let group = pixels.loadUnaligned(fromByteOffset: x * 4, as: SIMD8<UInt32>.self)
+                    if group & alpha != alpha { return nil }
+                    x += 8
+                }
+                while x < width {
+                    if pixels.load(fromByteOffset: x * 4 + 3, as: UInt8.self) != 255 { return nil }
+                    x += 1
+                }
+            }
+        }
         let buffer = bufferPool.acquire(byteCount: dstRowBytes * height)
         if srcRowBytes == dstRowBytes {
             buffer.pointer.copyMemory(from: srcBase, byteCount: dstRowBytes * height)

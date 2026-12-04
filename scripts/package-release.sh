@@ -23,7 +23,13 @@ if ! grep -Fq '(https://github.com/ShadowfetchStudio/streamshadows/releases/late
     echo "The README download section must link to the latest release" >&2
     exit 1
 fi
-lipo -verify_arch arm64 "$app/Contents/MacOS/StreamShadows"
+if [[ "$(lipo -archs "$app/Contents/MacOS/StreamShadows")" != arm64 ]]; then
+    echo "The Mac release must contain a thin arm64 application executable." >&2
+    exit 1
+fi
+if [[ -e "$app/Contents/Resources/ffmpeg" ]]; then
+    lipo -verify_arch arm64 "$app/Contents/Resources/ffmpeg"
+fi
 codesign --verify --deep --strict --verbose=2 "$app"
 if [[ "$allow_adhoc" == false ]]; then
     # Require the same Apple signing team and bundle identity as the installed release.
@@ -37,6 +43,14 @@ fi
 archive="StreamShadows-$version-mac-arm64.zip"
 stage="$(mktemp -d "$PWD/dist/.package.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
+# Verify the actual signed capabilities, including the absence of unexpected entitlements.
+codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert xml1 -o "$stage/signed.plist" -
+plutil -convert xml1 -o "$stage/expected.plist" Resources/StreamShadows.entitlements
+if ! cmp -s "$stage/expected.plist" "$stage/signed.plist"; then
+    echo "Signed capabilities do not match Resources/StreamShadows.entitlements." >&2
+    exit 1
+fi
+
 ditto -c -k --keepParent "$app" "$stage/$archive"
 ditto -x -k "$stage/$archive" "$stage/unpacked"
 codesign --verify --deep --strict "$stage/unpacked/StreamShadows.app"

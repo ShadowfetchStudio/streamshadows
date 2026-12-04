@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.0
+
+Build 15 for Apple silicon, macOS 14 or later.
+
+- The publisher keeps one waiting picture while an active write finishes. A new arrival replaces an outdated waiting frame under sustained backpressure.
+- The Output inspector measures eight real local picture changes through the selected encoder. The studio adds actionable preflight checks, recent encoder health and Focus Preview (⌥⌘P).
+- Window capture can use a direct BGRA copy for opaque full-size game frames. The mixer bounds stale microphone and desktop callbacks after a stall.
+- The recorder checks disk headroom during a take and protects files and directories that change while a recording is running. Saved mutes survive relaunch. The menu bar shows simultaneous recording and live status.
+- Signed custom ingest URLs retain their query parameters. Customized addresses migrate to Keychain, with retry on storage failure.
+- With X enabled, a 1440p capture now feeds 1080p30 to the shared live encoder. Simultaneous local recordings retain the selected resolution and frame rate.
+- Release packaging checks the executable architecture and signed entitlements and verifies the extracted archive. CI exercises software loopback latency and the public signing gate.
+
 ## 2.0.0
 
 Build 14 for Apple silicon, macOS 14 or later.

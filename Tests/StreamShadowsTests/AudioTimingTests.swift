@@ -27,6 +27,18 @@ final class AudioTimingTests: XCTestCase {
         }
     }
 
+    func testBacklogLimitPreservesLargeDevicePacketsAndWraparound() {
+        var samples = FloatRingBuffer(capacity: 12)
+        samples.push([1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(samples.pop(count: 4), [1, 2, 3, 4])
+        samples.push([7, 8, 9, 10, 11, 12, 13, 14], maximumQueuedSamples: 6)
+        XCTAssertEqual(samples.count, 8)
+        XCTAssertEqual(samples.pop(count: 8), [7, 8, 9, 10, 11, 12, 13, 14])
+        samples.push([1, 2, 3, 4], maximumQueuedSamples: 6)
+        samples.push([5, 6, 7, 8], maximumQueuedSamples: 6)
+        XCTAssertEqual(samples.pop(count: 6), [3, 4, 5, 6, 7, 8])
+    }
+
     func testDeviceRateChangeStartsWithNewInput() {
         var device = StereoStreamResampler()
         _ = device.convert([1, -1, 1, -1], from: 44_100)

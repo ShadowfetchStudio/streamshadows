@@ -2,6 +2,19 @@ import XCTest
 @testable import StreamShadows
 
 final class StreamShadowsTests: XCTestCase {
+    func test1440pCaptureKeepsFullSizeUnlessPublishingToX() throws {
+        for includesX in [false, true] {
+            let args = RTMPStreamer.buildFFmpegArguments(videoPipePath: "video", audioPipePath: "audio",
+                preset: .p1440_60, encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/test"],
+                includesX: includesX)
+            func value(_ flag: String) throws -> String { args[try XCTUnwrap(args.firstIndex(of: flag)) + 1] }
+            XCTAssertEqual(try value("-video_size"), "2560x1440")
+            XCTAssertEqual(try value("-r"), includesX ? "30" : "60")
+            XCTAssertEqual(try value("-b:v"), includesX ? "4500k" : "12000k")
+            XCTAssertEqual(try value("-vf").contains("scale=1920:1080"), includesX)
+        }
+    }
+
     func testDestinationFullRTMPURLFormattingAndValidation() {
         let yt = StreamDestinationConfig(
             platform: .youtube,

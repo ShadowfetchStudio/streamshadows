@@ -27,6 +27,12 @@ An explicit FFmpeg path must point to an executable file. Clear the path to resu
 
 Source paths are relative to `Sources/StreamShadows/`. Preferences persist under `com.shadowfetch.streamshadows`. Stream keys are stored in the user's macOS Keychain and redacted from encoder diagnostics. During a broadcast FFmpeg receives the destination URL and stream key as process arguments. Local tools with permission to inspect the running encoder can read those arguments. Select a trusted executable and omit process listings from shared diagnostics. A release build should retain the bundle identifier and signing identity so an update can continue using the existing configuration.
 
+## Settings and rollback
+
+For deployment, quit the old app after any recording has finished. Keep a copy of the old signed bundle and export its preferences to a private folder, e.g. `defaults export com.shadowfetch.streamshadows /path/to/private/StreamShadows.plist`. Treat that file as confidential because older versions stored custom ingest URLs in it. Never put it in an issue, support log, or Git repository.
+
+On first launch, 2.1 migrates customized ingest addresses to the existing macOS Keychain service. Built-in defaults need no migration. If Keychain rejects the write, the old value remains recoverable and the app reports a warning. Existing stream keys retain their accounts. To roll back to 2.0, quit 2.1, restore the original signed app, and import the saved preferences with `defaults import com.shadowfetch.streamshadows /path/to/private/StreamShadows.plist`. Reopen the app and check Sources and Destinations before broadcasting. The old binary reads custom ingest addresses from its preference domain.
+
 ## Verification
 
 ```bash
@@ -42,8 +48,8 @@ The extended suite uses synthetic frames and audio, local RTMP receivers, ffprob
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v2.0.0
-(cd dist && shasum -a 256 -c StreamShadows-2.0.0-mac-arm64.zip.sha256)
+./scripts/package-release.sh v2.1.0
+(cd dist && shasum -a 256 -c StreamShadows-2.1.0-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 
@@ -59,3 +65,15 @@ Apple Development signing and Developer ID distribution serve different workflow
 - The FFmpeg FIFO muxer defines retry limits, recovery delays and handling of failed outputs. [FIFO options](https://ffmpeg.org/ffmpeg-formats.html#fifo)
 - Check API availability before raising deployment requirements. [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit) · [Swift releases](https://www.swift.org/install/)
 - Verify toolchain changes against the hosted macOS image and the Swift package manifest. [macOS runner inventory](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
+
+### Reproducing the 2.1 latency checks
+
+On Apple silicon with FFmpeg and ffprobe on PATH, the first command compares healthy, paced and recovered software encoding. The second times the opaque window compositor. The pacing fixture uses Python 3 solely during testing. The distributed app does not need Python.
+
+```sh
+STREAMSHADOWS_STRESS=1 swift test -c release --filter testSoftwareDecoded
+STREAMSHADOWS_COMPOSITOR_BENCHMARK=1 swift test -c release --filter testFullWindowCompositorServiceTime
+swift test -c release --filter testMixerBoundsTheAgeOfBothLiveInputsAfterAStall
+```
+
+For an offline spot check of the complete packaged binary, use **Output → Local latency check**. See the [release audit](RELEASE-2.1.0-AUDIT.md) for the exact workloads, comparison conditions and coverage limits.

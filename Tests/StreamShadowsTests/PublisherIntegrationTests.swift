@@ -237,7 +237,8 @@ final class PublisherIntegrationTests: XCTestCase {
                 XCTFail("No media received at \(url.lastPathComponent)")
                 continue
             }
-            try inspect(url, preset: preset, fps: platforms.contains(.x) && preset == .p1080_60 ? 30 : preset.fps,
+            let output = preset.publishingPreset(includesX: platforms.contains(.x))
+            try inspect(url, preset: output, fps: output.fps,
                         duration: seconds + 1.05, live: true, recovered: url == replacementURL)
         }
         if !receivers.isEmpty {
@@ -381,9 +382,27 @@ final class PublisherIntegrationTests: XCTestCase {
         try verifyDecodedLoopbackLatency(encoder: .softwareX264)
     }
 
-    private func verifyDecodedLoopbackLatency(encoder: VideoEncoderPreference) throws {
+    func testSoftwareDecodedLatencyUnderBackpressureAndRecovery() throws {
+        try verifyDecodedLoopbackLatency(encoder: .softwareX264, throttleInput: true)
+    }
+
+    private func verifyDecodedLoopbackLatency(encoder: VideoEncoderPreference, throttleInput: Bool = false) throws {
         guard ProcessInfo.processInfo.environment["STREAMSHADOWS_STRESS"] == "1" else { throw XCTSkip("Extended timing test") }
         let binary = try executable("ffmpeg")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-latency-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var publisherBinary = binary
+        if throttleInput {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Fixtures/pace-video-input.py")
+            let launcher = folder.appendingPathComponent("paced-encoder")
+            try FileManager.default.copyItem(at: fixture, to: launcher)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: launcher.path)
+            try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("engine").path,
+                                                       withDestinationPath: binary)
+            publisherBinary = launcher.path
+        }
         let base = "rtmp://127.0.0.1:\(try port())/live"
         let destination = StreamDestinationConfig(platform: .youtube, isEnabled: true, ingestURL: base, streamKey: "latency")
         let receiver = Process()
@@ -430,20 +449,40 @@ final class PublisherIntegrationTests: XCTestCase {
         mixer.updateSettings(mix)
         mixer.onMixedPCMFrame = { publisher.writeAudioFrame($0) }
         Thread.sleep(forTimeInterval: 0.25)
-        try publisher.start(destinations: [destination], preset: .p720_30, encoder: encoder, customFFmpegPath: binary)
+        try publisher.start(destinations: [destination], preset: .p720_30, encoder: encoder, customFFmpegPath: publisherBinary)
         compositor.start()
         mixer.start()
         Thread.sleep(forTimeInterval: 1.5)
-        for index in 1...8 {
-            clock.sent(bright: !index.isMultiple(of: 2))
-            compositor.updateScreenFrame(frames[index % 2])
-            Thread.sleep(forTimeInterval: 0.8)
+
+        func measure(pulses: Int, spacing: Double, phase: String) throws -> Double {
+            let previousSamples = clock.delays.count
+            let previousDrops = publisher.droppedVideoFrames
+            for index in 1...pulses {
+                clock.sent(bright: !index.isMultiple(of: 2))
+                compositor.updateScreenFrame(frames[index % 2])
+                // Sample different phases of the 30 Hz compositor.
+                Thread.sleep(forTimeInterval: spacing)
+            }
+            let delays = clock.delays.dropFirst(previousSamples).sorted()
+            XCTAssertEqual(delays.count, pulses, "Missing decoded pulses during \(phase)")
+            guard delays.count == pulses else { throw CocoaError(.coderValueNotFound) }
+            let median = (delays[(pulses - 1) / 2] + delays[pulses / 2]) / 2
+            print("LOOPBACK \(phase) \(encoder.rawValue) pulses=\(pulses) median=\(median) ms max=\(delays[pulses - 1]) ms dropped=\(publisher.droppedVideoFrames - previousDrops)")
+            return median
         }
-        let delays = clock.delays.sorted()
-        XCTAssertEqual(delays.count, 8)
-        if delays.count == 8 {
-            print("LOOPBACK capture change to decoded pixel: median=\(delays[4]) ms max=\(delays[7]) ms")
-            XCTAssertLessThan(delays[7], 600)
+
+        if throttleInput {
+            let loaded = try measure(pulses: 8, spacing: 1.217, phase: "15 fps reader")
+            XCTAssertGreaterThan(publisher.droppedVideoFrames, 0)
+            // The relay now reads at full speed. Keep the same publisher, receiver, and media clocks.
+            try Data().write(to: folder.appendingPathComponent("full-speed"))
+            Thread.sleep(forTimeInterval: 1)
+            let recovered = try measure(pulses: 4, spacing: 0.617, phase: "recovered")
+            XCTAssertLessThan(loaded, 450, "Stale input pictures persisted at the encoder")
+            XCTAssertLessThan(recovered, loaded)
+        } else {
+            _ = try measure(pulses: 8, spacing: 0.617, phase: "steady")
+            XCTAssertLessThan(try XCTUnwrap(clock.delays.max()), 600)
         }
     }
 

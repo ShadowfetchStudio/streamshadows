@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -22,13 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if vm.isEncodingActive {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Stop Active Broadcast / Recording?"
-            alert.informativeText = "StreamShadows is currently streaming or recording. Quitting now will stop the broadcast and finalize your recording."
-            alert.addButton(withTitle: "Stop & Quit")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = "Quit StreamShadows?"
+            alert.informativeText = "Quitting stops active outputs and lets the recorder finalize its file."
+            alert.addButton(withTitle: "Keep Running").keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: "Stop and Quit").hasDestructiveAction = true
 
             let response = alert.runModal()
-            if response != .alertFirstButtonReturn {
+            if response != .alertSecondButtonReturn {
                 return .terminateCancel
             }
         }
@@ -60,7 +60,7 @@ struct StreamShadowsApp: App {
                     viewModel.toggleRecording()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!viewModel.recordingState.isActive && !viewModel.canStartRecording)
+                .disabled(viewModel.recordingState == .stopping || (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
 
                 Button(viewModel.recordingState.isPaused ? "Resume Recording" : "Pause Recording") {
                     viewModel.togglePauseRecording()
@@ -74,7 +74,7 @@ struct StreamShadowsApp: App {
                     viewModel.toggleStream()
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
-                .disabled(!viewModel.streamState.isActive && !viewModel.canStartStream)
+                .disabled(viewModel.streamState == .stopping || (!viewModel.streamState.isActive && !viewModel.canStartStream))
 
                 Divider()
 
@@ -123,14 +123,12 @@ struct StreamShadowsApp: App {
 
     @ViewBuilder
     private var menuBarLabel: some View {
-        if viewModel.streamState.isLive {
-            Label("SENDING", systemImage: "dot.radiowaves.left.and.right")
-        } else if viewModel.recordingState.isRecording {
-            Label("REC", systemImage: "record.circle.fill")
-        } else if viewModel.recordingState.isPaused {
-            Label("PAUSED", systemImage: "pause.circle.fill")
+        let status = MenuBarStatus(stream: viewModel.streamState, recording: viewModel.recordingState)
+        if status.title.isEmpty {
+            Image(systemName: status.symbol).accessibilityLabel("StreamShadows")
         } else {
-            Image(systemName: "dot.radiowaves.left.and.right")
+            Label(status.title, systemImage: status.symbol)
+                .accessibilityLabel("StreamShadows, \(status.description)")
         }
     }
 
@@ -143,7 +141,7 @@ struct StreamShadowsApp: App {
         Button(viewModel.recordingState.isActive ? "Stop Recording (\(viewModel.recordingElapsedText))" : "Start Recording…") {
             viewModel.toggleRecording()
         }
-        .disabled(!viewModel.recordingState.isActive && !viewModel.canStartRecording)
+        .disabled(viewModel.recordingState == .stopping || (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
 
         if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
             Button(viewModel.recordingState.isPaused ? "Resume Recording" : "Pause Recording") {
@@ -154,7 +152,7 @@ struct StreamShadowsApp: App {
         Button(viewModel.streamState.isActive ? "Stop Stream (\(viewModel.elapsedTimeText))" : "Go Live") {
             viewModel.toggleStream()
         }
-        .disabled(!viewModel.streamState.isActive && !viewModel.canStartStream)
+        .disabled(viewModel.streamState == .stopping || (!viewModel.streamState.isActive && !viewModel.canStartStream))
 
         Divider()
 
@@ -179,5 +177,39 @@ private struct ShowMainWindowButton: View {
             NSApp.activate()
             openWindow(id: "main")
         }
+    }
+}
+
+struct MenuBarStatus {
+    let title: String
+    let description: String
+    let symbol: String
+
+    init(stream: StreamState, recording: RecordingState) {
+        typealias Output = (title: String, description: String, symbol: String)
+        let broadcast: Output?
+        switch stream {
+        case .starting: broadcast = ("STARTING", "Starting stream", "dot.radiowaves.left.and.right")
+        case .live: broadcast = ("SENDING", "Sending stream", "dot.radiowaves.left.and.right")
+        case .reconnecting: broadcast = ("RETRY", "Reconnecting stream", "arrow.clockwise")
+        case .stopping: broadcast = ("ENDING", "Stopping stream", "stop.circle")
+        case .error: broadcast = ("STREAM ERR", "Stream error", "exclamationmark.triangle")
+        case .idle: broadcast = nil
+        }
+
+        let take: Output?
+        switch recording {
+        case .countdown(let remaining, _): take = ("REC \(remaining)", "Recording starts in \(remaining)", "timer")
+        case .recording: take = ("REC", "Recording", "record.circle.fill")
+        case .paused: take = ("PAUSED", "Recording paused", "pause.circle.fill")
+        case .stopping: take = ("SAVING", "Finalizing recording", "externaldrive")
+        case .error: take = ("REC ERR", "Recording error", "exclamationmark.triangle")
+        case .idle: take = nil
+        }
+
+        let states = [broadcast, take].compactMap { $0 }
+        title = states.map { $0.title }.joined(separator: " · ")
+        description = states.map { $0.description }.joined(separator: ", ")
+        symbol = states.first?.symbol ?? "dot.radiowaves.left.and.right"
     }
 }

@@ -29,7 +29,7 @@ public enum LocalRecorderError: LocalizedError, Sendable {
 public final class LocalRecorder: @unchecked Sendable {
     public static let maxPendingVideoFrames = 3
     public static let maxPendingAudioFrames = 16
-    public static let minimumFreeDiskBytes: Int64 = 150 * 1024 * 1024 // 150 MB
+    public static let minimumFreeDiskBytes: Int64 = 150 * 1024 * 1024 // 150 MiB
 
     private let lock = NSLock()
     private let lifecycle = NSLock()
@@ -44,6 +44,10 @@ public final class LocalRecorder: @unchecked Sendable {
     private var isStopping = true
     private var isPaused = false
     private var lastErrorLine: String?
+    private var lowSpaceStop = false
+    private var diskMonitor: DispatchSourceTimer?
+    private let diskSpace: @Sendable (URL) -> Int64?
+    private let diskCheckInterval: DispatchTimeInterval
 
     private var pendingVideoFrames: Int = 0
     private var pendingAudioFrames: Int = 0
@@ -55,7 +59,13 @@ public final class LocalRecorder: @unchecked Sendable {
     public var onLogLine: (@Sendable (String) -> Void)?
     public var onFinished: (@Sendable (URL?, Int32, String?) -> Void)?
 
-    public init() {
+    public convenience init() {
+        self.init(diskCheckInterval: .seconds(5), diskSpace: Self.availableDiskSpaceBytes(for:))
+    }
+
+    init(diskCheckInterval: DispatchTimeInterval, diskSpace: @escaping @Sendable (URL) -> Int64?) {
+        self.diskCheckInterval = diskCheckInterval
+        self.diskSpace = diskSpace
         signal(SIGPIPE, SIG_IGN)
     }
 
@@ -199,11 +209,13 @@ public final class LocalRecorder: @unchecked Sendable {
             throw LocalRecorderError.directoryCreationFailed(error.localizedDescription)
         }
 
-        if let freeBytes = Self.availableDiskSpaceBytes(for: parentDir), freeBytes < Self.minimumFreeDiskBytes {
+        if let freeBytes = diskSpace(parentDir), freeBytes < Self.minimumFreeDiskBytes {
             throw LocalRecorderError.insufficientDiskSpace(
                 "Not enough disk space to record (\(Self.formatByteCount(freeBytes)) available). Free up space or choose another drive."
             )
         }
+
+        let destination = try RecordingDestination(outputURL)
 
         // Finalize alongside the destination so approving Replace in the save panel
         // cannot truncate the previous take if capture fails or is stopped early.
@@ -234,6 +246,7 @@ public final class LocalRecorder: @unchecked Sendable {
             self.isStopping = false
             self.isPaused = false
             self.lastErrorLine = nil
+            self.lowSpaceStop = false
             self.pendingVideoFrames = 0
             self.pendingAudioFrames = 0
             self.droppedFrames = 0
@@ -252,9 +265,9 @@ public final class LocalRecorder: @unchecked Sendable {
             diagnostics.finish()
             guard let self else { return }
             let code = terminatedProc.terminationStatus
-            let detail = self.lock.withLock {
+            let (detail, lowSpaceStop) = self.lock.withLock {
                 self.isStopping = true
-                return self.lastErrorLine
+                return (self.lastErrorLine, self.lowSpaceStop)
             }
             let manager = FileManager.default
             let size = (try? staging.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -262,12 +275,11 @@ public final class LocalRecorder: @unchecked Sendable {
             var errorMessage: String?
             if code == 0 && size > 0 {
                 do {
-                    if manager.fileExists(atPath: outputURL.path) {
-                        _ = try manager.replaceItemAt(outputURL, withItemAt: staging)
-                    } else {
-                        try manager.moveItem(at: staging, to: outputURL)
-                    }
+                    try destination.publish(staging)
                     finalURL = outputURL
+                    if lowSpaceStop {
+                        errorMessage = "Recording stopped because the drive is low on space. Your take was saved at \(outputURL.path)."
+                    }
                 } catch {
                     errorMessage = "Could not finalize recording. Recover the take at \(staging.path): \(error.localizedDescription)"
                 }
@@ -299,6 +311,16 @@ public final class LocalRecorder: @unchecked Sendable {
         lock.withLock {
             guard self.process === proc, !isStopping else { return }
             inputHandle = handle
+            // Capacity checks on a network or removable volume can block. Keep them
+            // away from the media writer and never let an old check stop a new take.
+            let monitor = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+            monitor.schedule(deadline: .now() + diskCheckInterval, repeating: diskCheckInterval, leeway: .milliseconds(100))
+            monitor.setEventHandler { [weak self, diskSpace] in
+                guard let free = diskSpace(parentDir), free < Self.minimumFreeDiskBytes else { return }
+                _ = self?.requestStop(lowSpaceOwner: proc)
+            }
+            diskMonitor = monitor
+            monitor.resume()
             writer.async {
                 Self.writeData(TimestampedCapture.header(preset: preset), to: handle.fileDescriptor)
             }
@@ -369,9 +391,15 @@ public final class LocalRecorder: @unchecked Sendable {
         _ = requestStop()
     }
 
-    private func requestStop() -> Process? {
-        let (proc, shouldStop) = lifecycle.withLock {
+    private func requestStop(lowSpaceOwner: Process? = nil) -> Process? {
+        let (proc, shouldStop): (Process?, Bool) = lifecycle.withLock {
             lock.withLock {
+                if let lowSpaceOwner {
+                    guard process === lowSpaceOwner, !isStopping else { return (nil, false) }
+                    lowSpaceStop = true
+                }
+                diskMonitor?.cancel()
+                diskMonitor = nil
                 let shouldStop = !isStopping
                 isStopping = true
                 isPaused = false
@@ -406,6 +434,8 @@ public final class LocalRecorder: @unchecked Sendable {
 
     private func cleanupInput() {
         lock.withLock {
+            diskMonitor?.cancel()
+            diskMonitor = nil
             closeInputLocked()
             process = nil
             stagingURL = nil
