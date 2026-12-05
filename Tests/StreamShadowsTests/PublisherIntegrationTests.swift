@@ -253,7 +253,8 @@ final class PublisherIntegrationTests: XCTestCase {
                 XCTFail("No media received at \(url.lastPathComponent)")
                 continue
             }
-            try inspect(url, preset: preset, fps: preset.publishingFPS(includesX: platforms.contains(.x)),
+            let expectedFPS = PublishingProfile(preset: preset, platforms: platforms, latencyMode: .ultraLow).fps
+            try inspect(url, preset: preset, fps: expectedFPS,
                         duration: seconds + 1.05, live: true, recovered: url == replacementURL)
         }
         if !receivers.isEmpty {
@@ -727,7 +728,7 @@ final class PublisherIntegrationTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["STREAMSHADOWS_STRESS"] == "1" else {
             throw XCTSkip("Set STREAMSHADOWS_STRESS=1 for the full local receiver matrix.")
         }
-        let platforms = StreamingPlatform.allCases
+        let platforms: [StreamingPlatform] = [.youtube, .twitch, .kick, .x]
         for (i, preset) in VideoQualityPreset.allCases.enumerated() {
             for (j, encoder) in VideoEncoderPreference.allCases.enumerated() {
                 let targets = j == 0 ? platforms : [platforms[i % platforms.count]]

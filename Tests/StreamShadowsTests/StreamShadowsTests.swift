@@ -85,7 +85,11 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertTrue(multiArgs.contains("libx264"))
         XCTAssertTrue(multiArgs.contains("tee"))
         XCTAssertTrue(multiArgs.contains {
-            let opts = "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(RTMPStreamer.sendBufferBytes(preset: .p720_60, latencyMode: .ultraLow)):rw_timeout=10000000:flvflags=no_duration_filesize]"
+            let buffer = RTMPStreamer.sendBufferBytes(
+                profile: PublishingProfile(preset: .p720_60, platforms: [], latencyMode: .ultraLow),
+                latencyMode: .ultraLow
+            )
+            let opts = "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(buffer):rw_timeout=10000000:flvflags=no_duration_filesize]"
             return $0.contains(opts + #"rtmps://a.rtmps.youtube.com/live2/key\|1|"# + opts + #"rtmp://live.twitch.tv/app/key\[2\]"#)
         })
     }
@@ -100,10 +104,11 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertTrue(cadence.admitsFrame(at: 5_000_000_000))
         XCTAssertFalse(cadence.admitsFrame(at: 5_001_000_000))
         for preset in VideoQualityPreset.allCases {
-            for includesX in [true, false] {
-                let fps = includesX && (preset == .p1080_60 || preset == .p1440_60) ? 30 : preset.fps
+            for platforms: [StreamingPlatform] in [[.x], [.youtube]] {
+                let profile = PublishingProfile(preset: preset, platforms: platforms, latencyMode: .ultraLow)
+                let fps = profile.fps
                 let args = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: preset,
-                        encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/test"], includesX: includesX)
+                        encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/test"], platforms: platforms)
                 let index = try XCTUnwrap(args.firstIndex(of: "-framerate"))
                 XCTAssertEqual(args[index + 1], String(fps))
                 // Output follows the admitted frames; FFmpeg must not duplicate frames to a constant rate.
@@ -488,10 +493,10 @@ final class StreamShadowsTests: XCTestCase {
     }
 
     func testStreamLatencyModesAndMatroskaH264Header() throws {
-        XCTAssertEqual(StreamLatencyMode.ultraLow.keyframeIntervalSeconds(includesX: false, destinationCount: 1), 1)
-        XCTAssertEqual(StreamLatencyMode.balanced.keyframeIntervalSeconds(includesX: false, destinationCount: 1), 2)
-        XCTAssertEqual(StreamLatencyMode.ultraLow.keyframeIntervalSeconds(includesX: true, destinationCount: 1), 3)
-        XCTAssertEqual(StreamLatencyMode.ultraLow.keyframeIntervalSeconds(includesX: true, destinationCount: 2), 1)
+        XCTAssertEqual(PublishingProfile(preset: .p1080_30, platforms: [.youtube], latencyMode: .ultraLow).keyframeSeconds, 1)
+        XCTAssertEqual(PublishingProfile(preset: .p1080_30, platforms: [.youtube], latencyMode: .balanced).keyframeSeconds, 2)
+        XCTAssertEqual(PublishingProfile(preset: .p1080_30, platforms: [.x], latencyMode: .ultraLow).keyframeSeconds, 3)
+        XCTAssertEqual(PublishingProfile(preset: .p1080_30, platforms: [.x, .youtube], latencyMode: .ultraLow).keyframeSeconds, 1)
 
         let avcC = Data([0x01, 0x42, 0x00, 0x1F, 0xFF, 0xE1, 0x00, 0x04, 0x67, 0x42, 0x00, 0x1F, 0x01, 0x00, 0x02, 0x68, 0xCE])
         let header = TimestampedCapture.encodedH264Header(width: 1280, height: 720, fps: 30, avcC: avcC)

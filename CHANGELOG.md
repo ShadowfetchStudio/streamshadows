@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.0
+
+Build 20 for Apple silicon, macOS 14 or later.
+
+- **17 native streaming destinations**: Added native support for **Kick**, **Facebook Live**, **Instagram Live**, **TikTok LIVE**, **LinkedIn Live**, **Rumble**, **Steam Broadcasting**, **Vimeo**, **Restream**, **SOOP**, **CHZZK**, **Bilibili Live**, and **Picarto** alongside **YouTube**, **Twitch**, **X (Twitter)**, and **Custom RTMP(S)** — with verified default RTMPS/RTMP ingest URLs, per-service setup guidance, and one-click dashboard links.
+- **Unified `PublishingProfile` & automatic encoder caps**: Every enabled destination shares a single encode governed by the strictest enabled service's documented limits (e.g., X 30 fps ≥1080p / 128 kbps audio / 3 s solo keyframe; LinkedIn 30 fps / 6,000 kbps / 128 kbps; Facebook 9,000 kbps / 128 kbps; Steam 7,000 kbps / 128 kbps; SOOP 8,000 kbps; CHZZK 8,000 kbps / 1 s keyframe; Picarto 3,500 kbps), plus clear inline warnings for resolution caps (1080p max) and portrait-first services (Instagram Live, TikTok LIVE). Local recording continues to use the full Output preset.
+- **Redesigned Destinations inspector & broadcast header**: Add or remove services from a categorized **+ Add** menu (Social & Creator, Gaming, Video & Restreaming), see a live summary of the exact resolution, frame rate, bitrate, audio, and keyframe interval every destination will receive, and view high-contrast brand monogram badges and scrollable platform chips in the broadcast header.
+- **Faster Keychain startup & safe removal**: Batched Keychain attribute enumeration loads only existing keys on startup (avoiding 17 sequential lookups or repeated prompts on locked Keychains), and removing a destination cleanly turns it off and deletes its Keychain stream key.
+
 ## 2.4.0
 
 Build 19 for Apple silicon, macOS 14 or later.

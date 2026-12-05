@@ -35,28 +35,6 @@ public enum PiPShape: String, CaseIterable, Identifiable, Codable, Sendable {
     public var title: String { switch self { case .rounded: "Rounded"; case .circle: "Circle"; case .rectangle: "Sharp" } }
 }
 
-public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Sendable {
-    case youtube = "youtube", twitch = "twitch", x = "x", custom = "custom"
-    public var id: String { rawValue }
-    public var displayName: String { switch self { case .youtube: "YouTube"; case .twitch: "Twitch"; case .x: "X (Twitter)"; case .custom: "Custom RTMP" } }
-    public var defaultIngestURL: String {
-        switch self {
-        case .youtube: "rtmps://a.rtmps.youtube.com/live2/"
-        case .twitch: "rtmps://ingest.global-contribute.live-video.net:443/app/"
-        case .x, .custom: ""
-        }
-    }
-    public var setupHint: String {
-        switch self {
-        case .youtube: "YouTube Studio → Go Live → Copy Stream Key"
-        case .twitch: "Twitch Creator Dashboard → Settings → Stream → Primary Stream Key"
-        case .x: "X Media Studio → Producer → Sources → Paste assigned RTMP/RTMPS URL & Stream Key"
-        case .custom: "Kick, Rumble, Facebook Live, Restream, or any custom RTMP/RTMPS server"
-        }
-    }
-    public var accentHex: String { switch self { case .youtube: "#FF0033"; case .twitch: "#9146FF"; case .x: "#1D9BF0"; case .custom: "#48C9B5" } }
-}
-
 public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
     public let platform: StreamingPlatform
     public var isEnabled: Bool
@@ -131,7 +109,6 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
     public var width: Int { switch self { case .p720_30, .p720_60: 1280; case .p1080_30, .p1080_60: 1920; case .p1440_30, .p1440_60: 2560 } }
     public var height: Int { switch self { case .p720_30, .p720_60: 720; case .p1080_30, .p1080_60: 1080; case .p1440_30, .p1440_60: 1440 } }
     public var fps: Int { switch self { case .p720_30, .p1080_30, .p1440_30: 30; case .p720_60, .p1080_60, .p1440_60: 60 } }
-    func publishingFPS(includesX: Bool) -> Int { includesX && (self == .p1080_60 || self == .p1440_60) ? 30 : fps }
     public var videoBitrateKbps: Int {
         switch self { case .p720_30: 3000; case .p720_60, .p1080_30: 4500; case .p1080_60: 6000; case .p1440_30: 8000; case .p1440_60: 12000 }
     }
@@ -176,9 +153,6 @@ public enum StreamLatencyMode: String, CaseIterable, Identifiable, Codable, Send
         self == .ultraLow
             ? "1s keyframes and zero-lookahead encoding. Never sends anything older than 0.5 s: on a slow uplink it skips ahead and lowers the bitrate. Pair with Ultra-low latency in YouTube Studio."
             : "2s keyframes and a 1.2 s delay budget. Rides out brief Wi-Fi hiccups with fewer skips, at the cost of a little more delay."
-    }
-    public func keyframeIntervalSeconds(includesX: Bool, destinationCount: Int) -> Int {
-        (includesX && destinationCount == 1) ? 3 : (self == .ultraLow ? 1 : 2)
     }
     public var videoThreadQueueSize: Int { self == .ultraLow ? 2 : 4 }
     public var audioThreadQueueSize: Int { self == .ultraLow ? 8 : 16 }

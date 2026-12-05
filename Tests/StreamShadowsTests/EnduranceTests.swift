@@ -64,7 +64,7 @@ extension PublisherIntegrationTests {
         }
         for (index, preset) in VideoQualityPreset.allCases.enumerated() {
             let format = RecordingFormat.allCases[index % RecordingFormat.allCases.count]
-            try runPipeline(StreamingPlatform.allCases, preset: preset, encoder: .softwareX264,
+            try runPipeline([.youtube, .twitch, .kick, .x], preset: preset, encoder: .softwareX264,
                             format: format, seconds: 5, highQuality: true)
         }
     }

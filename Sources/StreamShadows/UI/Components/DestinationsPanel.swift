@@ -1,0 +1,306 @@
+import SwiftUI
+import AppKit
+
+/// Destinations tab: the services this broadcast goes to, their keys, and the stream they will receive.
+struct DestinationsPanel: View {
+    @ObservedObject var viewModel: StreamViewModel
+    @Binding var revealedKeys: Set<StreamingPlatform>
+    @State private var pendingRemoval: StreamingPlatform?
+
+    private var isLocked: Bool { viewModel.streamState.isActive }
+
+    var body: some View {
+        let visible = viewModel.visibleDestinations
+        let enabledCount = visible.filter(\.isEnabled).count
+        VStack(alignment: .leading, spacing: 12) {
+            header(enabledCount: enabledCount, total: visible.count)
+            if enabledCount > 0 { publishingSummary }
+            if visible.isEmpty {
+                emptyState
+            } else {
+                ForEach(visible) { dest in destinationCard(for: dest) }
+                if !viewModel.addablePlatforms.isEmpty {
+                    addMenu(label: Label("Add another destination", systemImage: "plus.circle"))
+                        .menuStyle(.button).buttonStyle(.bordered).controlSize(.regular)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .confirmationDialog(
+            "Remove \(pendingRemoval?.displayName ?? "destination")?",
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            presenting: pendingRemoval
+        ) { platform in
+            Button("Remove and Delete Key", role: .destructive) {
+                revealedKeys.remove(platform)
+                viewModel.removeDestination(platform)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { platform in
+            Text("\(platform.displayName) is turned off and its stream key is deleted from Keychain. You can add it again from Add Destination.")
+        }
+    }
+
+    // MARK: Header and summary
+
+    private func header(enabledCount: Int, total: Int) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(enabledCount == 0 ? "No destinations on" : "Streaming to \(enabledCount) of \(total)")
+                    .font(.subheadline.weight(.semibold))
+                Label("Stream keys stay in macOS Keychain", systemImage: "key")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            addMenu(label: Label("Add", systemImage: "plus"))
+                .menuStyle(.button).buttonStyle(.borderedProminent).tint(StudioStyle.accent).controlSize(.small)
+                .fixedSize()
+                .help("Add a streaming service")
+        }
+    }
+
+    private func addMenu(label: Label<Text, Image>) -> some View {
+        Menu {
+            ForEach(StreamingPlatform.grouped(viewModel.addablePlatforms), id: \.0) { category, platforms in
+                Section(category.title) {
+                    ForEach(platforms) { platform in
+                        Button(platform.displayName) { viewModel.addDestination(platform) }
+                    }
+                }
+            }
+        } label: { label }
+        .disabled(isLocked || viewModel.addablePlatforms.isEmpty)
+        .accessibilityLabel("Add destination")
+    }
+
+    private var publishingSummary: some View {
+        let profile = viewModel.publishingProfile
+        return VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text("Every destination receives \(String(profile.width))×\(String(profile.height)) · \(profile.fps) fps · \(profile.videoKbps.formatted()) kbps · \(profile.audioKbps) kbps audio · \(profile.keyframeSeconds) s keyframes")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "dot.radiowaves.left.and.right")
+            }
+            .font(.caption)
+            .foregroundStyle(StudioStyle.accentInk)
+            if !profile.adjustments.isEmpty {
+                Text("Lowered to fit the strictest service you enabled. Local recording keeps the full Output preset.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(StudioStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                .font(.title2).foregroundStyle(.secondary)
+            Text("No destinations").font(.headline)
+            Text("Add YouTube, Twitch, Kick or any of \(StreamingPlatform.allCases.count - 4) other services, or a custom RTMP server.")
+                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            addMenu(label: Label("Add Destination", systemImage: "plus"))
+                .menuStyle(.button).buttonStyle(.borderedProminent).tint(StudioStyle.accent)
+                .fixedSize()
+        }
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Destination card
+
+    private func destinationBinding<T>(_ dest: StreamDestinationConfig, _ keyPath: WritableKeyPath<StreamDestinationConfig, T>) -> Binding<T> {
+        Binding(
+            get: { dest[keyPath: keyPath] },
+            set: { newVal in
+                var updated = dest
+                updated[keyPath: keyPath] = newVal
+                viewModel.updateDestination(updated)
+            }
+        )
+    }
+
+    private func status(for dest: StreamDestinationConfig) -> (String, Color)? {
+        guard dest.isEnabled else { return nil }
+        if viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform) { return ("Disconnected", .red) }
+        if !dest.hasValidIngestURL { return (dest.platform.requiresAssignedServer ? "Server required" : "Invalid URL", .red) }
+        if !dest.isReadyToStream { return ("Key required", .orange) }
+        return ("Ready", .green)
+    }
+
+    private func destinationCard(for dest: StreamDestinationConfig) -> some View {
+        let platform = dest.platform
+        let isRevealed = revealedKeys.contains(platform)
+        return GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    PlatformBadge(platform: platform, size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(platform.displayName)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
+                        if let (text, color) = status(for: dest) {
+                            Text(text).font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(Capsule().fill(color.opacity(0.2)))
+                                .fixedSize()
+                        } else {
+                            Text(platform.category.title)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .layoutPriority(1)
+                    Spacer(minLength: 4)
+                    Toggle("", isOn: destinationBinding(dest, \.isEnabled))
+                        .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                        .accessibilityLabel("Stream to \(platform.displayName)")
+                        .disabled(isLocked)
+                    Menu {
+                        if let url = platform.dashboardURL {
+                            Button("Open \(platform.displayName) Dashboard") { NSWorkspace.shared.open(url) }
+                        }
+                        if !platform.requiresAssignedServer && dest.ingestURL != platform.defaultIngestURL {
+                            Button("Reset Server to Default") { viewModel.resetIngestURL(for: platform) }
+                        }
+                        Divider()
+                        Button("Remove Destination…", role: .destructive) { pendingRemoval = platform }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(isLocked)
+                    .accessibilityLabel("\(platform.displayName) options")
+                    .help("More options")
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Server").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Spacer()
+                        if !platform.requiresAssignedServer && dest.ingestURL != platform.defaultIngestURL {
+                            Button("Reset") { viewModel.resetIngestURL(for: platform) }
+                                .font(.caption2).buttonStyle(.borderless)
+                                .disabled(isLocked)
+                                .accessibilityLabel("Reset \(platform.displayName) server URL")
+                                .help("Restore \(platform.displayName)'s default server")
+                        }
+                    }
+                    TextField(platform.requiresAssignedServer ? "Paste the server URL from \(platform.displayName)" : "rtmps://…",
+                              text: destinationBinding(dest, \.ingestURL))
+                        .textFieldStyle(.roundedBorder).font(.callout.monospaced())
+                        .accessibilityLabel("\(platform.displayName) server URL")
+                        .disabled(isLocked)
+                    if dest.isEnabled && !dest.hasValidIngestURL {
+                        Label(platform.requiresAssignedServer
+                              ? "\(platform.displayName) assigns your server. Paste the rtmp:// or rtmps:// URL it shows."
+                              : "Enter a valid rtmp:// or rtmps:// server URL.",
+                              systemImage: "exclamationmark.circle.fill")
+                            .font(.caption2).foregroundStyle(.red)
+                    } else if dest.isEnabled && !dest.isEncryptedIngestURL {
+                        if platform.defaultIsUnencrypted && dest.ingestURL == platform.defaultIngestURL {
+                            Label("\(platform.displayName) publishes plain RTMP ingest only, so the key is not encrypted in transit.",
+                                  systemImage: "lock.open")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        } else if !platform.requiresAssignedServer && !platform.defaultIsUnencrypted {
+                            Label("Unencrypted RTMP. Click Reset for encrypted RTMPS.", systemImage: "lock.open.fill")
+                                .font(.caption2).foregroundStyle(.orange)
+                        } else {
+                            Label("Unencrypted RTMP. Use an rtmps:// URL if the service offers one.", systemImage: "lock.open.fill")
+                                .font(.caption2).foregroundStyle(.orange)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Stream key").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        let keyBinding = destinationBinding(dest, \.streamKey)
+                        Group {
+                            if isRevealed { TextField("Paste stream key", text: keyBinding) }
+                            else { SecureField("Paste stream key", text: keyBinding) }
+                        }
+                        .textFieldStyle(.roundedBorder).font(.callout.monospaced()).privacySensitive()
+                        .accessibilityLabel("\(platform.displayName) stream key")
+                        .disabled(isLocked)
+
+                        Button {
+                            if isRevealed { revealedKeys.remove(platform) } else { revealedKeys.insert(platform) }
+                        } label: {
+                            Image(systemName: isRevealed ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("\(isRevealed ? "Hide" : "Show") \(platform.displayName) stream key")
+                        .help(isRevealed ? "Hide key" : "Show key")
+                    }
+                }
+
+                if platform == .youtube && dest.isEnabled {
+                    let kf = viewModel.publishingProfile.keyframeSeconds
+                    Label(
+                        viewModel.latencyMode == .ultraLow
+                            ? "Ultra-Low mode active (\(kf)s keyframes). Select Ultra-low latency in YouTube Studio."
+                            : "Balanced mode (\(kf)s keyframes). Switch to Ultra-Low in Output for interactive streams.",
+                        systemImage: viewModel.latencyMode == .ultraLow ? "bolt.fill" : "clock"
+                    )
+                    .font(.caption2).foregroundStyle(viewModel.latencyMode == .ultraLow ? StudioStyle.accentInk : .secondary)
+                }
+                if dest.isEnabled {
+                    let profile = viewModel.publishingProfile
+                    ForEach(profile.notes(for: platform)) { note in
+                        let isWarning = profile.warnings.contains(note)
+                        Label(note.message, systemImage: isWarning ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(isWarning ? Color.orange : .primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(platform.setupHint).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let url = platform.dashboardURL {
+                        Spacer(minLength: 0)
+                        Link(destination: url) { Image(systemName: "arrow.up.right.square") }
+                            .font(.caption)
+                            .help("Open \(platform.displayName) in your browser")
+                            .accessibilityLabel("Open \(platform.displayName) dashboard")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Brand-colored monogram. Text color is picked for contrast against the fill.
+struct PlatformBadge: View {
+    let platform: StreamingPlatform
+    var size: CGFloat = 30
+
+    var body: some View {
+        let (fill, ink) = Self.colors(for: platform)
+        Text(platform.monogram)
+            .font(.system(size: size * (platform.monogram.count > 1 ? 0.40 : 0.52), weight: .heavy, design: .rounded))
+            .foregroundStyle(ink)
+            .frame(width: size, height: size)
+            .background(fill, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    static func colors(for platform: StreamingPlatform) -> (Color, Color) {
+        if platform == .x { return (Color.primary, Color(nsColor: .windowBackgroundColor)) }
+        guard let rgb = UInt32(platform.accentHex.dropFirst(), radix: 16) else { return (StudioStyle.accent, .white) }
+        let r = Double((rgb >> 16) & 0xFF) / 255, g = Double((rgb >> 8) & 0xFF) / 255, b = Double(rgb & 0xFF) / 255
+        func linear(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        // Pick the ink with the higher WCAG contrast ratio against the fill.
+        let contrastWhite = 1.05 / (luminance + 0.05), contrastBlack = (luminance + 0.05) / 0.05
+        return (Color(.sRGB, red: r, green: g, blue: b), contrastWhite >= contrastBlack ? .white : .black)
+    }
+}

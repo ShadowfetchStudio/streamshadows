@@ -16,7 +16,7 @@ public enum RTMPStreamerError: LocalizedError, Sendable {
         case .ffmpegNotFound:
             return "FFmpeg was not found. Install FFmpeg (e.g. `brew install ffmpeg`) or set its path in the Output tab."
         case .noValidDestinations:
-            return "Enable at least one streaming platform (YouTube, Twitch, or X) with a valid rtmp:// or rtmps:// URL and stream key."
+            return "Enable at least one destination (YouTube, Twitch, Kick, X or another service) with a valid rtmp:// or rtmps:// URL and stream key."
         case .pipeCreationFailed(let msg):
             return "Failed to initialize media pipes: \(msg)"
         case .processFailedToStart(let msg):
@@ -159,13 +159,15 @@ public final class RTMPStreamer: @unchecked Sendable {
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
         destinationURLs: [String],
-        includesX: Bool = false,
+        platforms: [StreamingPlatform] = [],
         autoReconnect: Bool = true,
         latencyMode: StreamLatencyMode = .ultraLow,
         useNativeVideoToolbox: Bool? = nil
     ) -> [String] {
-        let fps = preset.publishingFPS(includesX: includesX)
-        let keyframeSeconds = latencyMode.keyframeIntervalSeconds(includesX: includesX, destinationCount: destinationURLs.count)
+        let profile = PublishingProfile(preset: preset, platforms: platforms, latencyMode: latencyMode)
+        let fps = profile.fps
+        let keyframeSeconds = profile.keyframeSeconds
+        let videoKbps = profile.videoKbps
         let nativeVT = useNativeVideoToolbox ?? (encoder == .hardwareVideoToolbox)
 
         var args: [String] = nativeVT
@@ -207,7 +209,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                 "-enc_time_base:v", "1/1000",
                 "-bf", "0",
                 "-g", "\(fps * keyframeSeconds)",
-                "-b:v", "\(preset.videoBitrateKbps)k",
+                "-b:v", "\(videoKbps)k",
                 "-max_delay", "0",
                 "-max_interleave_delta", "50000"
             ]
@@ -223,10 +225,10 @@ public final class RTMPStreamer: @unchecked Sendable {
                     "-realtime", "true"
                 ])
             } else {
-                let bufsizeKbps = latencyMode == .ultraLow ? preset.videoBitrateKbps : preset.videoBitrateKbps * 2
+                let bufsizeKbps = latencyMode == .ultraLow ? videoKbps : videoKbps * 2
                 args.append(contentsOf: [
-                    "-minrate", "\(preset.videoBitrateKbps)k",
-                    "-maxrate", "\(preset.videoBitrateKbps)k",
+                    "-minrate", "\(videoKbps)k",
+                    "-maxrate", "\(videoKbps)k",
                     "-bufsize", "\(bufsizeKbps)k",
                     "-preset", "veryfast",
                     "-tune", "zerolatency",
@@ -240,12 +242,12 @@ public final class RTMPStreamer: @unchecked Sendable {
         // Audio encoding
         args.append(contentsOf: [
             "-c:a", "aac",
-            "-b:a", "\(includesX ? 128 : preset.audioBitrateKbps)k",
+            "-b:a", "\(profile.audioKbps)k",
             "-ar", "48000",
             "-ac", "2"
         ])
 
-        let sendBuffer = sendBufferBytes(preset: preset, includesX: includesX, latencyMode: latencyMode)
+        let sendBuffer = sendBufferBytes(profile: profile, latencyMode: latencyMode)
         if destinationURLs.count == 1, let onlyURL = destinationURLs.first {
             args.append(contentsOf: [
                 "-tcp_nodelay", "1",
@@ -283,9 +285,8 @@ public final class RTMPStreamer: @unchecked Sendable {
 
     /// Socket send buffer sized to a fraction of a second of the stream. TCP throughput is capped near
     /// buffer / round-trip time, so the 192 KB floor keeps distant or cellular ingest paths at full rate.
-    public static func sendBufferBytes(preset: VideoQualityPreset, includesX: Bool = false,
-                                       latencyMode: StreamLatencyMode) -> Int {
-        let kbps = preset.videoBitrateKbps + (includesX ? 128 : preset.audioBitrateKbps)
+    public static func sendBufferBytes(profile: PublishingProfile, latencyMode: StreamLatencyMode) -> Int {
+        let kbps = profile.videoKbps + profile.audioKbps
         let bytesPerSecond = kbps * 1000 / 8
         return max(192 * 1024, bytesPerSecond * latencyMode.sendBufferMilliseconds / 1000)
     }
@@ -328,8 +329,9 @@ public final class RTMPStreamer: @unchecked Sendable {
             try launch(activeDestinations: activeDestinations, preset: preset, encoder: encoder,
                        customFFmpegPath: customFFmpegPath, autoReconnect: autoReconnect, latencyMode: latencyMode)
         }
-        let fps = preset.publishingFPS(includesX: activeDestinations.contains { $0.platform == .x })
-        onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(fps)fps, \(latencyMode.shortLabel) latency) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
+        let profile = PublishingProfile(preset: preset, platforms: activeDestinations.map(\.platform), latencyMode: latencyMode)
+        onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(profile.fps)fps, \(profile.videoKbps) kbps, \(latencyMode.shortLabel) latency) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
+        for note in profile.adjustments { onLogLine?(note.message) }
     }
 
     private func launch(activeDestinations: [StreamDestinationConfig], preset: VideoQualityPreset,
@@ -350,9 +352,10 @@ public final class RTMPStreamer: @unchecked Sendable {
         // The tee muxer can print either the escaped target or the original URL.
         let secrets = Set(rawSecrets + rawSecrets.map(Self.escapeTeeTarget)).sorted { $0.count > $1.count }
 
-        let includesX = activeDestinations.contains { $0.platform == .x }
-        let publishingFPS = preset.publishingFPS(includesX: includesX)
-        let keyframeSeconds = latencyMode.keyframeIntervalSeconds(includesX: includesX, destinationCount: urls.count)
+        let platforms = activeDestinations.map(\.platform)
+        let profile = PublishingProfile(preset: preset, platforms: platforms, latencyMode: latencyMode)
+        let publishingFPS = profile.fps
+        let keyframeSeconds = profile.keyframeSeconds
         let useNativeVT = (encoder == .hardwareVideoToolbox)
 
         var sessionDir: URL? = nil
@@ -384,7 +387,7 @@ public final class RTMPStreamer: @unchecked Sendable {
             preset: preset,
             encoder: encoder,
             destinationURLs: urls,
-            includesX: includesX,
+            platforms: platforms,
             autoReconnect: autoReconnect,
             latencyMode: latencyMode,
             useNativeVideoToolbox: useNativeVT
@@ -426,13 +429,13 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.matroskaAudioChunkIndex = 0
         self.activeVideoSize = (preset.width, preset.height)
         self.activePublishingFPS = publishingFPS
-        self.activeBitrateKbps = preset.videoBitrateKbps
+        self.activeBitrateKbps = profile.videoKbps
         self.activeKeyframeIntervalSeconds = keyframeSeconds
         self.activeLatencyMode = latencyMode
         self.liveQueue = LiveSendQueue(budgetMs: latencyMode.liveSendBudgetMs)
         self.liveDrainScheduled = false
         self.bitrateController = (useNativeVT && urls.count == 1)
-            ? AdaptiveBitrateController(targetKbps: preset.videoBitrateKbps, budgetMs: latencyMode.liveSendBudgetMs)
+            ? AdaptiveBitrateController(targetKbps: profile.videoKbps, budgetMs: latencyMode.liveSendBudgetMs)
             : nil
         self.pendingBitrateKbps = nil
         self.keyframeRequested = false
@@ -440,7 +443,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.streamOriginNs = 0
         self.audioClock = LiveAudioClock()
         self.latestSendDelayMs = nil
-        self.liveBitrateKbps = useNativeVT ? preset.videoBitrateKbps : nil
+        self.liveBitrateKbps = useNativeVT ? profile.videoKbps : nil
         lock.unlock()
 
         let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self, weak proc] line in

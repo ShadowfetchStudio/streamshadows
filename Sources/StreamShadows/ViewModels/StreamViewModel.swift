@@ -78,6 +78,8 @@ public final class StreamViewModel: ObservableObject {
 
     // MARK: - Destinations & Output
     @Published public var destinations: [StreamDestinationConfig] = []
+    /// Destinations shown in the inspector, in the user's order. Hidden services keep no key.
+    @Published public private(set) var visiblePlatforms: [StreamingPlatform] = StreamingPlatform.defaultVisible
     @Published public var qualityPreset: VideoQualityPreset = .p1080_30 { didSet { savePreferences(); updateCompositorConfig(); Task { await reconfigureScreenCapture() } } }
     @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox { didSet { savePreferences() } }
     @Published public var latencyMode: StreamLatencyMode = .ultraLow { didSet { savePreferences() } }
@@ -111,7 +113,7 @@ public final class StreamViewModel: ObservableObject {
 
     public var streamHealth: StreamHealthLevel {
         telemetry.healthLevel(
-            targetBitrateKbps: qualityPreset.videoBitrateKbps,
+            targetBitrateKbps: publishingProfile.videoKbps,
             hasFailedDestination: !failedDestinations.isEmpty
         )
     }
@@ -173,6 +175,20 @@ public final class StreamViewModel: ObservableObject {
 
     public var readyDestinations: [StreamDestinationConfig] {
         destinations.filter { $0.isReadyToStream }
+    }
+
+    /// The stream every enabled destination will receive with the current preset.
+    public var publishingProfile: PublishingProfile {
+        PublishingProfile(preset: qualityPreset, platforms: destinations.filter(\.isEnabled).map(\.platform),
+                          latencyMode: latencyMode)
+    }
+
+    public var visibleDestinations: [StreamDestinationConfig] {
+        visiblePlatforms.compactMap { platform in destinations.first { $0.platform == platform } }
+    }
+
+    public var addablePlatforms: [StreamingPlatform] {
+        StreamingPlatform.allCases.filter { !visiblePlatforms.contains($0) }
     }
 
     public var captureSetupIssue: String? {
@@ -860,6 +876,28 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
+    /// Show a destination card. Adding never enables streaming on its own.
+    public func addDestination(_ platform: StreamingPlatform) {
+        guard !streamState.isActive, !visiblePlatforms.contains(platform) else { return }
+        visiblePlatforms.append(platform)
+        savePreferences()
+    }
+
+    /// Hide a destination, turn it off and delete its stream key from Keychain.
+    public func removeDestination(_ platform: StreamingPlatform) {
+        guard !streamState.isActive, visiblePlatforms.contains(platform),
+              let idx = destinations.firstIndex(where: { $0.platform == platform }) else { return }
+        destinationSaveTasks[platform]?.cancel()
+        destinationSaveTasks.removeValue(forKey: platform)
+        destinations[idx] = StreamDestinationConfig(platform: platform)
+        visiblePlatforms.removeAll { $0 == platform }
+        failedDestinations.remove(platform)
+        pendingKeyWrites.insert(platform)
+        savePendingKey(for: platform)
+        savePreferences()
+        appendLog("Removed \(platform.displayName) from Destinations.")
+    }
+
     public func resetIngestURL(for platform: StreamingPlatform) {
         if let idx = destinations.firstIndex(where: { $0.platform == platform }) {
             destinations[idx].ingestURL = platform.defaultIngestURL
@@ -874,12 +912,14 @@ public final class StreamViewModel: ObservableObject {
         if status == errSecSuccess || (destination.streamKey.isEmpty && status == errSecItemNotFound) {
             pendingKeyWrites.remove(platform)
         } else {
-            statusBanner = "Could not save the \(platform.displayName) stream key to Keychain."
+            statusBanner = destination.streamKey.isEmpty
+                ? "Could not remove the \(platform.displayName) stream key from Keychain."
+                : "Could not save the \(platform.displayName) stream key to Keychain."
             appendLog("Keychain save warning for \(platform.displayName): OSStatus \(status)")
         }
     }
 
-    private func flushPendingDestinationSaves() {
+    func flushPendingDestinationSaves() {
         guard !destinationSaveTasks.isEmpty || !pendingKeyWrites.isEmpty else { return }
         for task in destinationSaveTasks.values { task.cancel() }
         destinationSaveTasks.removeAll()
@@ -1579,14 +1619,27 @@ public final class StreamViewModel: ObservableObject {
         loadBool("askRecordingLocationOnRecord", into: &askRecordingLocationOnRecord)
         loadBool("recordingCountdownEnabled", into: &recordingCountdownEnabled)
 
+        let keys = keychain.loadStreamKeys(for: StreamingPlatform.allCases)
         destinations = StreamingPlatform.allCases.map { platform in
             StreamDestinationConfig(
                 platform: platform,
                 isEnabled: defaults.bool(forKey: "dest_enabled_\(platform.rawValue)"),
                 ingestURL: defaults.string(forKey: "dest_url_\(platform.rawValue)") ?? platform.defaultIngestURL,
-                streamKey: keychain.loadStreamKey(for: platform)
+                streamKey: keys[platform] ?? ""
             )
         }
+        visiblePlatforms = Self.restoredVisiblePlatforms(
+            stored: defaults.stringArray(forKey: "visibleDestinations"), destinations: destinations)
+    }
+
+    /// Saved order first, then anything that is enabled or holds a key, so configured destinations never disappear.
+    static func restoredVisiblePlatforms(stored: [String]?, destinations: [StreamDestinationConfig]) -> [StreamingPlatform] {
+        var visible = (stored?.compactMap(StreamingPlatform.init(rawValue:))) ?? StreamingPlatform.defaultVisible
+        for dest in destinations where !visible.contains(dest.platform)
+            && (dest.isEnabled || !dest.streamKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            visible.append(dest.platform)
+        }
+        return visible.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     private func savePreferences() {
@@ -1621,9 +1674,15 @@ public final class StreamViewModel: ObservableObject {
         defaults.set(askRecordingLocationOnRecord, forKey: "askRecordingLocationOnRecord")
         defaults.set(recordingCountdownEnabled, forKey: "recordingCountdownEnabled")
 
+        defaults.set(visiblePlatforms.map(\.rawValue), forKey: "visibleDestinations")
         for dest in destinations {
-            defaults.set(dest.isEnabled, forKey: "dest_enabled_\(dest.platform.rawValue)")
-            defaults.set(dest.ingestURL, forKey: "dest_url_\(dest.platform.rawValue)")
+            if visiblePlatforms.contains(dest.platform) {
+                defaults.set(dest.isEnabled, forKey: "dest_enabled_\(dest.platform.rawValue)")
+                defaults.set(dest.ingestURL, forKey: "dest_url_\(dest.platform.rawValue)")
+            } else {
+                defaults.removeObject(forKey: "dest_enabled_\(dest.platform.rawValue)")
+                defaults.removeObject(forKey: "dest_url_\(dest.platform.rawValue)")
+            }
         }
     }
 }

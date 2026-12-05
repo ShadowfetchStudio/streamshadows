@@ -4,6 +4,16 @@ import Security
 protocol StreamKeyStorage: Sendable {
     func loadStreamKey(for platform: StreamingPlatform) -> String
     func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus
+    func loadStreamKeys(for platforms: [StreamingPlatform]) -> [StreamingPlatform: String]
+}
+
+extension StreamKeyStorage {
+    func loadStreamKeys(for platforms: [StreamingPlatform]) -> [StreamingPlatform: String] {
+        platforms.reduce(into: [:]) { keys, platform in
+            let key = loadStreamKey(for: platform)
+            if !key.isEmpty { keys[platform] = key }
+        }
+    }
 }
 
 public final class KeychainStore: StreamKeyStorage {
@@ -62,6 +72,36 @@ public final class KeychainStore: StreamKeyStorage {
             return ""
         }
         return string
+    }
+
+    /// Startup reads one attribute-only query, then fetches secrets only for accounts that exist,
+    /// instead of a Keychain round trip for every supported service.
+    public func loadStreamKeys(for platforms: [StreamingPlatform]) -> [StreamingPlatform: String] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound || status == errSecInteractionNotAllowed
+            || status == errSecUserCanceled || status == errSecAuthFailed {
+            return [:]
+        }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else {
+            // Fall back to per-account reads if enumeration is unavailable.
+            return platforms.reduce(into: [:]) { keys, platform in
+                let key = loadStreamKey(for: platform)
+                if !key.isEmpty { keys[platform] = key }
+            }
+        }
+        let accounts = Set(items.compactMap { $0[kSecAttrAccount as String] as? String })
+        return platforms.reduce(into: [:]) { keys, platform in
+            guard accounts.contains("stream_key_\(platform.rawValue)") else { return }
+            let key = loadStreamKey(for: platform)
+            if !key.isEmpty { keys[platform] = key }
+        }
     }
 
     @discardableResult

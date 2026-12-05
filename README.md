@@ -2,7 +2,7 @@
 
 A native macOS livestreaming and recording studio built with SwiftUI, ScreenCaptureKit, AVFoundation, Metal-backed CoreImage, and hardware-accelerated H.264/AAC encoding.
 
-Stream your desktop, a single application window, your camera, or both (with rounded or circular Picture-in-Picture) to **YouTube**, **Twitch**, **X (Twitter)**, and **Custom RTMP(S)** (Kick, Rumble, Restream, etc.) — individually or simultaneously — up to **1440p60**, and record locally to **MP4**, **MKV**, or **MOV**.
+Stream your desktop, a single application window, your camera, or both (with rounded or circular Picture-in-Picture) to **17 native streaming destinations** — **YouTube**, **Twitch**, **X (Twitter)**, **Kick**, **Facebook Live**, **Instagram Live**, **TikTok LIVE**, **LinkedIn Live**, **Rumble**, **Steam Broadcasting**, **Vimeo**, **Restream**, **SOOP**, **CHZZK**, **Bilibili Live**, **Picarto**, and **Custom RTMP(S)** — individually or simultaneously up to **1440p60**, and record locally to **MP4**, **MKV**, or **MOV**.
 
 ![StreamShadows in dark mode showing the studio preview, live Ultra-Low latency telemetry, mixer, and Sources inspector](docs/images/studio-dark.png)
 
@@ -44,10 +44,10 @@ For exclusive fullscreen games that macOS exposes only as a display, choose **Fu
 - **Local Recording (MP4, MKV, MOV)**:
   - Clicking **Record** prompts with a native macOS **Save dialog** so you can choose the exact folder and filename for each recording (configurable in the **Output** tab to either ask every time or save directly to your default folder).
   - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
-- **Apple Silicon Ultra-Low Latency Streaming (YouTube, Twitch, X, Custom RTMP)**:
+- **Apple Silicon Ultra-Low Latency Streaming (17 Native Destinations)**:
   - Native in-process **`VideoToolboxEncoder` (`VTCompressionSession`)** with zero-probe single-pipe Matroska remuxing (`-c:v copy`), phase-locked `FrameCompositor` dispatch, `-tcp_nodelay 1`, and selectable **Ultra-Low (1s keyframes)** / **Balanced (2s keyframes)** latency modes in **Output**.
   - **Delay can't build up on a slow uplink.** Every packet carries its capture time. If the connection falls behind, StreamShadows skips anything older than the latency budget (500 ms in Ultra-Low, 1.2 s in Balanced), resumes on a fresh keyframe and lowers the video bitrate. When the connection recovers, the bitrate climbs back to your preset. A bounded TCP send buffer stops macOS from hiding seconds of video in the socket. The software x264 path no longer pads the stream with duplicate frames.
-  - Built-in presets for **YouTube**, **Twitch**, **X (Twitter)**, and **Custom RTMP(S)** with editable `rtmp://` / `rtmps://` ingest URLs, inline validation, YouTube Ultra-Low readiness hints, and simultaneous multi-streaming (`tee` muxer with target escaping).
+  - Native destination cards for **YouTube**, **Twitch**, **X (Twitter)**, **Kick**, **Facebook Live**, **Instagram Live**, **TikTok LIVE**, **LinkedIn Live**, **Rumble**, **Steam Broadcasting**, **Vimeo**, **Restream**, **SOOP**, **CHZZK**, **Bilibili Live**, **Picarto**, and **Custom RTMP(S)** — organized under a categorized **+ Add** menu with verified RTMPS/RTMP defaults, inline URL validation, direct dashboard links, automatic per-service encoder limit caps (`PublishingProfile`), and simultaneous multi-streaming (`tee` muxer with target escaping).
   - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, live **Stream Health**, **32-sample Bitrate Sparkline**, **send delay (`ms send`)** and **Uplink limited** readouts, plus **macOS Keychain** stream key storage with log redaction and automatic key masking during streams and recordings.
 - **Native macOS Studio Ergonomics**:
   - **Focus Preview (`⌘⇧F`)**: Collapse the inspector sidebar with one click or shortcut for a distraction-free monitor during gameplay.
@@ -69,7 +69,7 @@ With the Apple hardware encoder, high quality targets 12 Mbps at 720p30, 20 Mbps
 ## Starting a broadcast
 
 1. Choose a source and check the picture and audio meters in the preview.
-2. In **Destinations**, enable the platforms you want. Paste the stream key for each one. For X, also paste the regional server address supplied by X Producer. **Set Up Stream** takes you to the missing setting.
+2. In **Destinations**, click **+ Add** to add any of the 17 supported services, then enable the platforms you want and paste each stream key. For services that assign per-account or per-session servers (such as X, Instagram Live, TikTok LIVE, LinkedIn Live, and Rumble), paste the assigned RTMP/RTMPS server URL as well. **Set Up Stream** takes you to any missing setting.
 3. Press **Go Live**. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
 4. For an interactive YouTube stream, select low or ultra-low latency in YouTube Live Control Room before going live. The app controls capture and encoder buffering. The platform controls viewer playback delay.
 

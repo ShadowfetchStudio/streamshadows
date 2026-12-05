@@ -369,7 +369,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(StreamingPlatform.x.defaultIngestURL, "")
         let args = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: .p1080_60,
                                                      encoder: .hardwareVideoToolbox, destinationURLs: ["rtmp://127.0.0.1/live/test"],
-                                                     includesX: true, useNativeVideoToolbox: false)
+                                                     platforms: [.x], useNativeVideoToolbox: false)
         func value(_ flag: String) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
         XCTAssertNil(value("-r"))
         XCTAssertEqual(value("-fps_mode"), "vfr")
@@ -379,9 +379,9 @@ final class WorkflowTests: XCTestCase {
 
         let nativeArgs = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: .p1080_60,
                                                            encoder: .hardwareVideoToolbox, destinationURLs: ["rtmp://127.0.0.1/live/test"],
-                                                           includesX: true)
+                                                           platforms: [.x])
         XCTAssertEqual(nativeArgs.firstIndex(of: "-b:a").map { nativeArgs[$0 + 1] }, "128k")
-        XCTAssertEqual(StreamLatencyMode.ultraLow.keyframeIntervalSeconds(includesX: true, destinationCount: 1), 3)
+        XCTAssertEqual(PublishingProfile(preset: .p1080_60, platforms: [.x], latencyMode: .ultraLow).keyframeSeconds, 3)
         XCTAssertEqual(RTMPStreamer.failedOutputIndex("[tee] Slave muxer #2 failed: Connection reset"), 2)
     }
 

@@ -31,8 +31,13 @@ final class StudioSnapshotTests: XCTestCase {
         model.detectedFFmpegPath = "/opt/homebrew/bin/ffmpeg"
         model.recordingDirectoryPath = "/Users/studio/Movies/StreamShadows"
         model.qualityPreset = .p1080_60
+        model.addDestination(.kick)
         model.destinations = StreamingPlatform.allCases.map {
-            StreamDestinationConfig(platform: $0, isEnabled: $0 == .youtube, streamKey: $0 == .youtube ? "example" : "")
+            StreamDestinationConfig(
+                platform: $0,
+                isEnabled: $0 == .youtube || $0 == .kick,
+                streamKey: ($0 == .youtube || $0 == .kick) ? "example" : ""
+            )
         }
         model.micAudioVolume = 0.86
         model.systemAudioVolume = 0.72

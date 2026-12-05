@@ -101,25 +101,39 @@ struct ContentView: View {
                         Image(systemName: "antenna.radiowaves.left.and.right")
                             .foregroundStyle(.secondary)
                             .accessibilityLabel("Configured destinations")
-                        ForEach(viewModel.readyDestinations) { destination in
-                            let failed = viewModel.streamState.isActive && viewModel.failedDestinations.contains(destination.platform)
-                            Button {
-                                inspectorTab = .destinations
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if failed { Image(systemName: "exclamationmark.triangle.fill") }
-                                    Text(destination.platform.displayName)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(viewModel.readyDestinations) { destination in
+                                    let failed = viewModel.streamState.isActive && viewModel.failedDestinations.contains(destination.platform)
+                                    Button {
+                                        inspectorTab = .destinations
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            if failed {
+                                                Image(systemName: "exclamationmark.triangle.fill")
+                                            } else {
+                                                Circle()
+                                                    .fill(PlatformBadge.colors(for: destination.platform).0)
+                                                    .frame(width: 7, height: 7)
+                                                    .accessibilityHidden(true)
+                                            }
+                                            Text(destination.platform.displayName)
+                                                .lineLimit(1)
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.vertical, 3)
+                                        .padding(.horizontal, 8)
+                                        .background(StudioStyle.canvas, in: Capsule())
+                                        .foregroundStyle(failed ? Color.orange : .primary)
+                                        .fixedSize()
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("\(destination.platform.displayName)\(failed ? ", disconnected" : "") settings")
+                                    .help("Open destination settings")
                                 }
-                                .font(.caption.weight(.semibold))
-                                .padding(.vertical, 3)
-                                .padding(.horizontal, 8)
-                                .background(StudioStyle.canvas, in: Capsule())
-                                .foregroundStyle(failed ? Color.orange : .primary)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(destination.platform.displayName)\(failed ? ", disconnected" : "") settings")
-                            .help("Open destination settings")
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Spacer(minLength: 8)
                     if viewModel.streamState.isLive {
@@ -134,7 +148,7 @@ struct ContentView: View {
                             if !viewModel.bitrateHistory.isEmpty {
                                 BitrateSparklineView(
                                     samples: viewModel.bitrateHistory,
-                                    targetKbps: Double(viewModel.qualityPreset.videoBitrateKbps),
+                                    targetKbps: Double(viewModel.publishingProfile.videoKbps),
                                     health: viewModel.streamHealth
                                 )
                             }
@@ -149,7 +163,7 @@ struct ContentView: View {
                                 Text(String(format: "%.0f ms pipe", encMs))
                                     .help("Capture to encoder input")
                             }
-                            if let liveKbps = viewModel.telemetry.liveBitrateKbps, liveKbps < viewModel.qualityPreset.videoBitrateKbps {
+                            if let liveKbps = viewModel.telemetry.liveBitrateKbps, liveKbps < viewModel.publishingProfile.videoKbps {
                                 Label("Uplink limited · \(liveKbps) kbps", systemImage: "arrow.down.right")
                                     .foregroundStyle(.orange)
                                     .help("Your connection could not keep up, so the video bitrate was lowered to keep the delay low. It rises again once the uplink recovers.")
@@ -161,6 +175,7 @@ struct ContentView: View {
                         }
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .layoutPriority(1)
                         .accessibilityElement(children: .combine)
                     }
                 }

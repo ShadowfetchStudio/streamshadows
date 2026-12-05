@@ -38,7 +38,7 @@ struct InspectorSidebar: View {
                     case .sources:
                         sourcesSection
                     case .destinations:
-                        destinationsSection
+                        DestinationsPanel(viewModel: viewModel, revealedKeys: $revealedKeys)
                     case .output:
                         outputSection
                     }
@@ -429,134 +429,6 @@ struct InspectorSidebar: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-        }
-    }
-
-    // MARK: - Destinations Tab
-
-    private var destinationsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Stream keys are saved in macOS Keychain.", systemImage: "key")
-                .labelStyle(.titleAndIcon)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            ForEach(viewModel.destinations) { dest in
-                destinationCard(for: dest)
-            }
-        }
-    }
-
-    private func destinationBinding<T>(_ dest: StreamDestinationConfig, _ keyPath: WritableKeyPath<StreamDestinationConfig, T>) -> Binding<T> {
-        Binding(
-            get: { dest[keyPath: keyPath] },
-            set: { newVal in
-                var updated = dest
-                updated[keyPath: keyPath] = newVal
-                viewModel.updateDestination(updated)
-            }
-        )
-    }
-
-    private func destinationCard(for dest: StreamDestinationConfig) -> some View {
-        let isRevealed = revealedKeys.contains(dest.platform)
-        let color = platformColor(dest.platform)
-        return GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Image(systemName: "antenna.radiowaves.left.and.right")
-                        .font(.callout.weight(.medium)).foregroundStyle(color)
-                        .frame(width: 30, height: 30)
-                        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
-                        .accessibilityHidden(true)
-                    Text(dest.platform.displayName).font(.headline).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if dest.isEnabled {
-                        let disconnected = viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform)
-                        let (statusText, statusColor): (String, Color) = disconnected ? ("Disconnected", .red)
-                            : !dest.hasValidIngestURL ? ("Invalid URL", .red)
-                            : !dest.isReadyToStream ? ("Key required", .orange) : ("Ready", .green)
-                        Text(statusText).font(.caption2.weight(.medium))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Capsule().fill(statusColor.opacity(0.2)))
-                    }
-                    Toggle("", isOn: destinationBinding(dest, \.isEnabled))
-                        .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                        .accessibilityLabel("Enable \(dest.platform.displayName)")
-                        .disabled(viewModel.streamState.isActive)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Ingest server").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        Spacer()
-                        if !dest.platform.defaultIngestURL.isEmpty && dest.ingestURL != dest.platform.defaultIngestURL {
-                            Button("Reset") { viewModel.resetIngestURL(for: dest.platform) }
-                                .font(.caption2).buttonStyle(.borderless)
-                                .disabled(viewModel.streamState.isActive)
-                                .help("Restore default encrypted RTMPS server")
-                        }
-                    }
-                    TextField("rtmps://…", text: destinationBinding(dest, \.ingestURL))
-                        .textFieldStyle(.roundedBorder).font(.callout.monospaced())
-                        .accessibilityLabel("\(dest.platform.displayName) ingest server")
-                        .disabled(viewModel.streamState.isActive)
-                    if dest.isEnabled && !dest.hasValidIngestURL {
-                        Label("Enter a valid rtmp:// or rtmps:// server URL.", systemImage: "exclamationmark.circle.fill")
-                            .font(.caption2).foregroundStyle(.red)
-                    } else if dest.isEnabled && !dest.isEncryptedIngestURL && !dest.platform.defaultIngestURL.isEmpty {
-                        Label("Unencrypted RTMP — click Reset for encrypted RTMPS.", systemImage: "lock.open.fill")
-                            .font(.caption2).foregroundStyle(.orange)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Stream key").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        let keyBinding = destinationBinding(dest, \.streamKey)
-                        Group {
-                            if isRevealed { TextField("Paste stream key", text: keyBinding) }
-                            else { SecureField("Paste stream key", text: keyBinding) }
-                        }
-                        .textFieldStyle(.roundedBorder).font(.callout.monospaced()).privacySensitive()
-                        .accessibilityLabel("\(dest.platform.displayName) stream key")
-                        .disabled(viewModel.streamState.isActive)
-
-                        Button {
-                            if isRevealed { revealedKeys.remove(dest.platform) } else { revealedKeys.insert(dest.platform) }
-                        } label: {
-                            Image(systemName: isRevealed ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("\(isRevealed ? "Hide" : "Show") \(dest.platform.displayName) stream key")
-                        .help(isRevealed ? "Hide key" : "Show key")
-                    }
-                }
-
-                if dest.platform == .youtube && dest.isEnabled {
-                    Label(
-                        viewModel.latencyMode == .ultraLow
-                            ? "Ultra-Low mode active (1s keyframes). Select Ultra-low latency in YouTube Studio."
-                            : "Balanced mode (2s keyframes). Switch to Ultra-Low in Output for interactive streams.",
-                        systemImage: viewModel.latencyMode == .ultraLow ? "bolt.fill" : "clock"
-                    )
-                    .font(.caption2).foregroundStyle(viewModel.latencyMode == .ultraLow ? StudioStyle.accentInk : .secondary)
-                }
-                if dest.platform == .x && dest.isEnabled && (viewModel.qualityPreset == .p1080_60 || viewModel.qualityPreset == .p1440_60) {
-                    Text("X supports up to 30 fps at this resolution. All live destinations will receive 30 fps. Local recording uses your selected preset.")
-                        .font(.caption2)
-                }
-                Text(dest.platform.setupHint).font(.caption2).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func platformColor(_ platform: StreamingPlatform) -> Color {
-        switch platform {
-        case .youtube: return Color(red: 1.0, green: 0.0, blue: 0.2)
-        case .twitch: return Color(red: 0.57, green: 0.27, blue: 1.0)
-        case .x: return .primary
-        case .custom: return StudioStyle.accent
         }
     }
 
