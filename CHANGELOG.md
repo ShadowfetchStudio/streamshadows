@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.5.2
+
+Build 22 for Apple silicon, macOS 14 or later.
+
+- **Fixed YouTube's "faster than realtime" warning at its real source.** FFmpeg owns the RTMP socket, so when the uplink slowed (common on Wi-Fi) up to two seconds of stream piled up in the connection's send queue and on the network path, out of StreamShadows' sight: its own queue stayed nearly empty and it kept sending at full bitrate. When the link recovered, that backlog drained at link speed, and the ingest server received about 2.5 seconds of video in one second. StreamShadows now reads the connection's queued bytes (unsent plus unacknowledged) every 50 ms (`SocketBacklog`). Each packet is judged by the time it will really leave, and the bitrate controller sees the whole delay. Stale content is skipped before it reaches the socket, so the backlog stays inside the latency budget.
+- Congested-uplink run (45 s, 1080p30, Ultra-Low), before → after:
+  - Most video delivered in one second: 2.48 s → 1.49 s.
+  - Video sent ahead of real time: 1.98 s → 0.57 s.
+  - p95 delay: 1.33 s → 0.47 s.
+  - The steady-uplink run is unchanged at 0.99 s of video per second.
+- The uplink bench now also reports `mediaAhead` and `mediaPerSec`, measured from the receiver's packet timestamps as they arrive.
+- For YouTube, keep Ultra-Low latency. Balanced allows a larger backlog, so its catch-up bursts are bigger (1.78 s in one second in the same run).
+
 ## 2.5.1
 
 Build 21 for Apple silicon, macOS 14 or later.

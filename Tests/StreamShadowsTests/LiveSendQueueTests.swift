@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import StreamShadows
 
 final class LiveSendQueueTests: XCTestCase {
@@ -188,5 +189,38 @@ final class LiveSendQueueTests: XCTestCase {
                                                       encoder: .hardwareVideoToolbox,
                                                       destinationURLs: ["rtmp://a/live/k", "rtmp://b/live/k"])
         XCTAssertTrue(multi.last?.contains("send_buffer_size=") == true)
+    }
+
+    func testSocketBacklogSeesBytesTheReceiverHasNotRead() throws {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(listener) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = 0
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        try withUnsafeMutablePointer(to: &address) { ptr in
+            try ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                guard Darwin.bind(listener, $0, length) == 0, Darwin.listen(listener, 1) == 0,
+                      getsockname(listener, $0, &length) == 0 else { throw XCTSkip("No loopback socket") }
+            }
+        }
+        let client = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(client) }
+        let connected = withUnsafePointer(to: &address) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(client, $0, length) == 0 }
+        }
+        XCTAssertTrue(connected)
+        let server = Darwin.accept(listener, nil, nil)
+        defer { close(server) }
+        let idle = SocketBacklog.queuedBytes(pid: getpid()) ?? 0
+        // The receiver never reads, so the bytes stay queued on the sender's side.
+        _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK)
+        let chunk = [UInt8](repeating: 7, count: 64 * 1024)
+        for _ in 0..<64 { if write(client, chunk, chunk.count) <= 0 { break } }
+        let queued = try XCTUnwrap(SocketBacklog.queuedBytes(pid: getpid()))
+        XCTAssertGreaterThan(queued, idle + 16 * 1024)
+        XCTAssertEqual(SocketBacklog.milliseconds(bytes: 750_000, totalKbps: 6_000), 1_000, accuracy: 0.1)
+        XCTAssertEqual(SocketBacklog.milliseconds(bytes: 0, totalKbps: 6_000), 0)
     }
 }

@@ -2,37 +2,37 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleExecutable</key>
-    <string>StreamShadows</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.shadowfetch.streamshadows</string>
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-    <key>CFBundleName</key>
-    <string>StreamShadows</string>
-    <key>CFBundleDisplayName</key>
-    <string>StreamShadows</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>2.5.1</string>
-    <key>CFBundleVersion</key>
-    <string>21</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSCameraUsageDescription</key>
-    <string>StreamShadows uses your camera when you enable camera streaming or Picture-in-Picture overlay.</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>StreamShadows uses your microphone to capture and mix your voice into your livestream.</string>
-    <key>NSScreenCaptureUsageDescription</key>
-    <string>StreamShadows captures your selected display and system audio to stream your desktop.</string>
-    <key>LSApplicationCategoryType</key>
-    <string>public.app-category.video</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>StreamShadows</string>
+	<key>CFBundleExecutable</key>
+	<string>StreamShadows</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.shadowfetch.streamshadows</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>StreamShadows</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.5.2</string>
+	<key>CFBundleVersion</key>
+	<string>22</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.video</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSCameraUsageDescription</key>
+	<string>StreamShadows uses your camera when you enable camera streaming or Picture-in-Picture overlay.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>StreamShadows uses your microphone to capture and mix your voice into your livestream.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>StreamShadows captures your selected display and system audio to stream your desktop.</string>
 </dict>
 </plist>

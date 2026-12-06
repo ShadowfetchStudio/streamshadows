@@ -70,6 +70,10 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var streamOriginNs: UInt64 = 0
     private var audioClock = LiveAudioClock()
     private var liveTimeline = LiveTimeline() // Owned by encodedWriteQueue.
+    // Backlog on FFmpeg's connection, refreshed at most every 50 ms. Owned by encodedWriteQueue.
+    private var socketBacklogMs: Double = 0
+    private var socketBacklogSampledNs: UInt64 = 0
+    private var activeAudioKbps = 0
     private var latestSendDelayMs: Double?
     private var liveBitrateKbps: Int?
     /// Smoothed time from capture until a packet is handed to the network muxer.
@@ -433,6 +437,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.activeBitrateKbps = profile.videoKbps
         self.activeKeyframeIntervalSeconds = keyframeSeconds
         self.activeLatencyMode = latencyMode
+        self.activeAudioKbps = profile.audioKbps
         self.liveQueue = LiveSendQueue(budgetMs: latencyMode.liveSendBudgetMs)
         self.liveDrainScheduled = false
         self.bitrateController = (useNativeVT && urls.count == 1)
@@ -447,7 +452,11 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.liveBitrateKbps = useNativeVT ? profile.videoKbps : nil
         lock.unlock()
         // Serial queue: the reset runs before this session's first drain.
-        encodedWriteQueue.async { [weak self] in self?.liveTimeline = LiveTimeline() }
+        encodedWriteQueue.async { [weak self] in
+            self?.liveTimeline = LiveTimeline()
+            self?.socketBacklogMs = 0
+            self?.socketBacklogSampledNs = 0
+        }
 
         let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self, weak proc] line in
             if let proc { self?.handleStderrLine(line, from: proc) }
@@ -753,6 +762,9 @@ public final class RTMPStreamer: @unchecked Sendable {
     /// Writes queued packets in order, skipping anything older than the latency budget.
     private func drainLiveQueue(owner: Process?) {
         while true {
+            refreshSocketBacklog(owner: owner)
+            // Judge each packet by when it will really leave: after the bytes already waiting on the socket.
+            let backlogNs = UInt64(socketBacklogMs * 1_000_000)
             let next: (LiveOutgoingPacket, FileHandle)? = lock.withLock {
                 // A drain left over from a previous session must not touch a restarted session's queue.
                 guard process === owner else { return nil }
@@ -761,7 +773,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                     liveDrainScheduled = false
                     return nil
                 }
-                let (packet, startedDrop) = liveQueue.next(now: DispatchTime.now().uptimeNanoseconds)
+                let (packet, startedDrop) = liveQueue.next(now: DispatchTime.now().uptimeNanoseconds + backlogNs)
                 if startedDrop {
                     keyframeRequested = true
                     droppedSinceObservation = true
@@ -794,7 +806,7 @@ public final class RTMPStreamer: @unchecked Sendable {
             }
             guard packet.kind == .video else { continue }
             let done = DispatchTime.now().uptimeNanoseconds
-            let delayMs = done > packet.captureNs ? Double(done - packet.captureNs) / 1_000_000 : 0
+            let delayMs = (done > packet.captureNs ? Double(done - packet.captureNs) / 1_000_000 : 0) + socketBacklogMs
             lock.withLock {
                 guard process === owner else { return }
                 latestSendDelayMs = latestSendDelayMs.map { $0 * 0.8 + delayMs * 0.2 } ?? delayMs
@@ -805,6 +817,16 @@ public final class RTMPStreamer: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// Samples FFmpeg's send queue (unsent plus unacknowledged bytes) as milliseconds of stream.
+    private func refreshSocketBacklog(owner: Process?) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now &- socketBacklogSampledNs >= 50_000_000, let owner, owner.isRunning else { return }
+        socketBacklogSampledNs = now
+        let kbps: Int = lock.withLock { (liveBitrateKbps ?? activeBitrateKbps) + activeAudioKbps }
+        let bytes = SocketBacklog.queuedBytes(pid: owner.processIdentifier) ?? 0
+        socketBacklogMs = SocketBacklog.milliseconds(bytes: bytes, totalKbps: kbps)
     }
 
     /// Writes mixed s16le stereo PCM audio with bounded queue backpressure and dual-FIFO gating.

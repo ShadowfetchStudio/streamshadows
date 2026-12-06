@@ -75,12 +75,15 @@ struct UplinkLatencyResult: Codable {
     var droppedVideoFrames: Int
     var receivedKbps: Double
     var windows: [String]
+    var maxMediaAheadMs: Double
+    var maxMediaPerSecondMs: Double
 
     var summaryLine: String {
         "UPLINK \(encoder) \(preset) \(latencyMode) \(profile) \(Int(seconds))s: samples=\(samples)/\(markersSent) "
             + "median=\(Int(medianMs))ms p95=\(Int(p95Ms))ms max=\(Int(maxMs))ms "
             + "first10s=\(Int(firstWindowMedianMs))ms last10s=\(Int(lastWindowMedianMs))ms "
-            + "drops=\(droppedVideoFrames) received=\(Int(receivedKbps))kbps"
+            + "drops=\(droppedVideoFrames) received=\(Int(receivedKbps))kbps "
+            + "mediaAhead=\(Int(maxMediaAheadMs))ms mediaPerSec=\(Int(maxMediaPerSecondMs))ms"
     }
 }
 
@@ -157,9 +160,12 @@ enum UplinkLatencyBench {
                               "-fflags", "nobuffer", "-flags", "low_delay", "-threads", "1",
                               "-i", "rtmp://127.0.0.1:\(receiverPort)/live/bench",
                               "-map", "0:v", "-vf", "scale=16:1:flags=area", "-pix_fmt", "gray",
-                              "-f", "rawvideo", "-flush_packets", "1", "pipe:1"]
+                              "-f", "rawvideo", "-flush_packets", "1", "pipe:1",
+                              // Per-packet timestamps as they arrive: how fast media time advances against real time.
+                              "-map", "0", "-c", "copy", "-f", "framecrc", "-flush_packets", "1", "pipe:2"]
         receiver.standardOutput = output
-        receiver.standardError = FileHandle.nullDevice
+        let packets = Pipe()
+        receiver.standardError = packets
         try receiver.run()
         defer { if receiver.isRunning { kill(receiver.processIdentifier, SIGKILL) } }
         Thread.sleep(forTimeInterval: 0.3)
@@ -178,6 +184,9 @@ enum UplinkLatencyBench {
             }
         }
         defer { output.fileHandleForReading.readabilityHandler = nil }
+        let pace = MediaPaceProbe()
+        packets.fileHandleForReading.readabilityHandler = { pace.append($0.availableData) }
+        defer { packets.fileHandleForReading.readabilityHandler = nil }
 
         let compositor = FrameCompositor()
         let mixer = AudioMixer()
@@ -225,6 +234,7 @@ enum UplinkLatencyBench {
             Thread.sleep(forTimeInterval: 0.1)
         }
         let dropped = publisher.droppedVideoFrames
+        if let path = ProcessInfo.processInfo.environment["STREAMSHADOWS_UPLINK_PACE_DUMP"] { pace.dump(to: path, origin: start) }
         let samples = clock.samples
         let latencies = samples.map(\.1).sorted()
         func percentile(_ values: [Double], _ p: Double) -> Double {
@@ -248,7 +258,64 @@ enum UplinkLatencyBench {
             latencyMode: latencyMode.rawValue, seconds: seconds, samples: latencies.count, markersSent: sequence - 1,
             medianMs: percentile(latencies, 0.5), p95Ms: percentile(latencies, 0.95), maxMs: latencies.last ?? .nan,
             firstWindowMedianMs: windowMedians.first ?? .nan, lastWindowMedianMs: windowMedians.last ?? .nan,
-            droppedVideoFrames: dropped, receivedKbps: kbps, windows: windows)
+            droppedVideoFrames: dropped, receivedKbps: kbps, windows: windows,
+            maxMediaAheadMs: pace.maxAheadMs, maxMediaPerSecondMs: pace.maxMediaPerWallSecondMs)
+    }
+}
+
+/// Watches the receiver's packet timestamps as they arrive. Ingest servers such as YouTube reject a
+/// publisher whose media time runs ahead of real time ("faster than realtime").
+final class MediaPaceProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var partial = ""
+    /// (arrival seconds, media milliseconds) for stream 0 (video).
+    private var points: [(Double, Double)] = []
+
+    func append(_ data: Data) {
+        let now = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
+        lock.withLock {
+            partial += String(decoding: data, as: UTF8.self)
+            while let newline = partial.firstIndex(of: "\n") {
+                let line = String(partial[..<newline])
+                partial = String(partial[partial.index(after: newline)...])
+                let fields = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                guard fields.count >= 3, fields[0] == "0", let dts = Double(fields[1]) else { continue }
+                points.append((now, dts))
+            }
+        }
+    }
+
+    func dump(to path: String, origin: UInt64) {
+        let o = Double(origin) / 1e9
+        let text = lock.withLock { points.map { String(format: "%.3f,%.0f", $0.0 - o, $0.1) }.joined(separator: "\n") }
+        try? text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    /// Largest amount by which media time advanced more than real time between any two packets.
+    var maxAheadMs: Double {
+        lock.withLock {
+            var best = 0.0
+            var minLag = Double.infinity   // min over earlier packets of (media - wall)
+            for (t, d) in points {
+                let lag = d - t * 1000
+                if minLag.isFinite { best = max(best, lag - minLag) }
+                minLag = min(minLag, lag)
+            }
+            return best
+        }
+    }
+
+    /// Most media time delivered within any one second of arrival time (1,000 is realtime).
+    var maxMediaPerWallSecondMs: Double {
+        lock.withLock {
+            var best = 0.0
+            var lower = 0
+            for upper in points.indices {
+                while points[upper].0 - points[lower].0 > 1 { lower += 1 }
+                best = max(best, points[upper].1 - points[lower].1)
+            }
+            return best
+        }
     }
 }
 
