@@ -1,13 +1,49 @@
 import Foundation
 
-/// One framed Matroska packet waiting to be written to the FFmpeg remuxer.
+/// One Matroska packet waiting to be written to the FFmpeg remuxer.
 struct LiveOutgoingPacket: Sendable {
     enum Kind: Sendable { case header, video, audio }
     let kind: Kind
     let isKeyframe: Bool
     /// Uptime when the content was captured (video) or mixed (audio).
     let captureNs: UInt64
+    /// For `.header` the complete bytes; for media the payload, framed with its timestamp when it is written.
     let data: Data
+    /// Stream timestamp before gap closing. `nil` means `data` is already framed (headers and tests).
+    let timestampMs: UInt64?
+
+    init(kind: Kind, isKeyframe: Bool, captureNs: UInt64, data: Data, timestampMs: UInt64? = nil) {
+        self.kind = kind
+        self.isKeyframe = isKeyframe
+        self.captureNs = captureNs
+        self.data = data
+        self.timestampMs = timestampMs
+    }
+}
+
+/// Keeps the sent timeline continuous when stale content is skipped.
+///
+/// Skipped packets keep their capture timestamps, so without this the stream time jumps ahead by the
+/// skipped span the moment sending resumes. Ingest servers such as YouTube measure media time against
+/// arrival time and report that jump as "sending data faster than realtime". Closing each gap delivers
+/// one second of media per second; audio and video move by the same offset, so they stay in sync.
+struct LiveTimeline {
+    /// Larger than any normal spacing (20 ms audio chunks, a few skipped 30 fps frames).
+    static let maxGapMs: UInt64 = 200
+    /// Spacing kept across a closed gap: one audio chunk.
+    static let stepMs: UInt64 = 20
+    private(set) var offsetMs: UInt64 = 0
+    private var lastSentMs: UInt64?
+
+    mutating func map(_ timestampMs: UInt64) -> UInt64 {
+        var out = timestampMs >= offsetMs ? timestampMs - offsetMs : 0
+        if let last = lastSentMs, out > last + Self.maxGapMs {
+            offsetMs += out - (last + Self.stepMs)
+            out = last + Self.stepMs
+        }
+        lastSentMs = max(lastSentMs ?? out, out)
+        return out
+    }
 }
 
 /// Age-bounded live send queue.

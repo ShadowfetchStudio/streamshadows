@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.1
+
+Build 21 for Apple silicon, macOS 14 or later.
+
+- **Fixed YouTube's "Your encoder is sending data faster than realtime" warning.** When the uplink stalled, StreamShadows correctly skipped content older than the latency budget, but the packets after the skip kept their capture timestamps. The stream timeline then jumped ahead by the skipped span at once, so ingest servers saw seconds of media arrive in an instant. The sender now closes every such gap as it writes (`LiveTimeline`), moving audio and video by the same offset. Media time never runs ahead of real time, and A/V sync is unchanged.
+- **Sharper hardware-encoded stream.** Ultra-Low latency no longer drops to the H.264 Baseline profile. Frame reordering was already off, so High profile with CABAC adds no decode delay and gives a noticeably cleaner picture at the same bitrate. The encoder also no longer asks VideoToolbox to trade quality for speed: the Apple silicon media engine encodes 1080p60 well inside real time without it.
+- **1080p30 streams at 6,000 kbps** (was 4,500), matching 1080p60 and within Twitch's limit. Detailed games such as World of Warcraft no longer smear at 1080p. Service caps in each destination's publishing profile still apply.
+- Congested-uplink run (60 s, 1080p30, Ultra-Low): median delay 168 ms, last 10 s 168 ms, 0 drops. The delay stays bounded as before.
+
 ## 2.5.0
 
 Build 20 for Apple silicon, macOS 14 or later.

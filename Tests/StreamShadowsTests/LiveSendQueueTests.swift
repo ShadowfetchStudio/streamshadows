@@ -145,6 +145,31 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertGreaterThan(dropped, 0)
     }
 
+    func testSentTimelineNeverJumpsAheadAfterSkippedContent() {
+        var timeline = LiveTimeline()
+        // Normal interleaved audio (20 ms) and video (33 ms) pass through unchanged.
+        let steady: [UInt64] = [0, 20, 33, 40, 60, 66, 80, 99, 100]
+        XCTAssertEqual(steady.map { timeline.map($0) }, steady)
+        // 1.5 s of stale content was skipped: sending resumes one step later, not 1.5 s later,
+        // so an ingest server never sees seconds of media arrive in an instant.
+        XCTAssertEqual(timeline.map(1_600), 120)
+        XCTAssertEqual(timeline.map(1_620), 140)
+        XCTAssertEqual(timeline.map(1_633), 153)   // Video keeps its spacing to the audio, so A/V sync holds.
+        XCTAssertEqual(timeline.offsetMs, 1_480)
+        // A second skip adds to the offset; the timeline stays monotonic and continuous.
+        XCTAssertEqual(timeline.map(5_000), 173)
+        XCTAssertEqual(timeline.map(5_020), 193)
+        // Over any stretch, sent media time can only advance as fast as capture time.
+        var paced = LiveTimeline()
+        var previous: UInt64 = 0
+        for capture in stride(from: UInt64(0), through: 60_000, by: 20) {
+            let gapped = capture < 10_000 ? capture : capture + 3_000   // 3 s skipped at 10 s.
+            let sent = paced.map(gapped)
+            XCTAssertLessThanOrEqual(sent, previous + 20)
+            previous = sent
+        }
+    }
+
     func testFFmpegArgumentsBoundTheSocketBufferAndNeverInventFrames() {
         let single = RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: .p1080_30,
                                                        encoder: .softwareX264, destinationURLs: ["rtmp://127.0.0.1/live/k"])

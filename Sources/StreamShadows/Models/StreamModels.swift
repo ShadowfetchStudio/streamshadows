@@ -100,7 +100,7 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         switch self {
         case .p720_30: "720p • 30 fps (3,000 kbps)"
         case .p720_60: "720p • 60 fps (4,500 kbps)"
-        case .p1080_30: "1080p • 30 fps (4,500 kbps)"
+        case .p1080_30: "1080p • 30 fps (6,000 kbps)"
         case .p1080_60: "1080p • 60 fps (6,000 kbps)"
         case .p1440_30: "1440p • 30 fps (8,000 kbps)"
         case .p1440_60: "1440p • 60 fps (12,000 kbps)"
@@ -110,7 +110,7 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
     public var height: Int { switch self { case .p720_30, .p720_60: 720; case .p1080_30, .p1080_60: 1080; case .p1440_30, .p1440_60: 1440 } }
     public var fps: Int { switch self { case .p720_30, .p1080_30, .p1440_30: 30; case .p720_60, .p1080_60, .p1440_60: 60 } }
     public var videoBitrateKbps: Int {
-        switch self { case .p720_30: 3000; case .p720_60, .p1080_30: 4500; case .p1080_60: 6000; case .p1440_30: 8000; case .p1440_60: 12000 }
+        switch self { case .p720_30: 3000; case .p720_60: 4500; case .p1080_30, .p1080_60: 6000; case .p1440_30: 8000; case .p1440_60: 12000 }
     }
     public var audioBitrateKbps: Int { self == .p720_30 ? 128 : 160 }
 

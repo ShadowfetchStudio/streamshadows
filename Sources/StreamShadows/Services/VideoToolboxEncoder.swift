@@ -128,21 +128,19 @@ final class VideoToolboxEncoder: @unchecked Sendable {
 
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+        // The Apple silicon media engine encodes 1080p60 well inside real time at its quality setting, so
+        // trading picture quality for speed only made the stream blurrier. RealTime above still bounds latency.
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanFalse)
         // A fixed level keeps the parameter sets stable when congestion control replaces the session at a
         // different bitrate (auto level depends on bitrate). Level 4.2 allows 8,704 macroblocks per frame
         // (1080p) and 522,240 per second (1080p60); larger frames such as 1440p need 5.1.
         let macroblocks = ((width + 15) / 16) * ((height + 15) / 16)
         let needsLevel51 = macroblocks > 8_704 || macroblocks * fps > 522_240
-        if latencyMode == .ultraLow {
-            // Baseline eliminates decoder picture buffer (DPB) reordering assumptions in downstream players.
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
-                                 value: needsLevel51 ? kVTProfileLevel_H264_Baseline_5_1 : kVTProfileLevel_H264_Baseline_4_2)
-        } else {
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
-                                 value: needsLevel51 ? kVTProfileLevel_H264_High_5_1 : kVTProfileLevel_H264_High_4_2)
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_H264EntropyMode, value: kVTH264EntropyMode_CABAC)
-        }
+        // High profile with CABAC in every latency mode. Frame reordering is off above, so High adds no
+        // decode delay over Baseline, and CABAC plus 8x8 transforms give a much sharper picture per bit.
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
+                             value: needsLevel51 ? kVTProfileLevel_H264_High_5_1 : kVTProfileLevel_H264_High_4_2)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_H264EntropyMode, value: kVTH264EntropyMode_CABAC)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: gopFrames))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: Double(keyframeIntervalSeconds)))

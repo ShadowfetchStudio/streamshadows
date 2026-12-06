@@ -69,6 +69,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var droppedSinceObservation = false
     private var streamOriginNs: UInt64 = 0
     private var audioClock = LiveAudioClock()
+    private var liveTimeline = LiveTimeline() // Owned by encodedWriteQueue.
     private var latestSendDelayMs: Double?
     private var liveBitrateKbps: Int?
     /// Smoothed time from capture until a packet is handed to the network muxer.
@@ -445,6 +446,8 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.latestSendDelayMs = nil
         self.liveBitrateKbps = useNativeVT ? profile.videoKbps : nil
         lock.unlock()
+        // Serial queue: the reset runs before this session's first drain.
+        encodedWriteQueue.async { [weak self] in self?.liveTimeline = LiveTimeline() }
 
         let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self, weak proc] line in
             if let proc { self?.handleStderrLine(line, from: proc) }
@@ -718,10 +721,8 @@ public final class RTMPStreamer: @unchecked Sendable {
             let header = TimestampedCapture.encodedH264Header(width: size.0, height: size.1, fps: fps, avcC: avcc)
             enqueueLive(LiveOutgoingPacket(kind: .header, isKeyframe: true, captureNs: packet.captureNs, data: header), owner: owner)
         }
-        var chunk = TimestampedCapture.packetPrefix(video: true, milliseconds: packet.timestampMs,
-                                                    bytes: packet.payload.count, keyframe: packet.isKeyframe)
-        chunk.append(packet.payload)
-        enqueueLive(LiveOutgoingPacket(kind: .video, isKeyframe: packet.isKeyframe, captureNs: packet.captureNs, data: chunk), owner: owner)
+        enqueueLive(LiveOutgoingPacket(kind: .video, isKeyframe: packet.isKeyframe, captureNs: packet.captureNs,
+                                       data: packet.payload, timestampMs: packet.timestampMs), owner: owner)
         lock.withLock {
             guard process === owner else { return }
             if packet.avccHeader != nil { hasWrittenFirstVideoPacket = true }
@@ -772,9 +773,23 @@ public final class RTMPStreamer: @unchecked Sendable {
                 return (packet, handle)
             }
             guard let (packet, handle) = next else { return }
-            packet.data.withUnsafeBytes { raw in
-                if let base = raw.baseAddress {
-                    Self.writeAll(fd: handle.fileDescriptor, base: base, count: raw.count)
+            if let timestampMs = packet.timestampMs {
+                // Only this serial queue touches the timeline; gaps left by skipped packets close here.
+                let sentMs = liveTimeline.map(timestampMs)
+                let prefix = TimestampedCapture.packetPrefix(video: packet.kind == .video, milliseconds: sentMs,
+                                                             bytes: packet.data.count, keyframe: packet.isKeyframe)
+                for part in [prefix, packet.data] {
+                    part.withUnsafeBytes { raw in
+                        if let base = raw.baseAddress {
+                            Self.writeAll(fd: handle.fileDescriptor, base: base, count: raw.count)
+                        }
+                    }
+                }
+            } else {
+                packet.data.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        Self.writeAll(fd: handle.fileDescriptor, base: base, count: raw.count)
+                    }
                 }
             }
             guard packet.kind == .video else { continue }
@@ -807,9 +822,8 @@ public final class RTMPStreamer: @unchecked Sendable {
             }
             let owner = process
             lock.unlock()
-            var chunk = TimestampedCapture.packetPrefix(video: false, milliseconds: timestampMs, bytes: data.count)
-            chunk.append(data)
-            enqueueLive(LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: nowNs, data: chunk), owner: owner)
+            enqueueLive(LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: nowNs,
+                                           data: data, timestampMs: timestampMs), owner: owner)
             return
         }
         let ready = videoFD >= 0 && audioFD >= 0
