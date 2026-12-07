@@ -14,7 +14,7 @@ With no source audio missing, a 52 ms callback delay produced 52 ms of unwanted 
 
 Start, resume and repeated-take tests inspected the written PCM. A block straddling Resume by 10 ms retained exactly 480 of 960 stereo frames. Audio from paused intervals and the previous take was discarded. An unchanged caller can still supply PCM without timestamps. Reverting only the new timestamp selection made both regressions fail, including 50 ms of unintended quiet in a 400 ms measured interval.
 
-A clean release build on the M6 with Xcode 27.1, macOS 27.2.1 and FFmpeg 9.0.2 reported 129 tests, four opt-in skips and zero failures in 373.56 seconds. The separate image run regenerated six studio images matching the committed pixels. The same-instance congestion and restart check passed in 54.96 seconds. The two-output second session decoded 145/155 markers with zero shared drops.
+A clean release build on the M6 with Xcode 27.1, macOS 27.2.1 and FFmpeg 9.0.2 reported 129 tests, four opt-in skips and zero failures in 373.56 seconds. The separate image run regenerated six studio images matching the committed pixels. The same-instance congestion and restart check passed in 54.96 seconds. The two-output second session decoded 145/155 markers with zero shared drops. GitHub passed the unit and workflow tests, software media checks including recorder start/resume boundaries, and release archive verification for production revision `cea1a56`. [Hosted production checks](https://github.com/ShadowfetchStudio/streamshadows/actions/runs/47856775391)
 
 ## Latency on build 24
 
@@ -38,6 +38,12 @@ Outside the build directory, the unpacked studio recorded the generated ScreenCa
 The installed app simultaneously recorded and sent the generated window to an isolated 720p30 x264 receiver. During a deliberate 1.502-second interruption to this test session, the receiver observed a 1.518-second video gap and a 1.461-second audio gap. It decoded 62 pictures in the following two seconds. The ending A/V timestamps differed by 33 ms. The receiver decoded 371 H.264 video frames and 586 AAC frames in 13.884 seconds. Recording pause and resume produced a 12.300-second MKV with 369 video and 575 AAC frames. Both audio tracks decoded at 48 kHz.
 
 The fixture credential was removed. A normal relaunch restored YouTube, single-window capture and 1080p30 VideoToolbox. The studio reported its screen, camera and microphone grants. The private `dist/rollback-before-2.6/` backup retains the original 2.5.2 app and its pre-migration preferences. [Recovery instructions](DEVELOPMENT.md#upgrade-and-rollback)
+
+## Interpreting the XCTest memory measurements
+
+The hour-long workload used the original test harness. It held autoreleased FFprobe JSON buffers and file descriptors between sessions. In a separate 24-cycle control with prerecorded media and no studio objects, the same three verification probes added 0.875 MiB of process footprint and 0.825 MiB of live allocations per cycle between cycles 2 and 24. Open descriptors increased from 17 to 83. Draining the autorelease pool after each session reduced the corresponding increases to 0.008 MiB and less than 0.001 MiB and kept descriptors at seven.
+
+The corrected harness, on the same application sources, completed ten simultaneous stream-and-record sessions in 61.68 seconds. All 30 outputs decoded with audio and video. It had 15 descriptors after every session. A separate twelve-restart check confirmed deallocation of all 48 tracked recorder, streamer, compositor and mixer instances. The test process's resident size includes media verification and allocator caching.
 
 ## Build 23 reference
 
