@@ -39,6 +39,14 @@ The installed app simultaneously recorded and sent the generated window to an is
 
 The fixture credential was removed. A normal relaunch restored YouTube, single-window capture and 1080p30 VideoToolbox. The studio reported its screen, camera and microphone grants. The private `dist/rollback-before-2.6/` backup retains the original 2.5.2 app and its pre-migration preferences. [Recovery instructions](DEVELOPMENT.md#upgrade-and-rollback)
 
+## Mixed-media endurance on build 24
+
+On the M6, one test process ran for 3,603.30 seconds (60.05 minutes), repeating 59 sessions. Each session streamed the changing synthetic screen, camera and PiP composition to two local RTMP receivers using 720p30 x264. It simultaneously recorded, paused and resumed a local take. Sessions rotated MP4, MKV and MOV and alternated recording quality. The mixer supplied its actual capture-slot timestamps to both outputs.
+
+All 177 recording and receiver files decoded with H.264 and 48 kHz AAC, totaling 259,085 pictures and 458,352 decoded AAC frames across all files. The first receiver file exceeded 1 KiB in 115 ms p95 from fixture initialization. The publisher reported 326 input video drops across the sessions. Process-family CPU averaged 131.7% of one core, including encoder shutdown and decoder checks. The test process measured 117.9 MiB after the first session, 168.8 MiB after the last and 180.8 MiB at peak. The largest child process peaked at 111.5 MiB. [Per-session measurements](benchmarks/2.6.1/mixed-media-endurance.json)
+
+Reproduce the workload with `STREAMSHADOWS_ENDURANCE_SECONDS=3600 swift test -c release --filter testEnduranceMixedMedia`. These tests exercise the local publisher and recorder. Public platform buffering, headphone playback quality, a physical camera and a macOS 14 runtime remain unmeasured.
+
 ## Interpreting the XCTest memory measurements
 
 The hour-long workload used the original test harness. It held autoreleased FFprobe JSON buffers and file descriptors between sessions. In a separate 24-cycle control with prerecorded media and no studio objects, the same three verification probes added 0.875 MiB of process footprint and 0.825 MiB of live allocations per cycle between cycles 2 and 24. Open descriptors increased from 17 to 83. Draining the autorelease pool after each session reduced the corresponding increases to 0.008 MiB and less than 0.001 MiB and kept descriptors at seven.
