@@ -507,14 +507,23 @@ final class PublisherIntegrationTests: XCTestCase {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
             return script
         }
-        // Prime the video and audio clocks with the first 720p NV12 frame. Stop
-        // partway through the next frame while marked PCM accumulates behind it.
+        // The reader waits for two explicit releases. The second one occurs partway
+        // through a known video frame, with the sole writer blocked behind that frame.
+        let gate = folder.appendingPathComponent("advance")
+        guard mkfifo(gate.path, 0o600) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let gateFD = open(gate.path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+        guard gateFD >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(gateFD) }
+        func advanceReader() {
+            var newline: UInt8 = 10
+            XCTAssertEqual(Darwin.write(gateFD, &newline, 1), 1)
+        }
         let paused = try reader(named: "paused", body: """
-            /bin/sleep 0.15
+            IFS= read -r step < advance || exit 1
             /bin/dd bs=8192 count=1 > first.mkv 2>/dev/null
             /bin/dd bs=4096 count=400 >> first.mkv 2>/dev/null
             : > blocked
-            while [ ! -e resume ]; do /bin/sleep 0.02; done
+            IFS= read -r step < advance || exit 1
             exec /bin/cat >> first.mkv
             """)
         let restarted = try reader(named: "restarted", body: "exec /bin/cat > second.mkv")
@@ -529,12 +538,31 @@ final class PublisherIntegrationTests: XCTestCase {
             memset(frame.pointer, 64, frame.byteCount)
             publisher.writeVideoFrame(frame)
         }
-        func sendPCM(_ marker: Int16, chunks: Int) {
-            let pcm = [Int16](repeating: marker, count: 1920).withUnsafeBytes { Data($0) }
-            for _ in 0..<chunks {
-                publisher.writeAudioFrame(pcm)
-                Thread.sleep(forTimeInterval: 0.02)
+        func pcm(_ marker: Int16) -> Data {
+            [Int16](repeating: marker, count: 1920).withUnsafeBytes { Data($0) }
+        }
+        func sendSlots(_ marker: Int16, chunks: Int, endingAt end: UInt64) {
+            let block = pcm(marker)
+            for slot in (0..<chunks).reversed() {
+                publisher.writeAudioFrame(block, captureTimeNs: end - UInt64(slot) * 20_000_000)
             }
+        }
+        func waitForMarker(_ marker: Int16, in filename: String) throws {
+            let file = folder.appendingPathComponent(filename)
+            let tail = pcm(marker).prefix(32)
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                if let reader = FileHandle(forReadingAtPath: file.path) {
+                    defer { try? reader.close() }
+                    let end = try reader.seekToEnd()
+                    if end >= UInt64(tail.count) {
+                        try reader.seek(toOffset: end - UInt64(tail.count))
+                        if try reader.read(upToCount: tail.count) == tail { return }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            XCTFail("Reader did not acknowledge PCM marker \(marker) in \(filename)")
         }
         func audioMarkers(in file: String) throws -> [Int16: Int] {
             let decoder = Process(), pipe = Pipe()
@@ -555,37 +583,44 @@ final class PublisherIntegrationTests: XCTestCase {
         let firstExited = DispatchSemaphore(value: 0), finishCallback = DispatchSemaphore(value: 0)
         publisher.onTerminated = { _, _ in
             firstExited.signal()
-            _ = finishCallback.wait(timeout: .now() + 5)
+            finishCallback.wait()
         }
         defer { finishCallback.signal(); publisher.stopAndWait() }
         try start(paused)
         sendVideo()
-        sendPCM(555, chunks: 6)
-        let firstPictureDeadline = Date().addingTimeInterval(3)
-        while publisher.currentPipelineLatencyMs == nil, Date() < firstPictureDeadline {
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-        XCTAssertNotNil(publisher.currentPipelineLatencyMs)
+        // Six genuine capture slots following the first picture, delivered together
+        // before the child can consume the header.
+        Thread.sleep(forTimeInterval: 0.12)
+        sendSlots(555, chunks: 6, endingAt: DispatchTime.now().uptimeNanoseconds)
+        advanceReader()
+        try waitForMarker(555, in: "first.mkv")
+        sendVideo()
         let blocked = folder.appendingPathComponent("blocked")
-        let deadline = Date().addingTimeInterval(3)
-        while !FileManager.default.fileExists(atPath: blocked.path), Date() < deadline {
-            sendVideo()
-            Thread.sleep(forTimeInterval: 0.02)
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while !FileManager.default.fileExists(atPath: blocked.path), ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.005)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
-        sendPCM(111, chunks: 26)
+        // The combined 24 slots fit the 25-block queue. A single pause expires only
+        // the first batch. Sending each batch together avoids aging it through repeated sleeps.
+        Thread.sleep(forTimeInterval: 0.24)
+        sendSlots(111, chunks: 12, endingAt: DispatchTime.now().uptimeNanoseconds)
         Thread.sleep(forTimeInterval: 0.55)
-        // These 240 ms of fresh PCM must replace the expired blocks during the
-        // same blocked write. Both the samples and the 500 ms age limit matter.
-        sendPCM(222, chunks: 12)
-        try Data().write(to: folder.appendingPathComponent("resume"))
-        sendPCM(444, chunks: 8)
+        sendSlots(222, chunks: 12, endingAt: DispatchTime.now().uptimeNanoseconds)
+        advanceReader()
+        Thread.sleep(forTimeInterval: 0.02)
+        sendSlots(444, chunks: 1, endingAt: DispatchTime.now().uptimeNanoseconds)
+        // stop() intentionally clears pending live packets; stop only after the
+        // reader has acknowledged this fence, which follows all twelve fresh blocks.
+        try waitForMarker(444, in: "first.mkv")
         publisher.stop()
-        XCTAssertEqual(firstExited.wait(timeout: .now() + 4), .success)
+        XCTAssertEqual(firstExited.wait(timeout: .now() + 5), .success)
         // Restart the same instance while its previous termination handler is still on the stack.
         publisher.onTerminated = nil
         try start(restarted)
-        for _ in 0..<6 { sendVideo(); sendPCM(333, chunks: 3) }
+        sendVideo()
+        publisher.writeAudioFrame(pcm(333)) // Exercise the API-compatible inferred timestamp.
+        try waitForMarker(333, in: "second.mkv")
         finishCallback.signal()
         publisher.stopAndWait()
         let first = try audioMarkers(in: "first.mkv")
