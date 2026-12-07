@@ -27,9 +27,9 @@ jobs:
           ffprobe -version
           swift --version
       - name: Run unit and workflow tests
-        run: swift test -c release --filter '(^|\.)(StreamShadowsTests|WorkflowTests|AudioTimingTests|CapturePipelineTests)/'
+        run: swift test -c release --filter '(^|\.)(StreamShadowsTests|WorkflowTests|StreamingPlatformsTests|LiveSendQueueTests|AudioTimingTests|CapturePipelineTests|StudioSnapshotTests)/'
       - name: Exercise software streaming and recording over loopback
-        run: swift test -c release --filter 'PublisherIntegrationTests/test(ActiveEncoders|PublisherKeeps|RecorderKeeps|StartupFailure|SoftwareMultistream|SoftwareGameplayLowMotionBitrateStaysConstant|SimultaneousStreamAndRecording|RecordingClockAfterVideoGapAndPause)'
+        run: swift test -c release --filter 'PublisherIntegrationTests/test(Automatic|Approved|RecordingDestination|DiskFull|RecordingFolderConflict|ActiveEncoders|PublisherKeeps|RecorderKeeps|StartupFailure|SoftwareMultistream|SoftwareGameplayLowMotionBitrateStaysConstant|SimultaneousStreamAndRecording|RecordingClockAfterVideoGapAndPause)'
       - name: Verify release bundle and archive
         env:
           CODESIGN_IDENTITY: '-'

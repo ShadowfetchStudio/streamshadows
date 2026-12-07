@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.6.0
+
+Build 23 for Apple silicon, macOS 14 or later.
+
+- Isolates a congested multistream destination from healthy receivers. The publisher releases drained packet payloads as soon as its queue empties.
+- Gives camera-only sessions the same early compositor wake-up as display capture. After an audio processing stall, the mixer skips expired input before resuming.
+- Gives the studio a dedicated broadcast status strip and clearer access to the preview, scenes, mixer and inspector.
+- Persists only the setting being edited during mixer adjustments. Server addresses with credentials or query strings move into Keychain, and RTMPS explicitly requests peer certificate verification. A failed Keychain deletion leaves the destination disabled and available for retry.
+- Protects competing takes. Automatic names resolve collisions, and the save panel remembers which file the operator approved for replacement before a countdown.
+
+See the [release audit](docs/RELEASE-2.6.0-AUDIT.md) for measurements and verification.
+
 ## 2.5.2
 
 Build 22 for Apple silicon, macOS 14 or later.
