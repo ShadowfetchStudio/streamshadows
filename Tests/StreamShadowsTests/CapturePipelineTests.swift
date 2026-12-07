@@ -350,6 +350,43 @@ final class CapturePipelineTests: XCTestCase {
         }
     }
 
+    func testInputArrivingBetweenRecoveryChunksDoesNotRepeatTheStall() throws {
+        let silence = try tonePacket(amplitude: 0), tone = try tonePacket()
+        for microphone in [false, true] {
+            for stallMs in [240, 400] {
+                let mixer = AudioMixer()
+                var settings = AudioMixerSettings()
+                settings.isStreaming = true
+                mixer.updateSettings(settings)
+                let first = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
+                let audible = DispatchSemaphore(value: 0), packets = Counts()
+                mixer.onMixedPCMFrame = { data in
+                    packets.increment()
+                    if packets.value == 1 {
+                        first.signal()
+                        _ = resume.wait(timeout: .now() + 2)
+                    }
+                    if data.contains(where: { $0 != 0 }) {
+                        XCTAssertLessThanOrEqual(packets.value, 5, "Fresh audio should follow the three recovery slots")
+                        audible.signal()
+                    }
+                }
+                if microphone { mixer.appendMicAudio(silence) } else { mixer.appendSystemAudio(silence) }
+                Thread.sleep(forTimeInterval: Double(stallMs) / 1_000)
+                mixer.start()
+                defer { resume.signal(); mixer.stop() }
+                XCTAssertEqual(first.wait(timeout: .now() + 3), .success)
+                let began = DispatchTime.now().uptimeNanoseconds
+                if microphone { mixer.appendMicAudio(tone) } else { mixer.appendSystemAudio(tone) }
+                resume.signal()
+                XCTAssertEqual(audible.wait(timeout: .now() + 3), .success)
+                let latency = Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6
+                print(String(format: "RECOVERED_INPUT source=%@ stall_ms=%d latency_ms=%.2f",
+                             microphone ? "mic" : "desktop", stallMs, latency))
+            }
+        }
+    }
+
     func testMixerStallPreservesFutureMicrophoneDelayAndFreshDesktopInput() throws {
         let mixer = AudioMixer()
         var settings = AudioMixerSettings()

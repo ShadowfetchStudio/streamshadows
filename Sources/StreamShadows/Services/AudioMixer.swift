@@ -166,8 +166,8 @@ public final class AudioMixer: @unchecked Sendable {
     private var micResampler = StereoStreamResampler()
     private var micInputRevision: UInt64 = 0
     private var systemInputRevision: UInt64 = 0
-    private var lastMicInputNs: UInt64 = 0
-    private var lastSystemInputNs: UInt64 = 0
+    private var micBufferEndNs: UInt64 = 0
+    private var systemBufferEndNs: UInt64 = 0
     private var processedMicRevision: UInt64 = 0  // Owned by mixQueue.
     private var lastMicDelayMs: Int = 0
     private var micGateGain: Float = 1.0
@@ -267,7 +267,7 @@ public final class AudioMixer: @unchecked Sendable {
         micResampler = StereoStreamResampler()
         micInputRevision &+= 1
         micBuffer.clear()
-        lastMicInputNs = 0
+        micBufferEndNs = 0
         currentMicPeak = 0
         // mixQueue observes the revision before processing its next delay-line chunk.
     }
@@ -280,7 +280,7 @@ public final class AudioMixer: @unchecked Sendable {
         systemResampler = StereoStreamResampler()
         systemInputRevision &+= 1
         systemBuffer.clear()
-        lastSystemInputNs = 0
+        systemBufferEndNs = 0
         currentSystemPeak = 0
     }
 
@@ -292,7 +292,7 @@ public final class AudioMixer: @unchecked Sendable {
         guard revision == systemInputRevision else { return }
         let stereo = systemResampler.convert(input.samples, from: input.rate)
         currentSystemPeak = max(Self.peakMagnitude(stereo) * abs(settings.systemAudioVolume), currentSystemPeak * 0.7)
-        Self.appendCaptured(stereo, to: &systemBuffer, lastArrival: &lastSystemInputNs)
+        Self.appendCaptured(stereo, to: &systemBuffer, endTime: &systemBufferEndNs)
     }
 
     public func appendMicAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -303,24 +303,24 @@ public final class AudioMixer: @unchecked Sendable {
         guard revision == micInputRevision else { return }
         let stereo = micResampler.convert(input.samples, from: input.rate)
         currentMicPeak = max(Self.peakMagnitude(stereo) * abs(settings.micAudioVolume), currentMicPeak * 0.7)
-        Self.appendCaptured(stereo, to: &micBuffer, lastArrival: &lastMicInputNs)
+        Self.appendCaptured(stereo, to: &micBuffer, endTime: &micBufferEndNs)
     }
 
     private static func appendCaptured(_ samples: [Float], to buffer: inout FloatRingBuffer,
-                                       lastArrival: inout UInt64) {
+                                       endTime: inout UInt64) {
         guard !samples.isEmpty else { return }
         let now = DispatchTime.now().uptimeNanoseconds
-        if buffer.count > 0, lastArrival > 0 {
+        if buffer.count > 0, endTime > 0 {
             // Do not attach speech from before a capture interruption to the timestamp
             // of the first packet after it. Fill only the gap that can fit in the input ring.
-            let seconds = min(0.5, Double(now - lastArrival) / 1_000_000_000)
+            let seconds = min(0.5, Double(now - endTime) / 1_000_000_000)
             let missing = Int(seconds * sampleRate) * channels - samples.count
             if missing > 3 * chunkFrames * channels {
                 buffer.push([Float](repeating: 0, count: missing))
             }
         }
         buffer.push(samples)
-        lastArrival = now
+        endTime = now
     }
 
     private static func peakMagnitude(_ samples: [Float]) -> Float {
@@ -331,13 +331,13 @@ public final class AudioMixer: @unchecked Sendable {
     }
 
     // Reconstruct the bounded portion of the input timeline still needed after a missed deadline.
-    // The newest queued sample belongs to the latest capture callback. Leave silence on either
-    // side of a short input, and return earlier samples that still belong in the mic delay line.
-    private static func recoverInput(_ buffer: inout FloatRingBuffer, lastArrival: UInt64, now: UInt64,
+    // Use the old buffer endpoint to place captured samples, then anchor the reconstructed
+    // window to this tick so captures arriving between recovery chunks extend the new timeline.
+    private static func recoverInput(_ buffer: inout FloatRingBuffer, endTime: inout UInt64, now: UInt64,
                                      history: Int, output: Int) -> [Float] {
         guard buffer.count > 0 else { return [Float](repeating: 0, count: history) }
         let window = history + output
-        let age = now > lastArrival ? now - lastArrival : 0
+        let age = now > endTime ? now - endTime : 0
         let silence = min(window, Int(age / 20_000_000) * chunkFrames * channels)
         let end = window - silence
         let available = min(end, buffer.count)
@@ -345,6 +345,7 @@ public final class AudioMixer: @unchecked Sendable {
         var samples = [Float](repeating: 0, count: window)
         samples.replaceSubrange((end - available)..<end, with: buffer.pop(count: available))
         buffer.push(Array(samples.suffix(output)))
+        endTime = max(endTime, now)
         return Array(samples.prefix(history))
     }
 
@@ -381,11 +382,11 @@ public final class AudioMixer: @unchecked Sendable {
                 // Skip expired playout slots. A microphone sample already delayed for a
                 // future slot must survive, as must input arriving just before this tick.
                 let advance = min(micDelayLine.count, Int(due - 3) * samplesPerChunk)
-                let pending = Self.recoverInput(&micBuffer, lastArrival: lastMicInputNs, now: nowNs,
+                let pending = Self.recoverInput(&micBuffer, endTime: &micBufferEndNs, now: nowNs,
                                                 history: advance, output: output)
                 micDelayLine.discardOldest(advance)
                 micDelayLine.push(pending)
-                _ = Self.recoverInput(&systemBuffer, lastArrival: lastSystemInputNs, now: nowNs,
+                _ = Self.recoverInput(&systemBuffer, endTime: &systemBufferEndNs, now: nowNs,
                                       history: 0, output: output)
             }
             emittedStreamChunks = max(emittedStreamChunks, expectedChunks)
