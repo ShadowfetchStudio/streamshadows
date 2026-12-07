@@ -71,6 +71,12 @@ final class WorkflowTests: XCTestCase {
         let message = RTMPStreamer.redactSecrets(in: "example sample/token sample%2Ftoken", secrets: dest.urlSecretsToRedact)
         XCTAssertFalse(message.contains("example"))
         XCTAssertFalse(message.contains("sample"))
+        var draft = dest
+        draft.ingestURL = "rtmps://fixture:partial-password"
+        vm.updateDestination(draft)
+        vm.flushPendingDestinationSaves()
+        XCTAssertEqual(servers.loadStreamKey(for: .custom), draft.ingestURL)
+        XCTAssertFalse(defaults.string(forKey: "dest_url_custom")?.contains("partial") == true)
         vm.removeDestination(.custom)
         XCTAssertEqual(servers.loadStreamKey(for: .custom), "")
         XCTAssertNil(defaults.object(forKey: "dest_url_custom"))

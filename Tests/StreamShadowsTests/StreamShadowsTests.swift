@@ -175,6 +175,53 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertEqual(parsed?.speed, "1.00x")
     }
 
+    func testProgressParserRejectsDiagnosticsAndNonnumericDisplayFields() {
+        XCTAssertNil(RTMPStreamer.parseProgressLine("Opening stream with frame=1 fps=30"))
+        XCTAssertNil(RTMPStreamer.parseProgressLine("frame=1 fps=fixture-text"))
+        XCTAssertNil(RTMPStreamer.parseProgressLine("frame=1 fps=30 bitrate=fixture-text speed=1x"))
+        XCTAssertNil(RTMPStreamer.parseProgressLine("frame=1 fps=30 speed=fixture-text"))
+        let startup = RTMPStreamer.parseProgressLine("frame=1 fps=0.0 bitrate=N/A speed=N/A")
+        XCTAssertEqual(startup?.framesSent, 1)
+        XCTAssertEqual(startup?.bitrate, "N/A")
+    }
+
+    func testPrivateServerParametersDoNotAlterPublisherTelemetryOrFailedRoute() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent("ss-telemetry-\(UUID())")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let encoder = folder.appendingPathComponent("fixture-encoder")
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' 'frame=  120 fps=30 bitrate=462.1kbits/s speed=1.00x' '[tee] Slave muxer #1 failed: fixture-key' >&2
+        exit 1
+        """
+        try Data(script.utf8).write(to: encoder)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+        let publisher = RTMPStreamer()
+        let progress = expectation(description: "Original numeric telemetry")
+        let failure = expectation(description: "Correct disconnected route")
+        let ended = expectation(description: "Fixture writer exited")
+        publisher.onTelemetry = { telemetry in
+            XCTAssertEqual(telemetry.framesSent, 120)
+            XCTAssertEqual(telemetry.bitrate, "462.1kbits/s")
+            progress.fulfill()
+        }
+        publisher.onDestinationFailure = { platform in
+            XCTAssertEqual(platform, .twitch)
+            failure.fulfill()
+        }
+        publisher.onLogLine = { line in XCTAssertFalse(line.contains("fixture-key")) }
+        publisher.onTerminated = { _, _ in ended.fulfill() }
+        let destinations = [StreamingPlatform.youtube, .twitch].map {
+            StreamDestinationConfig(platform: $0, isEnabled: true,
+                                    ingestURL: "rtmps://localhost/live?mode=a&v=1", streamKey: "fixture-key")
+        }
+        try publisher.start(destinations: destinations, preset: .p720_30, encoder: .softwareX264,
+                            customFFmpegPath: encoder.path)
+        wait(for: [progress, failure, ended], timeout: 3)
+    }
+
     func testLimiterIsContinuousAndToleratesInvalidDeviceSamples() {
         XCTAssertGreaterThanOrEqual(AudioMixer.softClip(0.9201), AudioMixer.softClip(0.92))
         XCTAssertEqual(AudioMixer.softClip(-0.97), -AudioMixer.softClip(0.97))

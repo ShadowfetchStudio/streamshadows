@@ -67,6 +67,16 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
     // Protect partial edits too, even while the address is not yet a valid URL.
     var hasPrivateServerComponents: Bool { ingestURL.contains { "@?#".contains($0) } }
 
+    var needsProtectedServerStorage: Bool {
+        let address = trimmedIngestURL
+        guard !address.isEmpty, address != platform.defaultIngestURL else { return false }
+        if hasPrivateServerComponents { return true }
+        // While typing user:password, the delimiter that identifies user info has
+        // not arrived yet. Keep unfinished authorities out of the preferences file.
+        guard let scheme = address.range(of: "://") else { return true }
+        return !address[scheme.upperBound...].contains("/")
+    }
+
     public var urlSecretsToRedact: [String] {
         guard hasPrivateServerComponents, let url = URLComponents(string: trimmedIngestURL) else { return [] }
         var secrets = [trimmedIngestURL]

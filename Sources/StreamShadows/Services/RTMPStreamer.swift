@@ -1019,8 +1019,9 @@ public final class RTMPStreamer: @unchecked Sendable {
                 : nil
         }
         guard let (secrets, dropped, pipelineLatency, sendDelay, liveBitrate) = state else { return }
-        let line = Self.redactSecrets(in: raw, secrets: secrets)
-        if line.contains("frame="), line.contains("fps="), var telemetry = Self.parseProgressLine(line) {
+        // Credentials may contain ordinary letters or digits used in FFmpeg's stats and route indices.
+        // Read structured values first. Only recognized numeric metrics can reach the studio.
+        if var telemetry = Self.parseProgressLine(raw) {
             lock.withLock {
                 if telemetry.framesSent > latestFrame {
                     latestFrame = telemetry.framesSent
@@ -1034,10 +1035,11 @@ public final class RTMPStreamer: @unchecked Sendable {
             onTelemetry?(telemetry)
             return
         }
-        if let index = Self.failedOutputIndex(line),
+        if let index = Self.failedOutputIndex(raw),
            let platform = lock.withLock({ platforms.indices.contains(index) ? platforms[index] : nil }) {
             onDestinationFailure?(platform)
         }
+        let line = Self.redactSecrets(in: raw, secrets: secrets)
         lock.withLock { EncoderDiagnostics.retainCause(line, in: &lastErrorLine) }
         onLogLine?(line)
     }
@@ -1052,8 +1054,10 @@ public final class RTMPStreamer: @unchecked Sendable {
     }
 
     public static func parseProgressLine(_ line: String) -> StreamTelemetry? {
+        guard line.drop(while: \.isWhitespace).hasPrefix("frame=") else { return nil }
         var telemetry = StreamTelemetry()
-        var matched = false
+        var foundFrame = false
+        var foundFPS = false
         var i = line.startIndex
         let end = line.endIndex
         while i < end {
@@ -1072,14 +1076,33 @@ public final class RTMPStreamer: @unchecked Sendable {
             let val = line[valStart..<i]
             guard !val.isEmpty else { continue }
             switch key {
-            case "frame": telemetry.framesSent = Int(val) ?? 0; matched = true
-            case "fps": telemetry.fps = String(val); matched = true
-            case "bitrate": telemetry.bitrate = String(val); matched = true
-            case "speed": telemetry.speed = String(val); matched = true
+            case "frame":
+                guard let count = Int(val), count >= 0 else { return nil }
+                telemetry.framesSent = count
+                foundFrame = true
+            case "fps":
+                guard let fps = numericMetric(val) else { return nil }
+                telemetry.fps = fps
+                foundFPS = true
+            case "bitrate":
+                guard let bitrate = numericMetric(val, suffix: "kbits/s") else { return nil }
+                telemetry.bitrate = bitrate
+            case "speed":
+                guard let speed = numericMetric(val, suffix: "x") else { return nil }
+                telemetry.speed = speed
             default: break
             }
         }
-        return matched ? telemetry : nil
+        return foundFrame && foundFPS ? telemetry : nil
+    }
+
+    private static func numericMetric(_ token: Substring, suffix: String = "") -> String? {
+        if token == "N/A" { return "N/A" }
+        guard token.hasSuffix(suffix) else { return nil }
+        let number = token.dropLast(suffix.count)
+        guard number.allSatisfy({ "0123456789.+-eE".contains($0) }),
+              let value = Double(number), value.isFinite, value >= 0 else { return nil }
+        return String(token)
     }
 }
 

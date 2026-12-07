@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var viewModel: StreamViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var inspectorTab: InspectorTab
 
     init(viewModel: StreamViewModel, inspectorTab: InspectorTab = .sources) {
@@ -12,6 +13,8 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            Divider()
+            BroadcastStrip(viewModel: viewModel, openInspector: openInspector)
             Divider()
             GeometryReader { bounds in
                 HStack(spacing: 0) {
@@ -45,153 +48,75 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 12) {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.51, green: 0.95, blue: 0.83))
-                    .frame(width: 37, height: 37)
-                    .background(
-                        LinearGradient(colors: [Color(red: 0.11, green: 0.25, blue: 0.25), StudioStyle.monitor],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 10)
-                    )
-                    .accessibilityHidden(true)
-                Text("StreamShadows")
-                    .font(.title2.weight(.bold))
-                    .tracking(-0.6)
-                statusPill
-                Spacer(minLength: 8)
-
-                if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
-                    recordingStatus
-                    Button(action: viewModel.togglePauseRecording) {
-                        Image(systemName: viewModel.recordingState.isPaused ? "play.fill" : "pause.fill")
-                            .frame(width: 14)
-                    }
-                    .accessibilityLabel(viewModel.recordingState.isPaused ? "Resume recording" : "Pause recording")
-                    .help(viewModel.recordingState.isPaused ? "Resume recording (⌘⇧P)" : "Pause recording (⌘⇧P)")
-                }
-
-                Button(action: viewModel.toggleRecording) {
-                    Label(recordButtonTitle, systemImage: viewModel.recordingState.isActive ? "stop.circle.fill" : "record.circle")
-                }
-                .disabled(viewModel.recordingState == .stopping ||
-                          (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
-                .help(recordingHelp)
-
-                Button(action: streamAction) {
-                    Label(streamButtonTitle, systemImage: viewModel.streamState.isActive ? "stop.fill" : "dot.radiowaves.left.and.right")
-                        .frame(minWidth: 80)
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(viewModel.streamState.isActive ? StudioStyle.stopButton : StudioStyle.startButton)
-                .disabled(viewModel.streamState == .stopping)
-                .help(viewModel.streamState.isActive ? "Stop streaming (⌘⇧L)" :
-                      viewModel.streamSetupIssue ?? "Start streaming (⌘⇧L)")
+        HStack(spacing: 12) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(Color(red: 0.51, green: 0.95, blue: 0.83))
+                .frame(width: 37, height: 37)
+                .background(
+                    LinearGradient(colors: [Color(red: 0.11, green: 0.25, blue: 0.25), StudioStyle.monitor],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 10)
+                )
+                .accessibilityHidden(true)
+            Text("StreamShadows")
+                .font(.system(size: 22, weight: .semibold))
+                .tracking(-0.6)
+            statusPill
+            if viewModel.streamState.isLive {
+                Text(viewModel.elapsedTimeText)
+                    .font(.system(.body, design: .monospaced).weight(.medium))
+                    .accessibilityLabel("Stream duration \(viewModel.elapsedTimeText)")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .fontWeight(.semibold)
+            Spacer(minLength: 8)
 
-            if viewModel.streamState.isLive || !viewModel.readyDestinations.isEmpty {
-                HStack(spacing: 8) {
-                    if !viewModel.readyDestinations.isEmpty {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Configured destinations")
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(viewModel.readyDestinations) { destination in
-                                    let failed = viewModel.streamState.isActive && viewModel.failedDestinations.contains(destination.platform)
-                                    Button {
-                                        inspectorTab = .destinations
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            if failed {
-                                                Image(systemName: "exclamationmark.triangle.fill")
-                                            } else {
-                                                Circle()
-                                                    .fill(PlatformBadge.colors(for: destination.platform).0)
-                                                    .frame(width: 7, height: 7)
-                                                    .accessibilityHidden(true)
-                                            }
-                                            Text(destination.platform.displayName)
-                                                .lineLimit(1)
-                                        }
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.vertical, 3)
-                                        .padding(.horizontal, 8)
-                                        .background(StudioStyle.canvas, in: Capsule())
-                                        .foregroundStyle(failed ? Color.orange : .primary)
-                                        .fixedSize()
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("\(destination.platform.displayName)\(failed ? ", disconnected" : "") settings")
-                                    .help("Open destination settings")
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Spacer(minLength: 8)
-                    if viewModel.streamState.isLive {
-                        HStack(spacing: 10) {
-                            streamHealthBadge
-                            Text(viewModel.latencyMode.shortLabel)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(StudioStyle.accent.opacity(0.12), in: Capsule())
-                                .foregroundStyle(StudioStyle.accentInk)
-                            if !viewModel.bitrateHistory.isEmpty {
-                                BitrateSparklineView(
-                                    samples: viewModel.bitrateHistory,
-                                    targetKbps: Double(viewModel.publishingProfile.videoKbps),
-                                    health: viewModel.streamHealth
-                                )
-                            }
-                            Label(viewModel.elapsedTimeText, systemImage: "clock")
-                            Text("\(viewModel.telemetry.fps) fps")
-                            Text(viewModel.telemetry.bitrate)
-                            if let sendMs = viewModel.telemetry.sendDelayMs {
-                                Text(String(format: "%.0f ms send", sendMs))
-                                    .foregroundStyle(sendMs > 400 ? Color.orange : .secondary)
-                                    .help("Capture to network handoff. StreamShadows skips anything older than \(viewModel.latencyMode.liveSendBudgetMs) ms so delay cannot build up.")
-                            } else if let encMs = viewModel.telemetry.pipelineLatencyMs {
-                                Text(String(format: "%.0f ms pipe", encMs))
-                                    .help("Capture to encoder input")
-                            }
-                            if let liveKbps = viewModel.telemetry.liveBitrateKbps, liveKbps < viewModel.publishingProfile.videoKbps {
-                                Label("Uplink limited · \(liveKbps) kbps", systemImage: "arrow.down.right")
-                                    .foregroundStyle(.orange)
-                                    .help("Your connection could not keep up, so the video bitrate was lowered to keep the delay low. It rises again once the uplink recovers.")
-                            }
-                            if viewModel.telemetry.droppedFrames > 0 {
-                                Text("\(viewModel.telemetry.droppedFrames) dropped")
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .layoutPriority(1)
-                        .accessibilityElement(children: .combine)
-                    }
+            if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
+                recordingStatus
+                Button(action: viewModel.togglePauseRecording) {
+                    Image(systemName: viewModel.recordingState.isPaused ? "play.fill" : "pause.fill")
+                        .frame(width: 14)
                 }
+                .accessibilityLabel(viewModel.recordingState.isPaused ? "Resume recording" : "Pause recording")
+                .help(viewModel.recordingState.isPaused ? "Resume recording (⌘⇧P)" : "Pause recording (⌘⇧P)")
             }
+
+            Button(action: viewModel.toggleRecording) {
+                Label(recordButtonTitle, systemImage: viewModel.recordingState.isActive ? "stop.circle.fill" : "record.circle")
+            }
+            .disabled(viewModel.recordingState == .stopping ||
+                      (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
+            .help(recordingHelp)
+
+            Button(action: streamAction) {
+                Label(streamButtonTitle, systemImage: viewModel.streamState.isActive ? "stop.fill" : "dot.radiowaves.left.and.right")
+                    .frame(minWidth: 80)
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(viewModel.streamState.isActive ? StudioStyle.stopButton : StudioStyle.startButton)
+            .disabled(viewModel.streamState == .stopping)
+            .help(viewModel.streamState.isActive ? "Stop streaming (⌘⇧L)" :
+                  viewModel.streamSetupIssue ?? "Start streaming (⌘⇧L)")
         }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .fontWeight(.semibold)
         .padding(.horizontal, 18)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
         .background(StudioStyle.surface)
+    }
+
+    private func openInspector(_ tab: InspectorTab) {
+        inspectorTab = tab
+        viewModel.isFocusPreview = false
     }
 
     private func streamAction() {
         if !viewModel.streamState.isActive, let issue = viewModel.streamSetupIssue {
             if viewModel.detectedFFmpegPath == nil {
-                inspectorTab = .output
+                openInspector(.output)
             } else {
-                inspectorTab = viewModel.captureSetupIssue == nil ? .destinations : .sources
+                openInspector(viewModel.captureSetupIssue == nil ? .destinations : .sources)
             }
             viewModel.statusBanner = issue
         } else {
@@ -240,27 +165,6 @@ struct ContentView: View {
         }
     }
 
-    private var streamHealthBadge: some View {
-        let health = viewModel.streamHealth
-        let color: Color = {
-            switch health {
-            case .excellent: return StudioStyle.accent
-            case .fair: return .orange
-            case .poor: return .red
-            }
-        }()
-        return HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(health.label)
-                .font(.caption2.weight(.semibold))
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
-        .background(color.opacity(0.14), in: Capsule())
-        .foregroundStyle(color)
-        .accessibilityLabel("Stream health: \(health.label)")
-    }
-
     private var statusPill: some View {
         let (label, color): (String, Color) = {
             switch viewModel.streamState {
@@ -292,35 +196,28 @@ struct ContentView: View {
                 Image(systemName: "rectangle.inset.filled")
                     .foregroundStyle(StudioStyle.accentInk)
                     .accessibilityHidden(true)
-                Text("Preview").font(.headline)
-                Text(viewModel.activeSourceSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(StudioStyle.surfaceSubtle, in: Capsule())
-                if viewModel.streamState.isLive || viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
-                    HStack(spacing: 5) {
-                        if viewModel.streamState.isLive {
-                            monitorBadge("ON AIR", color: .red)
-                        }
-                        if viewModel.recordingState.isRecording {
-                            monitorBadge("REC", color: .red)
-                        } else if viewModel.recordingState.isPaused {
-                            monitorBadge("PAUSED", color: .orange)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Preview").font(.caption).foregroundStyle(.secondary)
+                    Text(viewModel.activeSourceSummary)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                Spacer()
-                HStack(spacing: 8) {
-                    Text(verbatim: "\(viewModel.qualityPreset.width) × \(viewModel.qualityPreset.height)")
-                    Divider().frame(height: 12)
-                    Text("\(viewModel.qualityPreset.fps) fps")
-                    Divider().frame(height: 12)
-                    Text(viewModel.encoderPreference == .hardwareVideoToolbox ? "VideoToolbox" : "x264")
-                    Divider().frame(height: 12)
+                if viewModel.recordingState.isRecording {
+                    monitorBadge("REC", color: StudioStyle.dangerInk)
+                } else if viewModel.recordingState.isPaused {
+                    monitorBadge("PAUSED", color: StudioStyle.warningInk)
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 12) {
+                    Button { openInspector(.output) } label: {
+                        Text(verbatim: "\(viewModel.qualityPreset.height)p · \(viewModel.qualityPreset.fps) fps")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open output preset settings")
+                    .help("Selected studio preset · \(viewModel.encoderPreference.title)")
+                    Divider().frame(height: 15)
                     Button(action: viewModel.togglePreviewPaused) {
                         Image(systemName: viewModel.isPreviewManuallyPaused ? "play.circle.fill" : "pause.circle")
                             .foregroundStyle(viewModel.isPreviewManuallyPaused ? .orange : .secondary)
@@ -329,7 +226,7 @@ struct ContentView: View {
                     .accessibilityLabel(viewModel.isPreviewManuallyPaused ? "Resume live preview" : "Pause live preview")
                     .help(viewModel.isPreviewManuallyPaused ? "Resume Live Preview" : "Pause Preview (saves GPU while streaming)")
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
                             viewModel.isFocusPreview.toggle()
                         }
                     } label: {
@@ -344,12 +241,12 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 13)
-            .frame(height: 38)
+            .frame(height: 44)
 
             ZStack {
                 StudioStyle.monitor
                 PreviewPicture(preview: viewModel.previewDisplay, viewModel: viewModel) {
-                    inspectorTab = .sources
+                    openInspector(.sources)
                 }
                 .background(PreviewWindowObserver(viewModel: viewModel))
                 if viewModel.isPreviewManuallyPaused {
@@ -389,15 +286,14 @@ struct ContentView: View {
 
             sceneStrip
                 .padding(.horizontal, 12)
-                .frame(height: 36)
+                .frame(height: 42)
                 .background(StudioStyle.surfaceSubtle)
         }
         .background(StudioStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay {
-            let active = viewModel.streamState.isLive || viewModel.recordingState.isRecording
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(active ? Color.red.opacity(0.75) : StudioStyle.border, lineWidth: active ? 2 : 1)
+                .strokeBorder(StudioStyle.border, lineWidth: 1)
                 .allowsHitTesting(false)
         }
     }
@@ -420,16 +316,19 @@ struct ContentView: View {
                         Text(scene.name)
                             .font(.caption.weight(isActive ? .semibold : .medium))
                             .lineLimit(1)
+                        if isActive {
+                            Image(systemName: "checkmark").font(.caption2.bold())
+                        }
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(
-                        isActive ? StudioStyle.accent.opacity(0.18) : StudioStyle.surface,
-                        in: Capsule()
+                        isActive ? StudioStyle.accent.opacity(0.16) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6)
                     )
                     .overlay {
-                        Capsule()
-                            .strokeBorder(isActive ? StudioStyle.accent.opacity(0.7) : StudioStyle.border, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(isActive ? StudioStyle.accent.opacity(0.7) : .clear, lineWidth: 1)
                             .allowsHitTesting(false)
                     }
                     .foregroundStyle(isActive ? StudioStyle.accentInk : .primary)

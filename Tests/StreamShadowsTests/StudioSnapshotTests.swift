@@ -9,6 +9,30 @@ import XCTest
 /// Regenerate the README screenshots with UPDATE_STUDIO_IMAGES=1 swift test --filter StudioSnapshotTests.
 final class StudioSnapshotTests: XCTestCase {
     @MainActor
+    func testEditsFromAdjacentDestinationControlsPreserveEachOther() throws {
+        let suite = "StreamShadowsControls-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        let card = DestinationsPanel(viewModel: model, revealedKeys: .constant([]))
+        let original = try XCTUnwrap(model.destinations.first { $0.platform == .youtube })
+        // SwiftUI can deliver a second field edit before the card has rendered again.
+        let server = card.destinationBinding(original, \.ingestURL)
+        let key = card.destinationBinding(original, \.streamKey)
+        let enabled = card.destinationBinding(original, \.isEnabled)
+        server.wrappedValue = "rtmps://example.invalid/studio"
+        key.wrappedValue = "fixture-key"
+        enabled.wrappedValue = true
+
+        let updated = try XCTUnwrap(model.destinations.first { $0.platform == .youtube })
+        XCTAssertEqual(updated.ingestURL, "rtmps://example.invalid/studio")
+        XCTAssertEqual(updated.streamKey, "fixture-key")
+        XCTAssertTrue(updated.isReadyToStream)
+        XCTAssertEqual(server.wrappedValue, updated.ingestURL)
+        XCTAssertEqual(key.wrappedValue, updated.streamKey)
+    }
+
+    @MainActor
     func testGenerateStudioScreenshots() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["UPDATE_STUDIO_IMAGES"] == "1",
                           "Opt in to updating the documentation images.")
@@ -74,11 +98,31 @@ final class StudioSnapshotTests: XCTestCase {
         ]
         try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-uplink-limited.png"))
+        model.recordingState = .paused(accumulated: 42, fileURL: output.appendingPathComponent("sample.mp4"))
+        model.recordingElapsedText = "00:00:42"
+        model.recordingFileSizeText = "82 MB"
+        model.telemetry.droppedFrames = 12
+        try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-compact.png"))
+        model.recordingState = .idle
         model.streamState = .idle
         try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-output.png"))
         try await render(model, tab: .destinations, appearance: .light, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-light.png"))
+        model.previewDisplay.value = nil
+        model.meterDisplay.value = AudioLevels()
+        model.captured.hasScreenFrame = false
+        model.displays = []
+        model.selectedDisplayID = nil
+        model.activeSceneID = nil
+        model.hasScreenPermission = false
+        model.hasMicPermission = false
+        model.hasCameraPermission = false
+        model.microphones = []
+        model.destinations = StreamingPlatform.allCases.map { StreamDestinationConfig(platform: $0) }
+        try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-setup.png"))
     }
 
     @MainActor

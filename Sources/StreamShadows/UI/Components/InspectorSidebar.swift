@@ -8,6 +8,14 @@ enum InspectorTab: String, CaseIterable, Identifiable {
     case output = "Output"
 
     var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .sources: "rectangle.on.rectangle"
+        case .destinations: "antenna.radiowaves.left.and.right"
+        case .output: "slider.horizontal.3"
+        }
+    }
 }
 
 struct InspectorSidebar: View {
@@ -18,33 +26,50 @@ struct InspectorSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Inspector", selection: $selectedTab) {
+            HStack(spacing: 2) {
                 ForEach(InspectorTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+                    let selected = selectedTab == tab
+                    Button { selectedTab = tab } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: tab.symbol).font(.system(size: 14, weight: .medium))
+                            Text(tab.rawValue).font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(selected ? StudioStyle.accentInk : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(selected ? StudioStyle.accent.opacity(0.12) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(tab.rawValue) inspector")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
+            .padding(6)
             .background(StudioStyle.surface)
-
             Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch selectedTab {
-                    case .sources:
-                        sourcesSection
-                    case .destinations:
-                        DestinationsPanel(viewModel: viewModel, revealedKeys: $revealedKeys)
-                    case .output:
-                        outputSection
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        switch selectedTab {
+                        case .sources:
+                            sourcesSection
+                        case .destinations:
+                            DestinationsPanel(viewModel: viewModel, revealedKeys: $revealedKeys)
+                        case .output:
+                            outputSection
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                }
+                .id(selectedTab)
+                .onChange(of: viewModel.visiblePlatforms) { previous, current in
+                    if selectedTab == .destinations, let added = current.first(where: { !previous.contains($0) }) {
+                        scroll.scrollTo(added, anchor: .top)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
             }
             .groupBoxStyle(InspectorGroupStyle())
         }
@@ -68,13 +93,11 @@ struct InspectorSidebar: View {
             VStack(alignment: .leading, spacing: 6) {
                 sectionTitle("Stream mode", icon: "video.bubble")
 
-                Picker("Stream Mode", selection: $viewModel.sourceMode) {
-                    ForEach(StreamSourceMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    sourceModePicker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+                    sourceModePicker.pickerStyle(.menu)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+
             }
 
             // Screen or Single Window selection
@@ -342,6 +365,13 @@ struct InspectorSidebar: View {
         }
     }
 
+    private var sourceModePicker: some View {
+        Picker("Stream mode", selection: $viewModel.sourceMode) {
+            ForEach(StreamSourceMode.allCases) { mode in Text(mode.title).tag(mode) }
+        }
+        .labelsHidden()
+    }
+
     private func windowCard(for win: WindowOption) -> some View {
         let isSelected = viewModel.selectedWindow?.identifies(win) == true
         let isLiveFrame = isSelected && viewModel.captured.window?.identifies(win) == true && viewModel.captured.hasScreenFrame
@@ -440,38 +470,34 @@ struct InspectorSidebar: View {
                 VStack(alignment: .leading, spacing: 10) {
                     sectionTitle("Video quality", icon: "slider.horizontal.3")
 
-                    Picker("Preset", selection: $viewModel.qualityPreset) {
-                        ForEach(VideoQualityPreset.allCases) { preset in
-                            Text(preset.title).tag(preset)
+                    if viewModel.isEncodingActive {
+                        LabeledContent("Preset", value: viewModel.qualityPreset.rawValue)
+                        LabeledContent("Encoder", value: viewModel.encoderPreference == .hardwareVideoToolbox ? "VideoToolbox" : "x264")
+                        Label("Stop streaming and recording to change the preset or encoder.", systemImage: "lock")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Picker("Preset", selection: $viewModel.qualityPreset) {
+                            ForEach(VideoQualityPreset.allCases) { preset in Text(preset.title).tag(preset) }
                         }
-                    }
-                    .labelsHidden()
-                    .disabled(viewModel.isEncodingActive)
+                        .labelsHidden()
 
-                    Text("Encoder")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.top, 4)
-
-                    Picker("Encoder", selection: $viewModel.encoderPreference) {
-                        ForEach(VideoEncoderPreference.allCases) { enc in
-                            Text(enc.title).tag(enc)
+                        Text("Encoder").font(.subheadline.weight(.semibold))
+                        Picker("Encoder", selection: $viewModel.encoderPreference) {
+                            ForEach(VideoEncoderPreference.allCases) { encoder in Text(encoder.title).tag(encoder) }
                         }
+                        .labelsHidden()
                     }
-                    .labelsHidden()
-                    .disabled(viewModel.isEncodingActive)
 
-                    Text("Stream latency")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.top, 4)
-
-                    Picker("Stream latency", selection: $viewModel.latencyMode) {
-                        ForEach(StreamLatencyMode.allCases) { mode in
-                            Text(mode.shortLabel).tag(mode)
+                    if viewModel.streamState.isActive {
+                        LabeledContent("Stream latency", value: viewModel.latencyMode.shortLabel)
+                    } else {
+                        Text("Stream latency").font(.subheadline.weight(.semibold))
+                        Picker("Stream latency", selection: $viewModel.latencyMode) {
+                            ForEach(StreamLatencyMode.allCases) { mode in Text(mode.shortLabel).tag(mode) }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .disabled(viewModel.streamState.isActive)
 
                     Text(viewModel.latencyMode.summary)
                         .font(.caption2)

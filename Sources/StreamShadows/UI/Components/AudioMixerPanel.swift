@@ -263,13 +263,17 @@ struct AudioMixerPanel: View {
                 .accessibilityLabel("\(title) gain")
                 .accessibilityValue(gainLabel)
 
-                Text(gainLabel)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 32, alignment: .trailing)
-                    .onTapGesture(count: 2) { if isActive { volume.wrappedValue = 1.0 } }
-                    .help("Double-click to reset to 100%")
-                    .accessibilityHidden(true)
+                Button {
+                    volume.wrappedValue = 1
+                } label: {
+                    Text(gainLabel).font(.caption.monospacedDigit())
+                        .frame(minWidth: 32, alignment: .trailing)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(!isActive || volume.wrappedValue == 1)
+                .accessibilityLabel("Reset \(title) gain to 100 percent")
+                .help("Reset gain to 100%")
             }
         }
         .padding(9)

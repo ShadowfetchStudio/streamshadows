@@ -7,10 +7,12 @@ enum StudioStyle {
     static let accentInk = adaptive(light: 0x00594F, dark: 0x78E0CB)
     static let startButton = adaptive(light: 0x00675F, dark: 0x08796E)
     static let stopButton = adaptive(light: 0xAF3244, dark: 0xB23748)
-    static let canvas = adaptive(light: 0xEAEEEF, dark: 0x14191C)
-    static let surface = adaptive(light: 0xFCFDFD, dark: 0x21282B)
-    static let surfaceSubtle = adaptive(light: 0xF2F5F6, dark: 0x191F23)
-    static let border = adaptive(light: 0xCDD5D6, dark: 0x3A4448)
+    static let warningInk = adaptive(light: 0x8C4C00, dark: 0xFFC27C)
+    static let dangerInk = adaptive(light: 0xA6213E, dark: 0xFF9CA8)
+    static let canvas = adaptive(light: 0xE9EFF3, dark: 0x101820)
+    static let surface = adaptive(light: 0xFCFDFE, dark: 0x202C36)
+    static let surfaceSubtle = adaptive(light: 0xF1F5F7, dark: 0x17222B)
+    static let border = adaptive(light: 0xCAD4DA, dark: 0x394956)
     static let monitor = Color(red: 0.042, green: 0.054, blue: 0.061)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {

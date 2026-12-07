@@ -932,7 +932,7 @@ public final class StreamViewModel: ObservableObject {
         guard pendingServers.contains(platform),
               let destination = destinations.first(where: { $0.platform == platform }) else { return }
         let key = "dest_url_\(platform.rawValue)"
-        let protect = destination.hasPrivateServerComponents
+        let protect = destination.needsProtectedServerStorage
         if protect || defaults.string(forKey: key) == Self.protectedServerMarker {
             let status = serverKeychain.saveStreamKey(protect ? destination.ingestURL : "", for: platform)
             guard status == errSecSuccess || (!protect && status == errSecItemNotFound) else {
@@ -1676,7 +1676,7 @@ public final class StreamViewModel: ObservableObject {
                 streamKey: keys[platform] ?? ""
             )
         }
-        for destination in destinations where destination.hasPrivateServerComponents {
+        for destination in destinations where destination.needsProtectedServerStorage {
             let platform = destination.platform
             if defaults.string(forKey: "dest_url_\(platform.rawValue)") != Self.protectedServerMarker {
                 pendingServers.insert(platform)
