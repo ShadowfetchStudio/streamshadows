@@ -230,7 +230,7 @@ final class PublisherIntegrationTests: XCTestCase {
             recorder.writeVideoFrame(buffer)
         }
         mixer.onTimestampedPCMFrame = { data, captureTimeNs in
-            recorder.writeAudioFrame(data)
+            recorder.writeAudioFrame(data, captureTimeNs: captureTimeNs)
             streamer.writeAudioFrame(data, captureTimeNs: captureTimeNs)
         }
         compositor.start()
@@ -663,9 +663,70 @@ final class PublisherIntegrationTests: XCTestCase {
         return samples.withUnsafeBytes { Data($0) }
     }
 
+    private final class RecorderTestClock: @unchecked Sendable {
+        let start: UInt64 = 1_000_000_000
+        private let lock = NSLock()
+        private var elapsedMs: UInt64 = 0
+        var now: UInt64 { lock.withLock { start + elapsedMs * 1_000_000 } }
+        func set(_ milliseconds: UInt64) { lock.withLock { elapsedMs = milliseconds } }
+    }
+
+    func testRecordedAudioClipsAtStartAndResumeAndFlushesBeforeRestart() throws {
+        let clock = RecorderTestClock()
+        let recorder = LocalRecorder(uptimeNanoseconds: { clock.now })
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ss-raw-clock-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let encoder = directory.appendingPathComponent("capture-input")
+        try Data("#!/bin/sh\nfor destination do :; done\nexec /bin/cat > \"$destination\"\n".utf8).write(to: encoder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+
+        let old = Data(repeating: 0xee, count: 960 * 4)
+        // Distinct samples check exactly which side of each boundary survives.
+        let samples = (0..<960).flatMap { [Int16($0), -Int16($0)] }
+        let pcm = samples.withUnsafeBytes { Data($0) }
+        for take in 0...1 {
+            clock.set(UInt64(take) * 300)
+            let start = clock.now
+            let file = directory.appendingPathComponent("take-\(take).mkv")
+            try recorder.start(outputURL: file, format: .mkv, preset: .p720_30, encoder: .softwareX264,
+                               customFFmpegPath: encoder.path)
+            var expected = TimestampedCapture.header(preset: .p720_30)
+            func expectAudio(_ bytes: Data, at ms: UInt64) {
+                expected.append(TimestampedCapture.packetPrefix(video: false, milliseconds: ms, bytes: bytes.count))
+                expected.append(bytes)
+            }
+            func elapsed(_ ms: UInt64) { clock.set(UInt64(take) * 300 + ms) }
+            elapsed(30)
+            recorder.writeAudioFrame(old, captureTimeNs: 0) // Includes late input from the previous take.
+            recorder.writeAudioFrame(pcm, captureTimeNs: start - 10_000_001)
+            expectAudio(pcm.dropFirst(481 * 4), at: 0)
+            recorder.writeAudioFrame(pcm, captureTimeNs: start + 10_000_000)
+            expectAudio(pcm, at: 10)
+            elapsed(60)
+            recorder.setPaused(true)
+            recorder.writeAudioFrame(old, captureTimeNs: start + 60_000_000)
+            elapsed(120)
+            recorder.setPaused(false)
+            elapsed(170)
+            recorder.writeAudioFrame(old, captureTimeNs: start + 95_000_000)
+            recorder.writeAudioFrame(pcm, captureTimeNs: start + 110_000_000)
+            expectAudio(pcm.dropFirst(480 * 4), at: 60)
+            for ms: UInt64 in [130, 150] {
+                recorder.writeAudioFrame(pcm, captureTimeNs: start + ms * 1_000_000)
+                expectAudio(pcm, at: ms - 60)
+            }
+            recorder.writeAudioFrame(pcm) // The original API uses the arrival time.
+            expectAudio(pcm, at: 110)
+            recorder.stopAndWait()
+            XCTAssertEqual(try Data(contentsOf: file), expected)
+        }
+    }
+
     func testRecordingClockAfterVideoGapAndPause() throws {
         _ = try executable("ffmpeg")
-        let recorder = LocalRecorder()
+        let clock = RecorderTestClock()
+        let recorder = LocalRecorder(uptimeNanoseconds: { clock.now })
         let pool = FrameBufferPool()
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("ss-clock-\(UUID()).mkv")
         defer { try? FileManager.default.removeItem(at: output) }
@@ -677,29 +738,33 @@ final class PublisherIntegrationTests: XCTestCase {
         }
         try recorder.start(outputURL: output, format: .mkv, preset: .p720_30, encoder: .softwareX264)
         let tone = microphoneTone()
-        let start = Date()
-        var nextVideo = 0.0
-        var nextAudio = 0.0
-        var paused = false
-        while Date().timeIntervalSince(start) < 4.5 {
-            let now = Date().timeIntervalSince(start)
-            let shouldPause = (2.8..<3.4).contains(now)
-            if paused != shouldPause { recorder.setPaused(shouldPause); paused = shouldPause }
-            if now >= nextAudio {
-                recorder.writeAudioFrame(tone)
-                nextAudio += 0.02
+        var nextVideo = 0
+        func deliver(_ slot: Int) {
+            recorder.writeAudioFrame(tone, captureTimeNs: clock.start + UInt64(slot) * 20_000_000)
+        }
+        for slot in 0..<225 {
+            // Delay one deadline by 52 ms. The real mixer can deliver these three
+            // contiguous 20 ms blocks together without losing any captured audio.
+            if slot == 69 {
+                clock.set(1_372)
+                for delayed in 66...68 { deliver(delayed) }
             }
-            if now >= nextVideo {
-                // Simulate one second of capture starvation while the microphone keeps running.
-                if !(1..<2).contains(now) {
+            let ms = UInt64(slot) * 20
+            clock.set(ms)
+            if ms == 2_800 { recorder.setPaused(true) }
+            if ms == 3_400 { recorder.setPaused(false) }
+            if !(66...68).contains(slot) { deliver(slot) }
+            if slot * 30 >= nextVideo * 50 {
+                nextVideo += 1
+                if !(1_000..<2_000).contains(ms) {
                     let frame = pool.acquire(byteCount: 1280 * 720 * 4)
                     memset(frame.pointer, 255, frame.byteCount / 2)
                     memset(frame.pointer.advanced(by: frame.byteCount / 2), 0, frame.byteCount / 2)
                     recorder.writeVideoFrame(frame)
                 }
-                nextVideo += 1.0 / 30
             }
-            Thread.sleep(forTimeInterval: 0.002)
+            // Pace the real encoder independently of the capture/arrival clocks above.
+            Thread.sleep(forTimeInterval: 0.020)
         }
         recorder.stop()
         wait(for: [done], timeout: 6)
@@ -720,10 +785,10 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertLessThan(result[1], 75, "Bottom of recorded image should be dark")
         }
 
-        try verifyMicrophoneTone(in: output, at: 1.25)
+        try verifyMicrophoneTone(in: output, at: 1.25, checkContinuity: true)
     }
 
-    private func verifyMicrophoneTone(in output: URL, at seconds: Double) throws {
+    private func verifyMicrophoneTone(in output: URL, at seconds: Double, checkContinuity: Bool = false) throws {
         let audio = Process()
         audio.executableURL = URL(fileURLWithPath: try executable("ffmpeg"))
         audio.arguments = ["-v", "error", "-i", output.path, "-ss", String(seconds), "-t", "0.4",
@@ -741,8 +806,22 @@ final class PublisherIntegrationTests: XCTestCase {
         }
         XCTAssertEqual(samplesAfterEncoding.count, 3200)
         XCTAssertGreaterThan(samplesAfterEncoding.max() ?? 0, 5000)
-        let cycles = zip(samplesAfterEncoding, samplesAfterEncoding.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
-        XCTAssertEqual(Double(cycles) / 0.4, 1000, accuracy: 8)
+        // A whole-window crossing count confuses silence with a lower carrier frequency.
+        // Measure pitch in audible 10 ms windows, and separately check the recording's coverage.
+        var audibleSamples = 0, cycles = 0
+        let strideSamples = 80
+        for start in stride(from: 0, to: samplesAfterEncoding.count, by: strideSamples) {
+            let end = min(start + strideSamples, samplesAfterEncoding.count)
+            if checkContinuity && (samplesAfterEncoding[start..<end].max() ?? 0) <= 2_000 { continue }
+            audibleSamples += end - start
+            for i in start..<min(end, samplesAfterEncoding.count - 1) {
+                if samplesAfterEncoding[i] <= 0 && samplesAfterEncoding[i + 1] > 0 { cycles += 1 }
+            }
+        }
+        if checkContinuity {
+            XCTAssertEqual(audibleSamples, samplesAfterEncoding.count, "Submitted microphone audio contained an unintended quiet interval")
+        }
+        XCTAssertEqual(Double(cycles) * 8_000 / Double(max(audibleSamples, 1)), 1_000, accuracy: 8)
     }
 
     /// Feed the publisher a fixed number of PCM samples and static frames on independent

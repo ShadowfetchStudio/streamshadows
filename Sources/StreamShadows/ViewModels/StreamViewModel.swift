@@ -1417,7 +1417,7 @@ public final class StreamViewModel: ObservableObject {
 
         audioMixer.onTimestampedPCMFrame = { [weak streamer, weak recorder] pcmData, captureTimeNs in
             streamer?.writeAudioFrame(pcmData, captureTimeNs: captureTimeNs)
-            recorder?.writeAudioFrame(pcmData)
+            recorder?.writeAudioFrame(pcmData, captureTimeNs: captureTimeNs)
         }
         let meters = PendingDisplayUpdate<AudioLevels>()
         audioMixer.onLevelsUpdated = { [weak self] levels in

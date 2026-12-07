@@ -262,8 +262,11 @@ extension PublisherIntegrationTests {
                 return
             }
             let format: RecordingFormat = [.mp4, .mkv, .mov][cycle % 3]
-            try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
-                            format: format, seconds: seconds, highQuality: cycle.isMultiple(of: 2))
+            // Drain this session's autoreleased probe buffers and pipe handles before sampling memory.
+            try autoreleasepool {
+                try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
+                                format: format, seconds: seconds, highQuality: cycle.isMultiple(of: 2))
+            }
             cycle += 1
             let now = ProcessInfo.processInfo.systemUptime - start
             let usage = try ResourceUsage.measure()
