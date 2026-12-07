@@ -57,8 +57,8 @@ final class PublisherIntegrationTests: XCTestCase {
         probe.waitUntilExit()
         XCTAssertEqual(probe.terminationStatus, 0, url.lastPathComponent)
         let result = try JSONDecoder().decode(Probe.self, from: data)
-        let video = try XCTUnwrap(result.streams.first { $0.codec_name == "h264" })
-        let audio = try XCTUnwrap(result.streams.first { $0.codec_name == "aac" })
+        let video = try XCTUnwrap(result.streams.first { $0.codec_name == "h264" }, "Missing H.264 track in \(url.lastPathComponent)")
+        let audio = try XCTUnwrap(result.streams.first { $0.codec_name == "aac" }, "Missing AAC track in \(url.lastPathComponent)")
         XCTAssertEqual(video.width, preset.width)
         XCTAssertEqual(video.height, preset.height)
         XCTAssertEqual(audio.sample_rate, "48000")
@@ -98,7 +98,8 @@ final class PublisherIntegrationTests: XCTestCase {
 
     func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
                      format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
-                     disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false) throws {
+                     disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false,
+                     staticSourceFPS: Int? = nil) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -161,7 +162,7 @@ final class PublisherIntegrationTests: XCTestCase {
         var config = CompositorConfig()
         config.width = preset.width
         config.height = preset.height
-        config.fps = preset.fps
+        config.fps = staticSourceFPS ?? preset.fps
         config.mode = .screenWithCameraPiP
         config.isStreaming = true
         config.isPreviewPaused = true
@@ -214,16 +215,18 @@ final class PublisherIntegrationTests: XCTestCase {
                 receivers.append((process, url))
                 replacementURL = url
             }
-            compositor.updateScreenFrame(patterns[tick % patterns.count])
-            compositor.updateCameraFrame(patterns[(tick + 3) % patterns.count])
-            if tick % 12 == 0 {
-                let step = tick / 12
-                config.pipPosition = PiPPosition.allCases[step % 4]
-                config.pipShape = PiPShape.allCases[step % 3]
-                config.pipSize = PiPSize.allCases[step % 3]
-                config.mode = StreamSourceMode.allCases[step % 3]
-                config.mirrorCamera = step.isMultiple(of: 2)
-                compositor.updateConfig(config)
+            if staticSourceFPS == nil {
+                compositor.updateScreenFrame(patterns[tick % patterns.count])
+                compositor.updateCameraFrame(patterns[(tick + 3) % patterns.count])
+                if tick % 12 == 0 {
+                    let step = tick / 12
+                    config.pipPosition = PiPPosition.allCases[step % 4]
+                    config.pipShape = PiPShape.allCases[step % 3]
+                    config.pipSize = PiPSize.allCases[step % 3]
+                    config.mode = StreamSourceMode.allCases[step % 3]
+                    config.mirrorCamera = step.isMultiple(of: 2)
+                    compositor.updateConfig(config)
+                }
             }
             tick += 1
             if firstPacket == nil, let output = receivers.first?.1,
@@ -254,7 +257,7 @@ final class PublisherIntegrationTests: XCTestCase {
                 continue
             }
             let expectedFPS = PublishingProfile(preset: preset, platforms: platforms, latencyMode: .ultraLow).fps
-            try inspect(url, preset: preset, fps: expectedFPS,
+            try inspect(url, preset: preset, fps: min(staticSourceFPS ?? expectedFPS, expectedFPS),
                         duration: seconds + 1.05, live: true, recovered: url == replacementURL)
         }
         if !receivers.isEmpty {
@@ -555,6 +558,14 @@ final class PublisherIntegrationTests: XCTestCase {
     func testSoftwareMultistreamRecoversWhenReceiverStartsLate() throws {
         try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
                         format: .mp4, seconds: 8, offline: .x, restoreDestination: true)
+    }
+
+    func testSoftwareMultistreamLateJoinWithSparseVideo() throws {
+        // A static scene prevents incidental scene-cut keyframes. Simulate a busy source
+        // supplying only three frames per second to the 30 fps preset.
+        // The reconnecting receiver needs another IDR before a 30-frame GOP elapses.
+        try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
+                        format: .mp4, seconds: 8, offline: .x, restoreDestination: true, staticSourceFPS: 3)
     }
 
     func testSoftwareMultistreamReportsPermanentOutageAndKeepsHealthyReceiver() throws {

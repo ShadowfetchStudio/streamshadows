@@ -237,6 +237,10 @@ public final class RTMPStreamer: @unchecked Sendable {
                     "-bufsize", "\(bufsizeKbps)k",
                     "-preset", "veryfast",
                     "-tune", "zerolatency",
+                    // The frame-count GOP can span many seconds when capture or x264 drops frames.
+                    // A recovered destination needs an IDR on the next available deadline frame.
+                    "-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+\(keyframeSeconds)))",
+                    "-forced-idr", "1",
                     // fps= tells x264's rate control the real frame rate; with the millisecond timebase it
                     // would otherwise budget CBR for 1000 fps and collapse to about 100 kbps on static scenes.
                     "-x264-params", "nal-hrd=cbr:rc-lookahead=0:sync-lookahead=0:sliced-threads=1:fps=\(fps)"
