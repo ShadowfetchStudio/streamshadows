@@ -1,8 +1,7 @@
 import Foundation
 
-/// Both writers wait for both readers. The input formats are explicit, so probing
-/// the first FIFO for packets before opening the second would deadlock startup.
 enum RawCaptureInputs {
+    /// For callers supplying separate raw FIFOs, open both known formats before reading their packets.
     static func arguments(
         video: String,
         audio: String,
@@ -25,16 +24,14 @@ enum RawCaptureInputs {
         ]
     }
 
-    /// Zero-probe single-pipe Matroska input for native Apple Silicon VideoToolbox H.264 + 48 kHz stereo PCM.
-    /// CodecPrivate (`avcC`) is declared in the Matroska header, so `-nofind_stream_info` starts muxing
-    /// on frame 1 with 0 ms probe delay and 0 ms parser boundary delay.
-    static func preEncodedMatroskaArguments() -> [String] {
+    /// The header declares the video codec and PCM format, allowing FFmpeg to start without a probing delay.
+    static func matroskaArguments(path: String = "pipe:0") -> [String] {
         return [
             "-fflags", "+nobuffer+flush_packets",
             "-flags", "low_delay",
             "-f", "matroska",
             "-nofind_stream_info",
-            "-i", "pipe:0"
+            "-i", path
         ]
     }
 }

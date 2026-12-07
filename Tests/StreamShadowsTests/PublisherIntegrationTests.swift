@@ -44,7 +44,7 @@ final class PublisherIntegrationTests: XCTestCase {
         return try XCTUnwrap(success ? UInt16(bigEndian: address.sin_port) : nil)
     }
 
-    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false) throws {
+    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false, continuousAudio: Bool = false) throws {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
         probe.arguments = ["-v","error","-count_frames","-show_entries",
@@ -69,6 +69,9 @@ final class PublisherIntegrationTests: XCTestCase {
         let audioFrames = try XCTUnwrap(Int(audio.nb_read_frames ?? ""))
         let videoSeconds = Double(frames) / Double(fps)
         let audioSeconds = Double(audioFrames * 1024) / 48000
+        if continuousAudio {
+            XCTAssertEqual(audioSeconds, seconds, accuracy: 0.25, "Missing decoded audio during sparse video")
+        }
         if recovered {
             XCTAssertGreaterThan(seconds, 2, "Expected more than two seconds of media after reconnect")
             // The starved hosted runner can fall to 3-5 fps; there, require only that video resumed.
@@ -197,9 +200,15 @@ final class PublisherIntegrationTests: XCTestCase {
             }
             recorder.writeVideoFrame(buffer)
         }
+        let postGapTone = captureGap.map { _ in microphoneTone() }
         mixer.onMixedPCMFrame = { data in
             recorder.writeAudioFrame(data)
-            if captureActive() { streamer.writeAudioFrame(data) }
+            guard captureActive() else { return }
+            if let captureGap, let postGapTone, ProcessInfo.processInfo.systemUptime - captureStart >= captureGap.upperBound {
+                streamer.writeAudioFrame(postGapTone)
+            } else {
+                streamer.writeAudioFrame(data)
+            }
         }
         compositor.start()
         mixer.start()
@@ -265,7 +274,8 @@ final class PublisherIntegrationTests: XCTestCase {
             }
             let expectedFPS = PublishingProfile(preset: preset, platforms: platforms, latencyMode: .ultraLow).fps
             try inspect(url, preset: preset, fps: min(staticSourceFPS ?? expectedFPS, expectedFPS),
-                        duration: seconds + 1.05, live: true, recovered: url == replacementURL)
+                        duration: seconds + 1.05, live: true, recovered: url == replacementURL,
+                        continuousAudio: staticSourceFPS != nil && captureGap == nil)
             if let captureGap { try verifyCaptureGap(url, gap: captureGap, end: seconds) }
         }
         if !receivers.isEmpty {
@@ -475,6 +485,122 @@ final class PublisherIntegrationTests: XCTestCase {
         }
     }
 
+    func testSoftwarePublisherDropsExpiredPCMAndKeepsRestartIsolated() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-publisher-restart-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func reader(named name: String, body: String) throws -> URL {
+            let script = folder.appendingPathComponent(name)
+            try Data(("#!/bin/sh\ncd \"$(/usr/bin/dirname \"$0\")\" || exit 1\n" + body).utf8).write(to: script)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            return script
+        }
+        // Prime the video and audio clocks with the first 720p NV12 frame. Stop
+        // partway through the next frame while marked PCM accumulates behind it.
+        let firstFramePlusPrefix = (1280 * 720 * 3 / 2) + 100
+        let paused = try reader(named: "paused", body: """
+            /bin/dd bs=8192 count=1 > first.mkv 2>/dev/null
+            /usr/bin/head -c \(firstFramePlusPrefix) >> first.mkv
+            : > blocked
+            while [ ! -e resume ]; do /bin/sleep 0.02; done
+            exec /bin/cat >> first.mkv
+            """)
+        let restarted = try reader(named: "restarted", body: "exec /bin/cat > second.mkv")
+        let publisher = RTMPStreamer()
+        let pool = FrameBufferPool()
+        let target = StreamDestinationConfig(platform: .youtube, isEnabled: true, ingestURL: "rtmp://127.0.0.1/live", streamKey: "fixture")
+        func start(_ script: URL) throws {
+            try publisher.start(destinations: [target], preset: .p720_30, encoder: .softwareX264, customFFmpegPath: script.path)
+        }
+        func sendVideo() {
+            let frame = pool.acquire(byteCount: 1280 * 720 * 4)
+            memset(frame.pointer, 64, frame.byteCount)
+            publisher.writeVideoFrame(frame)
+        }
+        func sendPCM(_ marker: Int16, chunks: Int) {
+            let pcm = [Int16](repeating: marker, count: 1920).withUnsafeBytes { Data($0) }
+            for _ in 0..<chunks {
+                publisher.writeAudioFrame(pcm)
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        func audioMarkers(in file: String) throws -> Set<Int16> {
+            let decoder = Process(), pipe = Pipe()
+            decoder.executableURL = URL(fileURLWithPath: try executable("ffmpeg"))
+            decoder.arguments = ["-v", "error", "-i", folder.appendingPathComponent(file).path,
+                                 "-map", "0:a:0", "-c:a", "copy", "-f", "s16le", "pipe:1"]
+            decoder.standardOutput = pipe
+            try decoder.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            decoder.waitUntilExit()
+            XCTAssertEqual(decoder.terminationStatus, 0)
+            return data.withUnsafeBytes { bytes in
+                Set(stride(from: 0, to: bytes.count, by: 2).map { bytes.loadUnaligned(fromByteOffset: $0, as: Int16.self) })
+            }
+        }
+        let firstExited = DispatchSemaphore(value: 0), finishCallback = DispatchSemaphore(value: 0)
+        publisher.onTerminated = { _, _ in
+            firstExited.signal()
+            _ = finishCallback.wait(timeout: .now() + 5)
+        }
+        defer { finishCallback.signal(); publisher.stopAndWait() }
+        try start(paused)
+        let blocked = folder.appendingPathComponent("blocked")
+        let deadline = Date().addingTimeInterval(3)
+        while !FileManager.default.fileExists(atPath: blocked.path), Date() < deadline {
+            sendVideo()
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
+        sendPCM(111, chunks: 8)
+        Thread.sleep(forTimeInterval: 0.65)
+        try Data().write(to: folder.appendingPathComponent("resume"))
+        sendPCM(222, chunks: 18)
+        publisher.stop()
+        XCTAssertEqual(firstExited.wait(timeout: .now() + 4), .success)
+        // Restart the same instance while its previous termination handler is still on the stack.
+        publisher.onTerminated = nil
+        try start(restarted)
+        for _ in 0..<6 { sendVideo(); sendPCM(333, chunks: 3) }
+        finishCallback.signal()
+        publisher.stopAndWait()
+        XCTAssertEqual(try audioMarkers(in: "first.mkv"), [222], "Stale PCM escaped after the blocked write")
+        XCTAssertEqual(try audioMarkers(in: "second.mkv"), [333], "Previous-session PCM leaked across restart")
+    }
+
+    func testTimestampedSoftwareInputPreservesNV12PlanesAndOrientation() throws {
+        let width = 16, height = 16
+        let luma = [UInt8](repeating: 235, count: width * height / 2) + [UInt8](repeating: 16, count: width * height / 2)
+        let chroma = (0..<(width * height / 2)).map { UInt8($0.isMultiple(of: 2) ? 72 : 184) }
+        let pixels = Data(luma + chroma)
+        var stream = TimestampedCapture.nv12Header(width: width, height: height, fps: 30)
+        stream.append(TimestampedCapture.packetPrefix(video: true, milliseconds: 0, bytes: pixels.count))
+        stream.append(pixels)
+
+        let decoder = Process()
+        decoder.executableURL = URL(fileURLWithPath: try executable("ffmpeg"))
+        decoder.arguments = ["-v", "error", "-f", "matroska", "-i", "pipe:0", "-map", "0:v:0", "-frames:v", "1",
+                             "-pix_fmt", "nv12", "-f", "rawvideo", "pipe:1"]
+        let input = Pipe(), output = Pipe()
+        decoder.standardInput = input
+        decoder.standardOutput = output
+        try decoder.run()
+        try input.fileHandleForWriting.write(contentsOf: stream)
+        try input.fileHandleForWriting.close()
+        let decoded = output.fileHandleForReading.readDataToEndOfFile()
+        decoder.waitUntilExit()
+        XCTAssertEqual(decoder.terminationStatus, 0)
+        XCTAssertEqual(decoded, pixels)
+    }
+
+    private func microphoneTone() -> Data {
+        let samples = (0..<960).flatMap { index -> [Int16] in
+            let value = Int16(12000 * sin(Double(index) * .pi / 24))
+            return [value, value]
+        }
+        return samples.withUnsafeBytes { Data($0) }
+    }
+
     func testRecordingClockAfterVideoGapAndPause() throws {
         _ = try executable("ffmpeg")
         let recorder = LocalRecorder()
@@ -488,11 +614,7 @@ final class PublisherIntegrationTests: XCTestCase {
             done.fulfill()
         }
         try recorder.start(outputURL: output, format: .mkv, preset: .p720_30, encoder: .softwareX264)
-        let samples = (0..<960).flatMap { index -> [Int16] in
-            let value = Int16(12000 * sin(Double(index) * .pi / 24))
-            return [value, value]
-        }
-        let tone = samples.withUnsafeBytes { Data($0) }
+        let tone = microphoneTone()
         let start = Date()
         var nextVideo = 0.0
         var nextAudio = 0.0
@@ -536,10 +658,13 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertLessThan(result[1], 75, "Bottom of recorded image should be dark")
         }
 
-        // Decode across the video gap and measure the original 1 kHz microphone tone.
+        try verifyMicrophoneTone(in: output, at: 1.25)
+    }
+
+    private func verifyMicrophoneTone(in output: URL, at seconds: Double) throws {
         let audio = Process()
-        audio.executableURL = decode.executableURL
-        audio.arguments = ["-v", "error", "-i", output.path, "-ss", "1.25", "-t", "0.4",
+        audio.executableURL = URL(fileURLWithPath: try executable("ffmpeg"))
+        audio.arguments = ["-v", "error", "-i", output.path, "-ss", String(seconds), "-t", "0.4",
                            "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]
         let pcm = Pipe()
         audio.standardOutput = pcm
@@ -563,11 +688,16 @@ final class PublisherIntegrationTests: XCTestCase {
                         format: .mp4, seconds: 12, staticSourceFPS: 30, captureGap: 4..<5.5)
     }
 
+    func testSoftwareMultistreamSparseVideoAcrossCaptureGap() throws {
+        try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
+                        format: .mp4, seconds: 12, staticSourceFPS: 3, captureGap: 4..<5.5)
+    }
+
     private func verifyCaptureGap(_ url: URL, gap: Range<TimeInterval>, end: TimeInterval) throws {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
         probe.arguments = ["-v", "error", "-show_frames", "-show_entries",
-                           "frame=media_type,best_effort_timestamp_time", "-of", "json", url.path]
+                           "frame=media_type,best_effort_timestamp_time,nb_samples", "-of", "json", url.path]
         let pipe = Pipe()
         probe.standardOutput = pipe
         try probe.run()
@@ -577,6 +707,7 @@ final class PublisherIntegrationTests: XCTestCase {
         struct Frame: Decodable {
             let media_type: String
             let best_effort_timestamp_time: String?
+            let nb_samples: Int?
         }
         struct Frames: Decodable { let frames: [Frame] }
         let frames = try JSONDecoder().decode(Frames.self, from: data).frames
@@ -599,6 +730,11 @@ final class PublisherIntegrationTests: XCTestCase {
         let largestGap = try XCTUnwrap(zip(audio, audio.dropFirst()).max { $0.1 - $0.0 < $1.1 - $1.0 })
         XCTAssertEqual(largestGap.0, gap.lowerBound, accuracy: 0.45)
         XCTAssertEqual(largestGap.1, gap.upperBound, accuracy: 0.45)
+        let firstAudio = try XCTUnwrap(audio.first)
+        let samples = frames.compactMap(\.nb_samples).reduce(0, +)
+        let expectedAudio = lastAudio - firstAudio + 1024.0 / 48000 - (gap.upperBound - gap.lowerBound)
+        XCTAssertEqual(Double(samples) / 48000, expectedAudio, accuracy: 0.25, "Lost PCM beyond the capture pause")
+        try verifyMicrophoneTone(in: url, at: gap.upperBound + 0.75)
         print("CAPTURE GAP video frames before=\(before) after=\(after), audio gap=\(largestGap), final A/V delta=\(lastAudio - lastVideo)s")
     }
 

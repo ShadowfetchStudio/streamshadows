@@ -60,6 +60,15 @@ enum TimestampedCapture {
                                codecID: "V_MS/VFW/FOURCC", codecPrivate: bitmap)
     }
 
+    /// NV12 is a top-down Y plane followed by interleaved UV, identified by its FourCC.
+    static func nv12Header(width: Int, height: Int, fps: Int) -> Data {
+        func little(_ value: Int32) -> [UInt8] { withUnsafeBytes(of: value.littleEndian) { Array($0) } }
+        let bitmap = little(40) + little(Int32(width)) + little(Int32(height))
+            + [1, 0, 12, 0] + Array("NV12".utf8) + little(Int32(width * height * 3 / 2))
+            + [UInt8](repeating: 0, count: 16)
+        return containerHeader(width: width, height: height, fps: fps, codecID: "V_MS/VFW/FOURCC", codecPrivate: bitmap)
+    }
+
     static func encodedH264Header(width: Int, height: Int, fps: Int, avcC: Data) -> Data {
         containerHeader(width: width, height: height, fps: fps, codecID: "V_MPEG4/ISO/AVC", codecPrivate: Array(avcC))
     }

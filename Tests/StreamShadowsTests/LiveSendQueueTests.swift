@@ -194,6 +194,13 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertEqual(single[single.firstIndex(of: "-fps_mode")! + 1], "vfr")
         XCTAssertEqual(single[single.firstIndex(of: "-enc_time_base:v")! + 1], "1/1000")
         XCTAssertTrue(single.contains { $0.hasPrefix("settb=1/1000,") })
+        XCTAssertFalse(single.contains("-af"), "Explicit raw FIFOs preserve the PCM sample clock")
+        let interleaved = RTMPStreamer.buildFFmpegArguments(preset: .p1080_30, encoder: .softwareX264,
+                                                            destinationURLs: ["rtmp://127.0.0.1/live/k"])
+        XCTAssertTrue(interleaved.contains("matroska"))
+        XCTAssertEqual(interleaved.filter { $0 == "-i" }.count, 1)
+        XCTAssertFalse(interleaved.contains("-vf"))
+        XCTAssertFalse(interleaved.contains("-af"))
         let buffer = RTMPStreamer.sendBufferBytes(
             profile: PublishingProfile(preset: .p1080_30, platforms: [], latencyMode: .ultraLow),
             latencyMode: .ultraLow
