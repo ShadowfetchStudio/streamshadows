@@ -12,8 +12,8 @@ The baseline uses the production sources from `0e33062` (2.5.2, build 22). Both 
 
 | Measurement | 2.5.2 | 2.6.0 |
 | --- | ---: | ---: |
-| Healthy destination with slow peer, p95 | 1,515 ms | 213 ms |
-| Healthy destination with slow peer, maximum | 2,659 ms | 247 ms |
+| Healthy destination with slow peer, p95 | 1,515 ms | 214 ms |
+| Healthy destination with slow peer, maximum | 2,659 ms | 248 ms |
 | Healthy destination with slow peer, decoded markers | 74 / 290 | 278 / 288 |
 | Healthy destination with slow peer, shared video drops | 683 | 1 |
 | Healthy destination with slow peer, received rate | 690 kbps | 2,989 kbps |
