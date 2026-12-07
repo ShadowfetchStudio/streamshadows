@@ -50,6 +50,16 @@ The extended suite uses synthetic frames and audio, local RTMP receivers, ffprob
 
 Run `./scripts/measure-uplink-latency.sh 1 30 slowPeer h264_videotoolbox 720p30` to decode a healthy RTMP receiver while a second local receiver falls behind. Compare marker count and p95 decoded delay, alongside telemetry. This exercises multistream isolation. Use the single-destination congested profile to verify shared-queue backoff independently.
 
+## Software publisher timing
+
+The app sends NV12 frames and 48 kHz stereo PCM to FFmpeg through one streaming Matroska input. Both tracks carry capture times on the same monotonic clock. A capture interruption leaves a timestamp gap. The encoder can resume at the next frame without generating duplicate video or accumulating silence. A bounded queue discards expired PCM before starting another packet. The writer finishes an in-progress packet to preserve the container framing. A five-second startup check reports an encoder that never consumes its input header.
+
+To check recovery, run the sparse-video, interruption and late-join tests together. They decode the received media and check elapsed timestamps, frame delivery and audio coverage.
+
+```sh
+swift test -c release --filter 'PublisherIntegrationTests/testSoftwareMultistream'
+```
+
 ## Upgrade and rollback
 
 Quit after finalizing any active recording or stream. Keep a copy of the signed app and a private export of the preferences domain. Capture and recording locations are unchanged. The app uses the existing stream-key Keychain service and a separate `com.shadowfetch.streamshadows.ingest` service for private server addresses. Older versions cannot resolve the new server-address marker. To roll back, quit, restore the previous signed app and import its matching preferences export before launching. Retain or re-enter changes made since that backup. Treat preference backups from older versions as sensitive.

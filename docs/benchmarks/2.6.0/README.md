@@ -22,7 +22,9 @@ The baseline uses the production sources from `0e33062` (2.5.2, build 22). Both 
 
 For the steady profile the three 2.5.2 p95 measurements were 113.5, 180.3 and 112.9 ms. The three release values were 154.4, 112.2 and 166.8 ms. All six passed the 400 ms target. The repeats alternated releases in baseline, candidate, candidate, baseline order. Other verification workloads shared the host. The performance gain was specific to the healthy receiver in the two-destination workload.
 
-The release's same-instance restart fixture also passed in 57.2 seconds. During the 38-second single-output phase the encoder stepped from 3,000 to 1,470 kbps under congestion and recovered to 2,237 kbps. The final window median was 87 ms. On the next 16-second two-output session the encoder started at 3,000 kbps, the healthy receiver decoded 145 of 155 markers at 170 ms p95, and the shared publisher dropped zero video frames.
+The shipping source (`5244ce1`) repeated the healthy-destination test with 280/290 decoded markers, 181 ms p95, 207 ms maximum and zero shared video drops. Software x264 on a single steady 720p30 loopback destination decoded 288/290 markers with 167 ms p95. [Final hardware run](release-2.6.0/final-720p30-slowPeer.json) · [Final software run](release-2.6.0/final-720p30-software-steady.json)
+
+The release's same-instance restart fixture also passed in 57.2 seconds. During the 38-second single-output phase the encoder stepped from 3,000 to 1,470 kbps under congestion and recovered to 1,945 kbps. The final window median was 110 ms. On the next 16-second two-output session the encoder started at 3,000 kbps, the healthy receiver decoded 145 of 155 markers at 204 ms p95, and the shared publisher dropped zero video frames.
 
 Run the profiles with the release helper. The restart check runs two successive sessions on the same publisher, including a six-second capacity reduction followed by a clear connection.
 
