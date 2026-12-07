@@ -131,7 +131,10 @@ struct LiveSendQueue {
     private mutating func pop() -> LiveOutgoingPacket {
         let packet = items[head]
         head += 1
-        if head > 256 && head * 2 > items.count {
+        if head == items.count {
+            items.removeAll(keepingCapacity: true)
+            head = 0
+        } else if head > 256 && head * 2 > items.count {
             items.removeFirst(head)
             head = 0
         }

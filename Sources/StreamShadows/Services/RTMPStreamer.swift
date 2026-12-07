@@ -71,6 +71,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var audioClock = LiveAudioClock()
     private var liveTimeline = LiveTimeline() // Owned by encodedWriteQueue.
     // Backlog on FFmpeg's connection, refreshed at most every 50 ms. Owned by encodedWriteQueue.
+    private var monitorsSocketBacklog = false
     private var socketBacklogMs: Double = 0
     private var socketBacklogSampledNs: UInt64 = 0
     private var activeAudioKbps = 0
@@ -85,7 +86,6 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var vtEncoder: VideoToolboxEncoder? // Owned by videoWriteQueue.
     private var useNativeHardwareEncoder = false
     private var hasWrittenFirstVideoPacket = false
-    private var matroskaAudioChunkIndex: UInt64 = 0
     private var activeVideoSize: (width: Int, height: Int) = (0, 0)
     private var activePublishingFPS: Int = 30
     private var activeBitrateKbps: Int = 3000
@@ -254,6 +254,9 @@ public final class RTMPStreamer: @unchecked Sendable {
 
         let sendBuffer = sendBufferBytes(profile: profile, latencyMode: latencyMode)
         if destinationURLs.count == 1, let onlyURL = destinationURLs.first {
+            if onlyURL.lowercased().hasPrefix("rtmps://") {
+                args.append(contentsOf: ["-tls_verify", "1"])
+            }
             args.append(contentsOf: [
                 "-tcp_nodelay", "1",
                 // macOS auto-tunes TCP send buffers up to 4 MB (about 7 s of a 4.5 Mbps stream). Bound it so a
@@ -277,7 +280,10 @@ public final class RTMPStreamer: @unchecked Sendable {
             }
             args.append(contentsOf: ["-flags", "+global_header", "-flush_packets", "1", "-use_fifo", "1", "-fifo_options", fifoOptions])
             let teeTargets = destinationURLs
-                .map { "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(sendBuffer):rw_timeout=10000000:flvflags=no_duration_filesize]\(escapeTeeTarget($0))" }
+                .map { url in
+                    let tls = url.lowercased().hasPrefix("rtmps://") ? ":tls_verify=1" : ""
+                    return "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(sendBuffer):rw_timeout=10000000:flvflags=no_duration_filesize\(tls)]\(escapeTeeTarget(url))"
+                }
                 .joined(separator: "|")
             args.append(contentsOf: [
                 "-f", "tee",
@@ -431,7 +437,6 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.latestPipelineLatencyMs = nil
         self.useNativeHardwareEncoder = useNativeVT
         self.hasWrittenFirstVideoPacket = !useNativeVT
-        self.matroskaAudioChunkIndex = 0
         self.activeVideoSize = (preset.width, preset.height)
         self.activePublishingFPS = publishingFPS
         self.activeBitrateKbps = profile.videoKbps
@@ -450,13 +455,16 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.audioClock = LiveAudioClock()
         self.latestSendDelayMs = nil
         self.liveBitrateKbps = useNativeVT ? profile.videoKbps : nil
-        lock.unlock()
-        // Serial queue: the reset runs before this session's first drain.
+        // Schedule this before unlocking: a concurrent producer can now see the new process
+        // only after its timeline and backlog reset are ahead of its drain on the serial queue.
+        let singleDestination = urls.count == 1
         encodedWriteQueue.async { [weak self] in
             self?.liveTimeline = LiveTimeline()
+            self?.monitorsSocketBacklog = singleDestination
             self?.socketBacklogMs = 0
             self?.socketBacklogSampledNs = 0
         }
+        lock.unlock()
 
         let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self, weak proc] line in
             if let proc { self?.handleStderrLine(line, from: proc) }
@@ -619,6 +627,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     private func drainLatestVideoFrames(owner: Process?) {
         while true {
             let item: (PooledFrameBuffer, UInt64, Int32, Bool, (Int, Int), Int, Int, Int, StreamLatencyMode)? = lock.withLock {
+                guard process === owner else { return nil }
                 guard let frame = latestPendingVideoFrame else {
                     videoDrainScheduled = false
                     return nil
@@ -626,7 +635,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                 latestPendingVideoFrame = nil
                 let enqueueNs = latestPendingVideoEnqueueNs
                 let ready = useNativeHardwareEncoder ? (stdinHandle != nil) : (videoFD >= 0 && audioFD >= 0)
-                guard !isStopping, process === owner, ready else {
+                guard !isStopping, ready else {
                     frame.recycle()
                     videoDrainScheduled = false
                     return nil
@@ -773,10 +782,16 @@ public final class RTMPStreamer: @unchecked Sendable {
                     liveDrainScheduled = false
                     return nil
                 }
-                let (packet, startedDrop) = liveQueue.next(now: DispatchTime.now().uptimeNanoseconds + backlogNs)
+                let now = DispatchTime.now().uptimeNanoseconds
+                let (packet, startedDrop) = liveQueue.next(now: now + backlogNs)
                 if startedDrop {
                     keyframeRequested = true
-                    droppedSinceObservation = true
+                    // When the entire queue expires, no successful video write follows to sample
+                    // congestion. Back off on the drop itself so recovery can start during the stall.
+                    if let kbps = bitrateController?.observe(queueAgeMs: max(socketBacklogMs, Double(activeLatencyMode.liveSendBudgetMs)),
+                                                             droppedSinceLast: true, now: now) {
+                        pendingBitrateKbps = kbps
+                    }
                 }
                 guard let packet else {
                     liveDrainScheduled = false
@@ -821,10 +836,13 @@ public final class RTMPStreamer: @unchecked Sendable {
 
     /// Samples FFmpeg's send queue (unsent plus unacknowledged bytes) as milliseconds of stream.
     private func refreshSocketBacklog(owner: Process?) {
+        // Tee destinations already have independent dropping FIFOs. The slowest TCP socket
+        // must not age packets on the shared feed and interrupt the healthy receivers.
+        guard monitorsSocketBacklog else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         guard now &- socketBacklogSampledNs >= 50_000_000, let owner, owner.isRunning else { return }
         socketBacklogSampledNs = now
-        let kbps: Int = lock.withLock { (liveBitrateKbps ?? activeBitrateKbps) + activeAudioKbps }
+        let kbps = lock.withLock { (liveBitrateKbps ?? activeBitrateKbps) + activeAudioKbps }
         let bytes = SocketBacklog.queuedBytes(pid: owner.processIdentifier) ?? 0
         socketBacklogMs = SocketBacklog.milliseconds(bytes: bytes, totalKbps: kbps)
     }

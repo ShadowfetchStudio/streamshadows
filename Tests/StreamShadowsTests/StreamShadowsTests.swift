@@ -135,6 +135,22 @@ final class StreamShadowsTests: XCTestCase {
                        ["SSL_CERT_DIR": "/trusted"])
     }
 
+    func testRTMPSRequestsCertificateVerificationPerDestination() throws {
+        func arguments(_ urls: [String]) -> [String] {
+            RTMPStreamer.buildFFmpegArguments(videoPipePath: "v", audioPipePath: "a", preset: .p720_30,
+                                               encoder: .softwareX264, destinationURLs: urls)
+        }
+        let tls = "rtmps://localhost:4443/live/fixture"
+        let plain = "rtmp://localhost:1935/live/fixture"
+        let single = arguments([tls])
+        XCTAssertEqual(single[try XCTUnwrap(single.firstIndex(of: "-tls_verify")) + 1], "1")
+        XCTAssertFalse(arguments([plain]).contains("-tls_verify"))
+        let targets = try XCTUnwrap(arguments([tls, plain]).last).components(separatedBy: "|")
+        XCTAssertEqual(targets.count, 2)
+        XCTAssertTrue(targets[0].contains(":tls_verify=1]"))
+        XCTAssertFalse(targets[1].contains("tls_verify"))
+    }
+
     func testInvalidExplicitEncoderPathIsReported() {
         let folder = FileManager.default.temporaryDirectory
         XCTAssertNil(RTMPStreamer.detectFFmpegPath(customPath: folder.path))

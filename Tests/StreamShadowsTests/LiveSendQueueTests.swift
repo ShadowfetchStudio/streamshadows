@@ -27,6 +27,22 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertEqual(queue.droppedAudioPackets, 0)
     }
 
+    func testDrainedQueueReleasesPayloadBeforeNextPush() {
+        let released = expectation(description: "Sent payload released while the stream is idle")
+        var queue = LiveSendQueue(budgetMs: 500)
+        func sendOneFrame() {
+            let bytes = UnsafeMutableRawPointer.allocate(byteCount: 65_536, alignment: 16)
+            let data = Data(bytesNoCopy: bytes, count: 65_536, deallocator: .custom { buffer, _ in
+                buffer.deallocate()
+                released.fulfill()
+            })
+            queue.push(LiveOutgoingPacket(kind: .video, isKeyframe: true, captureNs: 10, data: data), now: 10)
+            XCTAssertNotNil(queue.next(now: 10).packet)
+        }
+        sendOneFrame()
+        withExtendedLifetime(queue) { wait(for: [released], timeout: 0.2) }
+    }
+
     func testStaleVideoIsSkippedToTheNextKeyframe() {
         var queue = LiveSendQueue(budgetMs: 500)
         let base: UInt64 = 10_000 * ms
