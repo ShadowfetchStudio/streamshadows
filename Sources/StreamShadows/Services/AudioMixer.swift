@@ -191,6 +191,8 @@ public final class AudioMixer: @unchecked Sendable {
     private let mixQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.audiomixer", qos: .userInteractive)
 
     public var onMixedPCMFrame: (@Sendable (Data) -> Void)?
+    /// The first stereo sample in each 20 ms block, on the video capture uptime clock.
+    var onTimestampedPCMFrame: (@Sendable (Data, UInt64) -> Void)?
     public var onLevelsUpdated: (@Sendable (AudioLevels) -> Void)?
 
     private let uptimeNanoseconds: @Sendable () -> UInt64
@@ -405,6 +407,7 @@ public final class AudioMixer: @unchecked Sendable {
         } else {
             chunksToEmit = 1
         }
+        let firstSlotNs = cfg.isStreaming ? streamStartUptimeNs + (emittedStreamChunks - UInt64(chunksToEmit)) * 20_000_000 : 0
         let micRevision = micInputRevision
         let systemRevision = systemInputRevision
         lock.unlock()
@@ -419,7 +422,7 @@ public final class AudioMixer: @unchecked Sendable {
         var latestMicPeak: Float = 0
         var latestMasterPeak: Float = 0
 
-        for _ in 0..<chunksToEmit {
+        for slot in 0..<chunksToEmit {
             lock.lock()
             guard micInputRevision == micRevision && systemInputRevision == systemRevision else {
                 lock.unlock()
@@ -466,6 +469,7 @@ public final class AudioMixer: @unchecked Sendable {
 
             // Only emit PCM to FFmpeg when actively streaming
             if cfg.isStreaming && lock.withLock({ micRevision == micInputRevision && systemRevision == systemInputRevision }) {
+                onTimestampedPCMFrame?(pcmData, firstSlotNs + UInt64(slot) * 20_000_000)
                 onMixedPCMFrame?(pcmData)
             }
         }

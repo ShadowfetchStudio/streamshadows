@@ -205,9 +205,9 @@ final class PublisherIntegrationTests: XCTestCase {
             streamer.writeVideoFrame(buffer)
             recorder.writeVideoFrame(buffer)
         }
-        mixer.onMixedPCMFrame = { data in
+        mixer.onTimestampedPCMFrame = { data, captureTimeNs in
             recorder.writeAudioFrame(data)
-            streamer.writeAudioFrame(data)
+            streamer.writeAudioFrame(data, captureTimeNs: captureTimeNs)
         }
         compositor.start()
         mixer.start()
@@ -485,10 +485,10 @@ final class PublisherIntegrationTests: XCTestCase {
         }
         // Prime the video and audio clocks with the first 720p NV12 frame. Stop
         // partway through the next frame while marked PCM accumulates behind it.
-        let firstFramePlusPrefix = (1280 * 720 * 3 / 2) + 100
         let paused = try reader(named: "paused", body: """
+            /bin/sleep 0.15
             /bin/dd bs=8192 count=1 > first.mkv 2>/dev/null
-            /usr/bin/head -c \(firstFramePlusPrefix) >> first.mkv
+            /bin/dd bs=4096 count=400 >> first.mkv 2>/dev/null
             : > blocked
             while [ ! -e resume ]; do /bin/sleep 0.02; done
             exec /bin/cat >> first.mkv
@@ -512,7 +512,7 @@ final class PublisherIntegrationTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.02)
             }
         }
-        func audioMarkers(in file: String) throws -> Set<Int16> {
+        func audioMarkers(in file: String) throws -> [Int16: Int] {
             let decoder = Process(), pipe = Pipe()
             decoder.executableURL = URL(fileURLWithPath: try executable("ffmpeg"))
             decoder.arguments = ["-v", "error", "-i", folder.appendingPathComponent(file).path,
@@ -523,7 +523,9 @@ final class PublisherIntegrationTests: XCTestCase {
             decoder.waitUntilExit()
             XCTAssertEqual(decoder.terminationStatus, 0)
             return data.withUnsafeBytes { bytes in
-                Set(stride(from: 0, to: bytes.count, by: 2).map { bytes.loadUnaligned(fromByteOffset: $0, as: Int16.self) })
+                stride(from: 0, to: bytes.count, by: 2).reduce(into: [:]) { counts, offset in
+                    counts[bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self), default: 0] += 1
+                }
             }
         }
         let firstExited = DispatchSemaphore(value: 0), finishCallback = DispatchSemaphore(value: 0)
@@ -533,6 +535,13 @@ final class PublisherIntegrationTests: XCTestCase {
         }
         defer { finishCallback.signal(); publisher.stopAndWait() }
         try start(paused)
+        sendVideo()
+        sendPCM(555, chunks: 6)
+        let firstPictureDeadline = Date().addingTimeInterval(3)
+        while publisher.currentPipelineLatencyMs == nil, Date() < firstPictureDeadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertNotNil(publisher.currentPipelineLatencyMs)
         let blocked = folder.appendingPathComponent("blocked")
         let deadline = Date().addingTimeInterval(3)
         while !FileManager.default.fileExists(atPath: blocked.path), Date() < deadline {
@@ -540,10 +549,13 @@ final class PublisherIntegrationTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.02)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
-        sendPCM(111, chunks: 8)
-        Thread.sleep(forTimeInterval: 0.65)
+        sendPCM(111, chunks: 26)
+        Thread.sleep(forTimeInterval: 0.55)
+        // These 240 ms of fresh PCM must replace the expired blocks during the
+        // same blocked write. Both the samples and the 500 ms age limit matter.
+        sendPCM(222, chunks: 12)
         try Data().write(to: folder.appendingPathComponent("resume"))
-        sendPCM(222, chunks: 18)
+        sendPCM(444, chunks: 8)
         publisher.stop()
         XCTAssertEqual(firstExited.wait(timeout: .now() + 4), .success)
         // Restart the same instance while its previous termination handler is still on the stack.
@@ -552,8 +564,11 @@ final class PublisherIntegrationTests: XCTestCase {
         for _ in 0..<6 { sendVideo(); sendPCM(333, chunks: 3) }
         finishCallback.signal()
         publisher.stopAndWait()
-        XCTAssertEqual(try audioMarkers(in: "first.mkv"), [222], "Stale PCM escaped after the blocked write")
-        XCTAssertEqual(try audioMarkers(in: "second.mkv"), [333], "Previous-session PCM leaked across restart")
+        let first = try audioMarkers(in: "first.mkv")
+        XCTAssertEqual(Set(first.keys), [222, 444, 555], "Stale PCM escaped after the blocked write")
+        XCTAssertEqual(first[555], 6 * 1920, "PCM matched to the first picture was lost while opening the input")
+        XCTAssertEqual(first[222], 12 * 1920, "Fresh PCM was lost during a sub-budget write stall")
+        XCTAssertEqual(Set(try audioMarkers(in: "second.mkv").keys), [333], "Previous-session PCM leaked across restart")
     }
 
     func testTimestampedSoftwareInputPreservesNV12PlanesAndOrientation() throws {
@@ -701,6 +716,7 @@ final class PublisherIntegrationTests: XCTestCase {
         publisher.onTerminated = { _, error in XCTAssertNil(error) }
         try publisher.start(destinations: destinations, preset: .p720_30, encoder: .softwareX264, customFFmpegPath: ffmpeg)
         defer { publisher.stopAndWait() }
+        let startNs = DispatchTime.now().uptimeNanoseconds
         let start = ProcessInfo.processInfo.systemUptime
         var audioSlot = 0, videoSlot = 0, submittedSamples = 0, submittedFrames = 0
         var firstMedia: Double?
@@ -723,7 +739,7 @@ final class PublisherIntegrationTests: XCTestCase {
             if audioTime <= videoTime {
                 if active {
                     let block = next < (gap?.lowerBound ?? 0) ? silence : tone
-                    publisher.writeAudioFrame(block)
+                    publisher.writeAudioFrame(block, captureTimeNs: startNs + UInt64(audioSlot) * 20_000_000)
                     submittedSamples += block.count / (2 * MemoryLayout<Int16>.size)
                 }
                 audioSlot += 1

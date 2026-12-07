@@ -311,6 +311,8 @@ final class CapturePipelineTests: XCTestCase {
     private final class MixerTimeline: @unchecked Sendable {
         private let lock = NSLock()
         private var timeNs: UInt64 = 1_000_000_000
+        private var slots: [UInt64] = []
+        var captureSlots: [UInt64] { lock.withLock { slots } }
         private var frames: [Data] = []
 
         func makeMixer(micDelayMs: Int = 0, micMuted: Bool = false) -> AudioMixer {
@@ -321,6 +323,7 @@ final class CapturePipelineTests: XCTestCase {
             settings.micAudioMuted = micMuted
             mixer.updateSettings(settings)
             mixer.onMixedPCMFrame = { _ = self.record($0) }
+            mixer.onTimestampedPCMFrame = { _, captureNs in self.lock.withLock { self.slots.append(captureNs) } }
             return mixer
         }
 
@@ -355,6 +358,17 @@ final class CapturePipelineTests: XCTestCase {
                 return frames[slot - 1].withUnsafeBytes { $0.loadUnaligned(as: Int16.self) }
             }
         }
+    }
+
+    func testMixerReportsIndividualCaptureSlotsAfterDelayedDelivery() {
+        let timeline = MixerTimeline(), mixer = timeline.makeMixer()
+        mixer.mixOnce()
+        timeline.advance(60)
+        mixer.mixOnce()
+        timeline.advance(200)
+        mixer.mixOnce()
+        let milliseconds = timeline.captureSlots.map { $0 / 1_000_000 }
+        XCTAssertEqual(milliseconds, [1000, 1020, 1040, 1060, 1220, 1240, 1260])
     }
 
     func testSilentMetersPublishOnceWhilePCMContinues() {

@@ -28,7 +28,7 @@ public enum RTMPStreamerError: LocalizedError, Sendable {
 /// Manages FFmpeg hardware/software encoding and RTMP(S) output to one or multiple platforms.
 public final class RTMPStreamer: @unchecked Sendable {
     public static let maxPendingVideoFrames = 1
-    public static let maxPendingAudioFrames = 8
+    public static let maxPendingAudioFrames = StreamLatencyMode.balanced.liveSendBudgetMs / Int(LiveAudioClock.chunkMs)
 
     private let lock = NSLock()
     private let lifecycle = NSLock()
@@ -51,13 +51,13 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var latestPendingVideoFrame: PooledFrameBuffer?
     private var latestPendingVideoEnqueueNs: UInt64 = 0
     private var videoDrainScheduled = false
-    private var pendingAudioFrames: Int = 0
+    private var scheduledPCMBlocks: Int = 0
     private var droppedFrames = 0
     public var droppedVideoFrames: Int { lock.withLock { droppedFrames + liveQueue.droppedVideoPackets } }
     private var latestPipelineLatencyMs: Double?
     public var currentPipelineLatencyMs: Double? { lock.withLock { latestPipelineLatencyMs } }
 
-    // Native hardware path: age-bounded send queue, congestion bitrate control and a shared media clock.
+    // The same age-bounded queue holds native encoded media or the software publisher's pending PCM.
     private var liveQueue = LiveSendQueue(budgetMs: StreamLatencyMode.ultraLow.liveSendBudgetMs)
     private var liveDrainScheduled = false
     private var bitrateController: AdaptiveBitrateController?
@@ -407,7 +407,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.latestPendingVideoFrame = nil
         self.latestPendingVideoEnqueueNs = 0
         self.videoDrainScheduled = false
-        self.pendingAudioFrames = 0
+        self.scheduledPCMBlocks = 0
         self.droppedFrames = 0
         self.latestPipelineLatencyMs = nil
         self.useNativeHardwareEncoder = useNativeVT
@@ -418,7 +418,12 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.activeKeyframeIntervalSeconds = keyframeSeconds
         self.activeLatencyMode = latencyMode
         self.activeAudioKbps = profile.audioKbps
-        self.liveQueue = LiveSendQueue(budgetMs: latencyMode.liveSendBudgetMs)
+        if useNativeVT {
+            self.liveQueue = LiveSendQueue(budgetMs: latencyMode.liveSendBudgetMs)
+        } else {
+            let blocks = latencyMode.liveSendBudgetMs / Int(LiveAudioClock.chunkMs)
+            self.liveQueue = LiveSendQueue(budgetMs: latencyMode.liveSendBudgetMs, maxItems: min(blocks, Self.maxPendingAudioFrames))
+        }
         self.liveDrainScheduled = false
         self.bitrateController = (useNativeVT && urls.count == 1)
             ? AdaptiveBitrateController(targetKbps: profile.videoKbps, budgetMs: latencyMode.liveSendBudgetMs)
@@ -566,6 +571,7 @@ public final class RTMPStreamer: @unchecked Sendable {
             return
         }
         let owner = process
+        if !useNativeHardwareEncoder, streamOriginNs == 0 { streamOriginNs = nowNs }
         let replaced = latestPendingVideoFrame
         if replaced != nil {
             droppedFrames += 1
@@ -600,7 +606,6 @@ public final class RTMPStreamer: @unchecked Sendable {
                     videoDrainScheduled = false
                     return nil
                 }
-                if !useNativeHardwareEncoder, streamOriginNs == 0 { streamOriginNs = enqueueNs }
                 return (
                     frame,
                     enqueueNs,
@@ -689,7 +694,10 @@ public final class RTMPStreamer: @unchecked Sendable {
                         if process === owner {
                             // Start both tracks on the first picture. Otherwise a sparse
                             // source can make a low-probe receiver select an audio-only stream.
-                            hasWrittenFirstVideoPacket = true
+                            if !hasWrittenFirstVideoPacket {
+                                hasWrittenFirstVideoPacket = true
+                                scheduleSoftwarePCM(owner: owner)
+                            }
                             if let prev = latestPipelineLatencyMs {
                                 latestPipelineLatencyMs = prev * 0.75 + latencyMs * 0.25
                             } else {
@@ -814,46 +822,79 @@ public final class RTMPStreamer: @unchecked Sendable {
         socketBacklogMs = SocketBacklog.milliseconds(bytes: bytes, totalKbps: kbps)
     }
 
-    /// Timestamp PCM at capture. Audio remains sample-paced across sparse video and
-    /// carries real capture gaps across FFmpeg without accumulating a writer backlog.
     public func writeAudioFrame(_ data: Data) {
-        let nowNs = DispatchTime.now().uptimeNanoseconds
+        writeAudioFrame(data, captureTimeNs: nil)
+    }
+
+    /// Pass the mixer's capture slot when available. Delivery may be delayed or batched,
+    /// so the time a block reaches this method need not equal the time of its first sample.
+    func writeAudioFrame(_ data: Data, captureTimeNs: UInt64?) {
+        let now = DispatchTime.now().uptimeNanoseconds
         lock.lock()
-        guard !isStopping, let handle = stdinHandle, hasWrittenFirstVideoPacket, streamOriginNs != 0,
-              let timestampMs = audioClock.timestampMs(now: nowNs, originNs: streamOriginNs) else {
+        guard !isStopping, let owner = process, streamOriginNs != 0 else {
             lock.unlock()
             return
         }
-        let owner = process
         if useNativeHardwareEncoder {
+            guard stdinHandle != nil, hasWrittenFirstVideoPacket,
+                  let timestamp = audioClock.timestampMs(now: now, originNs: streamOriginNs) else {
+                lock.unlock()
+                return
+            }
             lock.unlock()
-            enqueueLive(LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: nowNs,
-                                           data: data, timestampMs: timestampMs), owner: owner)
+            enqueueLive(LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: now,
+                                           data: data, timestampMs: timestamp), owner: owner)
             return
         }
-        guard pendingAudioFrames < Self.maxPendingAudioFrames else {
-            lock.unlock()
-            return
+
+        let capture = min(captureTimeNs ?? now, now)
+        let milliseconds: UInt64
+        if captureTimeNs != nil {
+            // A chunk straddling the origin can start at zero. An entirely
+            // pre-session chunk belongs to the previous capture timeline.
+            if capture < streamOriginNs && streamOriginNs - capture >= LiveAudioClock.chunkMs * 1_000_000 {
+                lock.unlock()
+                return
+            }
+            let elapsed = capture >= streamOriginNs ? (capture - streamOriginNs) / 1_000_000 : 0
+            milliseconds = elapsed + LiveAudioClock.primingOffsetMs
+        } else {
+            guard let inferred = audioClock.timestampMs(now: now, originNs: streamOriginNs) else {
+                lock.unlock()
+                return
+            }
+            milliseconds = inferred
         }
-        pendingAudioFrames += 1
-        let budgetNs = UInt64(activeLatencyMode.liveSendBudgetMs) * 1_000_000
-        encodedWriteQueue.async { [weak self] in
-            guard let self else { return }
-            let active = self.lock.withLock { self.process === owner && !self.isStopping }
-            // A frame already entering the pipe must finish. Discard queued PCM
-            // older than the live budget before sending its Matroska prefix.
-            if active, DispatchTime.now().uptimeNanoseconds - nowNs <= budgetNs {
-                data.withUnsafeBytes { raw in
+        let packet = LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: capture, data: data, timestampMs: milliseconds)
+        // Hold audio captured alongside the first picture until its video packet has
+        // entered the pipe. At capacity, keep the newest samples within the live budget.
+        liveQueue.push(packet, now: now)
+        scheduleSoftwarePCM(owner: owner)
+        lock.unlock()
+    }
+
+    /// Called under the session lock. Reserve one serial write per queued block so
+    /// video and audio retain their normal turn on the pipe, even under sustained load.
+    private func scheduleSoftwarePCM(owner: Process?) {
+        guard hasWrittenFirstVideoPacket, let handle = stdinHandle else { return }
+        while scheduledPCMBlocks < liveQueue.count {
+            scheduledPCMBlocks += 1
+            encodedWriteQueue.async { [weak self] in
+                guard let self else { return }
+                let packet: LiveOutgoingPacket? = self.lock.withLock {
+                    guard self.process === owner else { return nil }
+                    self.scheduledPCMBlocks -= 1
+                    guard !self.isStopping else { return nil }
+                    return self.liveQueue.next(now: DispatchTime.now().uptimeNanoseconds).packet
+                }
+                guard let packet, let milliseconds = packet.timestampMs else { return }
+                packet.data.withUnsafeBytes { raw in
                     if let base = raw.baseAddress {
-                        Self.writePacket(to: handle, video: false, milliseconds: timestampMs, base: base, count: raw.count)
+                        Self.writePacket(to: handle, video: false, milliseconds: milliseconds, base: base, count: raw.count)
                     }
                 }
             }
-            self.lock.withLock {
-                if self.process === owner { self.pendingAudioFrames -= 1 }
-            }
         }
-        lock.unlock()
     }
 
     private static func writePacket(to handle: FileHandle, video: Bool, milliseconds: UInt64,
