@@ -157,8 +157,8 @@ public enum StreamLatencyMode: String, CaseIterable, Identifiable, Codable, Send
     public var shortLabel: String { self == .ultraLow ? "Ultra-Low" : "Balanced" }
     public var summary: String {
         self == .ultraLow
-            ? "1s keyframes and zero-lookahead encoding. Never sends anything older than 0.5 s: on a slow uplink it skips ahead and lowers the bitrate. Pair with Ultra-low latency in YouTube Studio."
-            : "2s keyframes and a 1.2 s delay budget. Rides out brief Wi-Fi hiccups with fewer skips, at the cost of a little more delay."
+            ? "Targets 1 s keyframes and a 0.5 s local send budget. The hardware publisher can skip stale video and reduce bitrate under pressure. Pair with Ultra-low latency in YouTube Studio."
+            : "Targets 2 s keyframes and a 1.2 s local send budget to absorb brief uplink stalls. Destination limits can change the keyframe interval."
     }
     public var videoThreadQueueSize: Int { self == .ultraLow ? 2 : 4 }
     public var audioThreadQueueSize: Int { self == .ultraLow ? 8 : 16 }
