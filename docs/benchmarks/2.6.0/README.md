@@ -40,3 +40,15 @@ FFmpeg gives each tee destination an independent FIFO. A full TCP send buffer on
 ## Payload lifetime
 
 A release-optimized queue fixture pushed and immediately drained a 25,000-byte video packet every fifth tick and a 3,840-byte audio packet every third tick on a 150 Hz synthetic clock. Across 1,500 ticks (800 packets), allocation and deallocation counters measured a maximum of 3,014,400 payload bytes still retained by the empty 2.5.2 queue. The final sample retained 344,120 bytes. In 2.6.0 both values were zero. These counts measure payload ownership. The allocator may cache freed pages. The accompanying `testDrainedQueueReleasesPayloadBeforeNextPush` checks release via a real data deallocator.
+
+## Mixed-media endurance
+
+The release completed 59 stream-and-record sessions in 3,602.28 seconds (60.04 minutes) in one test process. Each session sent generated screen and camera frames with changing PiP settings to two 720p30 x264 loopback receivers. Local recording alternated quality and rotated MP4, MKV and MOV, with a pause and resume in every session. FFprobe decoded H.264 and AAC in all 177 outputs, totaling 261,950 video frames and 456,639 decoded audio frames across all files.
+
+Time from fixture initialization until the first receiver file exceeded 1 KiB was 209 ms p95. The publisher reported 286 dropped input frames. Process-family CPU averaged 118.0% of one core including encoder teardown and file verification. The test process started the first post-session measurement at 82.4 MiB RSS, ended at 126.3 MiB and peaked at 136.2 MiB. The largest child peaked at 102.8 MiB. [Per-session media and resource measurements](release-2.6.0/mixed-media-endurance.json)
+
+The hour used the receiver that remuxes both tracks. The later byte-preserving receiver was checked against an installed-app capture, the full release suite and a separate endurance sample. First-file-byte measurements include receiver startup and differ from the source-marker decode latency above.
+
+```sh
+STREAMSHADOWS_ENDURANCE_SECONDS=3600 swift test -c release --filter testEnduranceMixedMedia
+```
