@@ -41,6 +41,84 @@ extension PublisherIntegrationTests {
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(staged.first)), Data("partial".utf8))
     }
 
+    func testRecordingDestinationCreatedDuringCapturePreservesBothFiles() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent("ss-destination-\(UUID())")
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: directory) }
+        let output = directory.appendingPathComponent("take.mkv")
+        let encoder = directory.appendingPathComponent("fixture-encoder")
+        let script = """
+        #!/bin/sh
+        for destination do :; done
+        /bin/cat >/dev/null
+        printf new-recording > "$destination"
+        """
+        try Data(script.utf8).write(to: encoder)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+        let recorder = LocalRecorder()
+        let finished = expectation(description: "Destination conflict reports a recoverable take")
+        recorder.onFinished = { url, _, detail in
+            XCTAssertNil(url)
+            XCTAssertTrue(detail?.contains("Recover the take") == true)
+            finished.fulfill()
+        }
+        try recorder.start(outputURL: output, format: .mkv, preset: .p720_30,
+                           encoder: .softwareX264, customFFmpegPath: encoder.path)
+        let staged = try XCTUnwrap(recorder.inProgressURL)
+        let otherTake = Data("another writer's take".utf8)
+        try otherTake.write(to: output)
+        recorder.stop()
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(try Data(contentsOf: output), otherTake)
+        XCTAssertEqual(try Data(contentsOf: staged), Data("new-recording".utf8))
+    }
+
+    func testAutomaticRecordingResolvesCollisionsAtFinalization() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent("ss-automatic-\(UUID())")
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: directory) }
+        let fixedDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = LocalRecorder.makeRecordingURL(in: directory, format: .mp4, date: fixedDate)
+        let original = Data("existing take".utf8)
+        try original.write(to: first)
+        let destination = RecordingDestination.automatic(in: directory, format: .mp4, date: fixedDate)
+        let staged = directory.appendingPathComponent("staging.mp4")
+        let take = Data("new take".utf8)
+        try take.write(to: staged)
+        let saved = try destination.finalize(staging: staged)
+        XCTAssertNotEqual(saved, first)
+        XCTAssertEqual(saved.pathExtension, "mp4")
+        XCTAssertEqual(try Data(contentsOf: first), original)
+        XCTAssertEqual(try Data(contentsOf: saved), take)
+    }
+
+    func testApprovedReplacementChecksOriginalAtFinalization() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent("ss-approved-\(UUID())")
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("take.mkv")
+        let staged = directory.appendingPathComponent("staging.mkv")
+        let previous = Data("approved original".utf8), edited = Data("later edit".utf8), take = Data("new take".utf8)
+        try previous.write(to: url)
+        let destination = try RecordingDestination.selected(url, format: .mkv)
+        try edited.write(to: url, options: .atomic)
+        try take.write(to: staged)
+        XCTAssertThrowsError(try destination.finalize(staging: staged))
+        XCTAssertEqual(try Data(contentsOf: url), edited)
+        XCTAssertEqual(try Data(contentsOf: staged), take)
+        // If the other item was subsequently removed, the operator's path is available again.
+        try manager.removeItem(at: url)
+        XCTAssertEqual(try destination.finalize(staging: staged), url)
+        XCTAssertEqual(try Data(contentsOf: url), take)
+        let approved = try RecordingDestination.selected(url, format: .mkv)
+        try previous.write(to: staged)
+        XCTAssertEqual(try approved.finalize(staging: staged), url)
+        XCTAssertEqual(try Data(contentsOf: url), previous)
+    }
+
     func testRecordingFolderConflictPreservesExistingFile() throws {
         guard RTMPStreamer.detectFFmpegPath() != nil else { throw XCTSkip("FFmpeg is required") }
         let taken = FileManager.default.temporaryDirectory.appendingPathComponent("ss-folder-\(UUID())")

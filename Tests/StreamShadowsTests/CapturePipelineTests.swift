@@ -82,6 +82,89 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(manager.hasCameraFrame(for: "camera"))
     }
 
+    // A camera that delivers mid-slot should wake the compositor immediately.
+    // Use Quartz here so the timing measures scheduler delay without GPU warmup.
+    func testCameraOnlyCaptureWakesLiveCompositor() throws {
+        let compositor = FrameCompositor(metalDevice: nil)
+        var config = CompositorConfig()
+        config.mode = .cameraOnly
+        config.width = 16
+        config.height = 16
+        config.fps = 2
+        config.isStreaming = true
+        config.isPreviewPaused = true
+        let firstFrame = DispatchSemaphore(value: 0), newFrame = DispatchSemaphore(value: 0)
+        compositor.onEncodedVideoFrame = { frame in
+            let white = frame.pointer.load(as: UInt8.self) == 255
+            frame.recycle()
+            (white ? newFrame : firstFrame).signal()
+        }
+        let white = try solidCameraFrame(white: true)
+        compositor.updateConfig(config)
+        compositor.start()
+        defer { compositor.stop() }
+        XCTAssertEqual(firstFrame.wait(timeout: .now() + 2), .success)
+        Thread.sleep(forTimeInterval: 0.20)
+        compositor.updateCameraFrame(white)
+        XCTAssertEqual(newFrame.wait(timeout: .now() + 0.18), .success,
+                       "The new camera frame waited for the next 500 ms polling interval")
+    }
+
+    func testCameraCaptureSchedulingBenchmark() throws {
+        guard ProcessInfo.processInfo.environment["STREAMSHADOWS_MOTION_BENCHMARK"] == "1" else {
+            throw XCTSkip("Set STREAMSHADOWS_MOTION_BENCHMARK=1 to measure compositor wake latency.")
+        }
+        let compositor = FrameCompositor(metalDevice: nil)
+        let white = try solidCameraFrame(white: true), black = try solidCameraFrame(white: false)
+        let whiteReady = DispatchSemaphore(value: 0), blackReady = DispatchSemaphore(value: 0)
+        var config = CompositorConfig()
+        config.width = 16
+        config.height = 16
+        config.mode = .cameraOnly
+        config.isStreaming = true
+        config.isPreviewPaused = true
+        compositor.onEncodedVideoFrame = { frame in
+            let white = frame.pointer.load(as: UInt8.self) == 255
+            frame.recycle()
+            (white ? whiteReady : blackReady).signal()
+        }
+        compositor.updateCameraFrame(black)
+        compositor.updateConfig(config)
+        compositor.start()
+        defer { compositor.stop() }
+        var samples: [Double] = []
+        for i in 0..<20 {
+            let toWhite = i.isMultiple(of: 2)
+            let prior = toWhite ? blackReady : whiteReady
+            let next = toWhite ? whiteReady : blackReady
+            // Synchronize to a repeated output frame, then deliver mid-slot.
+            XCTAssertEqual(prior.wait(timeout: .now() + 1), .success)
+            XCTAssertEqual(prior.wait(timeout: .now() + 1), .success)
+            Thread.sleep(forTimeInterval: 0.016)
+            let start = DispatchTime.now().uptimeNanoseconds
+            compositor.updateCameraFrame(toWhite ? white : black)
+            XCTAssertEqual(next.wait(timeout: .now() + 1), .success)
+            samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+        }
+        samples.sort()
+        print(String(format: "CAMERA dispatch_to_composite_30fps_ms median=%.2f p95=%.2f samples=%d",
+                     (samples[9] + samples[10]) / 2, samples[18], samples.count))
+    }
+
+    private func solidCameraFrame(white: Bool) throws -> CVPixelBuffer {
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+        let buffer = try XCTUnwrap(pixel)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let p = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
+        for y in 0..<16 {
+            let row = p.advanced(by: y * CVPixelBufferGetBytesPerRow(buffer)).assumingMemoryBound(to: UInt32.self)
+            row.initialize(repeating: white ? 0xffffffff : 0xff000000, count: 16)
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        return buffer
+    }
+
     func testStaticPreviewIsNotRedrawnWhileEncoderKeepsRunning() throws {
         let compositor = FrameCompositor()
         var config = CompositorConfig()
@@ -240,6 +323,30 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertEqual(meters.value, 1)
     }
 
+    func testMixerDiscontinuitySkipsExpiredSpeechAndAcceptsFreshInput() throws {
+        let mixer = AudioMixer()
+        var settings = AudioMixerSettings()
+        settings.isStreaming = true
+        mixer.updateSettings(settings)
+        let audible = Counts(), packets = Counts()
+        mixer.onMixedPCMFrame = { data in
+            if data.contains(where: { $0 != 0 }) { audible.increment() }
+            packets.increment()
+        }
+        let speech = try tonePacket()
+        let silence = try tonePacket(amplitude: 0)
+        // A busy mix queue misses 240 ms while the capture callback continues feeding it.
+        for _ in 0..<10 { mixer.appendMicAudio(speech) }
+        mixer.appendMicAudio(silence)
+        Thread.sleep(forTimeInterval: 0.24)
+        mixer.start()
+        defer { mixer.stop() }
+        XCTAssertTrue(eventually { packets.value >= 2 })
+        XCTAssertEqual(audible.value, 0, "Expired samples were played with current timestamps")
+        mixer.appendMicAudio(speech)
+        XCTAssertTrue(eventually { audible.value > 0 })
+    }
+
     func testMutedMicrophoneDoesNotReplayIntoTheStreamAfterUnmute() throws {
         let mixer = AudioMixer()
         var settings = AudioMixerSettings()
@@ -341,10 +448,10 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertFalse(vm.isPreviewManuallyPaused)
     }
 
-    private func tonePacket() throws -> CMSampleBuffer {
+    private func tonePacket(amplitude: Float = 0.5) throws -> CMSampleBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
                                                  channels: 2, interleaved: true))
-        let samples = [Float](repeating: 0.5, count: AudioMixer.chunkFrames * 2)
+        let samples = [Float](repeating: amplitude, count: AudioMixer.chunkFrames * 2)
         let size = samples.count * MemoryLayout<Float>.size
         var block: CMBlockBuffer?
         XCTAssertEqual(CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: size,

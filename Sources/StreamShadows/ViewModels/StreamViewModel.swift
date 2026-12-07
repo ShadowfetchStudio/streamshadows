@@ -1100,23 +1100,28 @@ public final class StreamViewModel: ObservableObject {
             return
         }
 
-        let chosenURL: URL
+        let destination: RecordingDestination
         if askRecordingLocationOnRecord {
             guard let picked = promptForRecordingSaveLocation() else {
                 // User cancelled Save dialog
                 return
             }
-            chosenURL = picked
+            do {
+                destination = try RecordingDestination.selected(picked, format: recordingFormat)
+            } catch {
+                recordingState = .error(error.localizedDescription)
+                return
+            }
             recordingDirectoryPath = picked.deletingLastPathComponent().path
         } else {
             let folderURL = URL(fileURLWithPath: recordingDirectoryPath, isDirectory: true)
-            chosenURL = LocalRecorder.makeRecordingURL(in: folderURL, format: recordingFormat)
+            destination = .automatic(in: folderURL, format: recordingFormat)
         }
 
         if recordingCountdownEnabled {
-            beginRecordingCountdown(to: chosenURL)
+            beginRecordingCountdown(to: destination)
         } else {
-            beginRecordingImmediately(to: chosenURL)
+            beginRecordingImmediately(to: destination)
         }
     }
 
@@ -1140,21 +1145,21 @@ public final class StreamViewModel: ObservableObject {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    private func beginRecordingCountdown(to fileURL: URL) {
+    private func beginRecordingCountdown(to destination: RecordingDestination) {
         countdownTask?.cancel()
-        recordingState = .countdown(remaining: 3, fileURL: fileURL)
+        recordingState = .countdown(remaining: 3, fileURL: destination.url)
         countdownTask = Task { [weak self] in
             for remaining in stride(from: 3, through: 1, by: -1) {
                 guard !Task.isCancelled, let self else { return }
-                self.recordingState = .countdown(remaining: remaining, fileURL: fileURL)
+                self.recordingState = .countdown(remaining: remaining, fileURL: destination.url)
                 try? await Task.sleep(for: .seconds(1))
             }
             guard !Task.isCancelled, let self else { return }
-            self.beginRecordingImmediately(to: fileURL)
+            self.beginRecordingImmediately(to: destination)
         }
     }
 
-    private func beginRecordingImmediately(to fileURL: URL) {
+    private func beginRecordingImmediately(to destination: RecordingDestination) {
         if let issue = captureSetupIssue {
             recordingState = .error(issue)
             return
@@ -1165,7 +1170,7 @@ public final class StreamViewModel: ObservableObject {
 
         do {
             let savedURL = try recorder.start(
-                outputURL: fileURL,
+                destination: destination,
                 format: recordingFormat,
                 preset: qualityPreset,
                 encoder: encoderPreference,

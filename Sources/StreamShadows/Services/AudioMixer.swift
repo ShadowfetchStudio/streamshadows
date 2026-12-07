@@ -313,8 +313,6 @@ public final class AudioMixer: @unchecked Sendable {
             lock.unlock()
             return
         }
-        let micRevision = micInputRevision
-        let systemRevision = systemInputRevision
         let chunksToEmit: Int
         if cfg.isStreaming {
             if streamStartUptimeNs == 0 {
@@ -323,16 +321,23 @@ public final class AudioMixer: @unchecked Sendable {
             }
             let elapsedNs = nowNs >= streamStartUptimeNs ? (nowNs - streamStartUptimeNs) : 0
             let expectedChunks = (elapsedNs / 20_000_000) + 1
-            if expectedChunks > emittedStreamChunks {
-                // Cap catch-up to at most 3 chunks per tick to avoid bursts
-                chunksToEmit = Int(min(3, expectedChunks - emittedStreamChunks))
-                emittedStreamChunks += UInt64(chunksToEmit)
+            let due = expectedChunks > emittedStreamChunks ? expectedChunks - emittedStreamChunks : 0
+            if due > 3 {
+                // Capture timestamps downstream follow wall time. After a discontinuity,
+                // queued speech and delay-line samples no longer belong to the current picture.
+                clearMicInputLocked()
+                clearSystemInputLocked()
+                duckingGain = 1
+                chunksToEmit = 1
             } else {
-                chunksToEmit = 0
+                chunksToEmit = Int(due)
             }
+            emittedStreamChunks = max(emittedStreamChunks, expectedChunks)
         } else {
             chunksToEmit = 1
         }
+        let micRevision = micInputRevision
+        let systemRevision = systemInputRevision
         lock.unlock()
 
         guard chunksToEmit > 0 else { return }
