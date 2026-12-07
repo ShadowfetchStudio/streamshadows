@@ -166,6 +166,17 @@ public final class LocalRecorder: @unchecked Sendable {
         return Int64(info.f_bavail) * Int64(info.f_frsize)
     }
 
+    /// URL resource values cache metadata across copies of the same URL. Ask the
+    /// filesystem for the current length each time a growing take is inspected.
+    static func recordingFileSize(at url: URL) throws -> Int64 {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
+        return info.st_size
+    }
+
     public static func formatByteCount(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.allowedUnits = [.useMB, .useGB]
@@ -333,24 +344,10 @@ public final class LocalRecorder: @unchecked Sendable {
                 self.isStopping = true
                 return self.lastErrorLine
             }
-            let manager = FileManager.default
-            let size = (try? staging.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            var finalURL: URL?
-            var errorMessage: String?
-            if code == 0 && size > 0 {
-                do {
-                    finalURL = try destination.finalize(staging: staging)
-                } catch {
-                    errorMessage = "Could not finalize recording. Recover the take at \(staging.path): \(error.localizedDescription)"
-                }
-            } else if size > 0 {
-                errorMessage = "Recording interrupted. Partial file at \(staging.path). \(detail ?? "")"
-            } else {
-                try? manager.removeItem(at: staging)
-                errorMessage = detail.map { "Recording failed: \($0)" } ?? "Recording stopped before any media was written."
-            }
+            let (finalURL, error) = Self.finishFile(staging: staging, destination: destination,
+                                                    exitCode: code, encoderDetail: detail)
             self.cleanupInput()
-            self.onFinished?(finalURL, code, errorMessage)
+            self.onFinished?(finalURL, code, error)
         }
 
         do {
@@ -374,6 +371,31 @@ public final class LocalRecorder: @unchecked Sendable {
             writer.async {
                 Self.writeData(TimestampedCapture.header(preset: preset), to: handle.fileDescriptor)
             }
+        }
+    }
+
+    private static func finishFile(staging: URL, destination: RecordingDestination, exitCode: Int32,
+                                   encoderDetail: String?) -> (URL?, String?) {
+        let size: Int64
+        do {
+            size = try recordingFileSize(at: staging)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return (nil, encoderDetail.map { "Recording failed: \($0)" } ?? "No recording file was found at \(staging.path).")
+        } catch {
+            return (nil, "Could not inspect the recording. Check for the take at \(staging.path): \(error.localizedDescription)")
+        }
+        guard size > 0 else {
+            // Only remove a confirmed empty regular file. unlink cannot remove a directory.
+            _ = unlink(staging.path)
+            return (nil, encoderDetail.map { "Recording failed: \($0)" } ?? "Recording stopped before any media was written.")
+        }
+        guard exitCode == 0 else {
+            return (nil, "Recording interrupted. Partial file at \(staging.path). \(encoderDetail ?? "")")
+        }
+        do {
+            return (try destination.finalize(staging: staging), nil)
+        } catch {
+            return (nil, "Could not finalize recording. Recover the take at \(staging.path): \(error.localizedDescription)")
         }
     }
 

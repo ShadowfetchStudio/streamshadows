@@ -41,6 +41,90 @@ extension PublisherIntegrationTests {
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(staged.first)), Data("partial".utf8))
     }
 
+    func testRecordingDestinationSizePollingSeesGrowthAndFinalizesAfterCachedZero() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent("ss-size-\(UUID())")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("take.mkv")
+        let encoder = folder.appendingPathComponent("fixture-encoder")
+        let script = """
+        #!/bin/sh
+        for destination do :; done
+        : > "$destination"
+        while [ ! -f "$destination.start" ]; do /bin/sleep 0.02; done
+        exec /bin/cat >> "$destination"
+        """
+        try Data(script.utf8).write(to: encoder)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+        let recorder = LocalRecorder()
+        let finished = expectation(description: "Growing recording finalized")
+        recorder.onFinished = { url, status, detail in
+            XCTAssertEqual(url, output)
+            XCTAssertEqual(status, 0)
+            XCTAssertNil(detail)
+            finished.fulfill()
+        }
+        try recorder.start(outputURL: output, format: .mkv, preset: .p720_30,
+                           encoder: .softwareX264, customFFmpegPath: encoder.path)
+        defer { recorder.stopAndWait(timeout: 1) }
+        let staging = try XCTUnwrap(recorder.inProgressURL)
+        func waitForSize(atLeast minimum: Int64) throws -> Int64 {
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                if let size = try? LocalRecorder.recordingFileSize(at: staging), size >= minimum { return size }
+                Thread.sleep(forTimeInterval: 0.01)
+            } while ContinuousClock.now < deadline
+            XCTFail("Staging file did not grow to \(minimum) bytes")
+            throw POSIXError(.ETIMEDOUT)
+        }
+        XCTAssertEqual(try waitForSize(atLeast: 0), 0)
+        // The old studio timer primed this shared URL's resource cache with zero.
+        XCTAssertEqual(try staging.resourceValues(forKeys: [.fileSizeKey]).fileSize, 0)
+        try Data().write(to: staging.appendingPathExtension("start"))
+        var length = try waitForSize(atLeast: 1)
+        let pcm = Data(repeating: 0, count: AudioMixer.chunkFrames * 4)
+        for _ in 0..<3 {
+            recorder.writeAudioFrame(pcm)
+            length = try waitForSize(atLeast: length + Int64(pcm.count))
+        }
+        recorder.stop()
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(try LocalRecorder.recordingFileSize(at: output), length)
+    }
+
+    func testRecordingDestinationInspectionFailureKeepsUnexpectedStagingItem() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent("ss-inspection-\(UUID())")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("take.mkv")
+        let encoder = folder.appendingPathComponent("fixture-encoder")
+        let script = """
+        #!/bin/sh
+        for destination do :; done
+        /bin/mkdir "$destination"
+        printf retained > "$destination/part"
+        /bin/cat >/dev/null
+        """
+        try Data(script.utf8).write(to: encoder)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+        let recorder = LocalRecorder()
+        let finished = expectation(description: "Unexpected staging entry reported")
+        recorder.onFinished = { url, _, detail in
+            XCTAssertNil(url)
+            XCTAssertTrue(detail?.contains("Could not inspect") == true)
+            finished.fulfill()
+        }
+        try recorder.start(outputURL: output, format: .mkv, preset: .p720_30,
+                           encoder: .softwareX264, customFFmpegPath: encoder.path)
+        let staging = try XCTUnwrap(recorder.inProgressURL)
+        recorder.stop()
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(try Data(contentsOf: staging.appendingPathComponent("part")), Data("retained".utf8))
+        XCTAssertFalse(manager.fileExists(atPath: output.path))
+    }
+
     func testRecordingDestinationCreatedDuringCapturePreservesBothFiles() throws {
         let manager = FileManager.default
         let directory = manager.temporaryDirectory.appendingPathComponent("ss-destination-\(UUID())")
@@ -231,9 +315,16 @@ extension PublisherIntegrationTests {
         let start = ProcessInfo.processInfo.systemUptime
         try recorder.start(outputURL: recording, format: .mkv, preset: .p720_30, encoder: .softwareX264)
         var videoFrames = 0, audioChunks = 0
+        var nextSizePoll = 0.25
+        var observedSizes: [Int64] = []
+        let staging = try XCTUnwrap(recorder.inProgressURL)
         // Fixed sample counts keep both revisions' inputs identical even if the host is busy.
         while videoFrames < fps * 8 || audioChunks < 50 * 8 {
             let elapsed = ProcessInfo.processInfo.systemUptime - start
+            if elapsed >= nextSizePoll {
+                if let bytes = try? LocalRecorder.recordingFileSize(at: staging) { observedSizes.append(bytes) }
+                nextSizePoll += 0.25
+            }
             if videoFrames < fps * 8, elapsed >= Double(videoFrames) / Double(fps) {
                 let frame = patterns[videoFrames % patterns.count]
                 frame.retain()
@@ -252,6 +343,9 @@ extension PublisherIntegrationTests {
         let after = try ResourceUsage.measure()
         let outputSize = try XCTUnwrap(recording.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         XCTAssertLessThanOrEqual(recorder.droppedVideoFrames, 2)
+        XCTAssertGreaterThan(Set(observedSizes).count, 1, "The studio size meter must observe the growing FFmpeg recording")
+        XCTAssertEqual(observedSizes, observedSizes.sorted())
+        print("RECORDING_SIZE polls=\(observedSizes.count) distinct=\(Set(observedSizes).count) final=\(outputSize)")
 
         func decode(_ arguments: [String]) throws -> Data {
             let process = Process()

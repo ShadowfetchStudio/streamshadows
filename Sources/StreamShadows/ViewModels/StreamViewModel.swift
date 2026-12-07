@@ -1573,12 +1573,12 @@ public final class StreamViewModel: ObservableObject {
                 guard !self.readingRecordingFileSize, let url = self.recorder.inProgressURL else { return }
                 self.readingRecordingFileSize = true
                 let size = await Task.detached(priority: .utility) {
-                    try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                    try? LocalRecorder.recordingFileSize(at: url)
                 }.value
                 self.readingRecordingFileSize = false
                 if let size, self.recorder.inProgressURL == url,
                    self.recordingState.isRecording || self.recordingState.isPaused {
-                    self.recordingFileSizeText = LocalRecorder.formatByteCount(Int64(size))
+                    self.recordingFileSizeText = LocalRecorder.formatByteCount(size)
                 }
             }
         }
