@@ -521,7 +521,7 @@ final class PublisherIntegrationTests: XCTestCase {
         let paused = try reader(named: "paused", body: """
             IFS= read -r step < advance || exit 1
             /bin/dd bs=8192 count=1 > first.mkv 2>/dev/null
-            /bin/dd bs=4096 count=400 >> first.mkv 2>/dev/null
+            /bin/dd iflag=fullblock bs=4096 count=400 >> first.mkv 2>/dev/null
             : > blocked
             IFS= read -r step < advance || exit 1
             exec /bin/cat >> first.mkv
@@ -593,7 +593,13 @@ final class PublisherIntegrationTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.12)
         sendSlots(555, chunks: 6, endingAt: DispatchTime.now().uptimeNanoseconds)
         advanceReader()
-        try waitForMarker(555, in: "first.mkv")
+        // Once the first picture completes, the publisher queues its six startup
+        // blocks ahead of the next picture. The reader may still be buffering them.
+        let firstPictureDeadline = ProcessInfo.processInfo.systemUptime + 5
+        while publisher.currentPipelineLatencyMs == nil, ProcessInfo.processInfo.systemUptime < firstPictureDeadline {
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        XCTAssertNotNil(publisher.currentPipelineLatencyMs, "First picture did not finish writing")
         sendVideo()
         let blocked = folder.appendingPathComponent("blocked")
         let deadline = ProcessInfo.processInfo.systemUptime + 5
