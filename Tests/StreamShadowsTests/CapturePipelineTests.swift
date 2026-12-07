@@ -324,27 +324,61 @@ final class CapturePipelineTests: XCTestCase {
     }
 
     func testMixerDiscontinuitySkipsExpiredSpeechAndAcceptsFreshInput() throws {
+        for callbacksResumed in [false, true] {
+            let mixer = AudioMixer()
+            var settings = AudioMixerSettings()
+            settings.isStreaming = true
+            mixer.updateSettings(settings)
+            let audible = Counts(), packets = Counts()
+            mixer.onMixedPCMFrame = { data in
+                if data.contains(where: { $0 != 0 }) { audible.increment() }
+                packets.increment()
+            }
+            let speech = try tonePacket()
+            let silence = try tonePacket(amplitude: 0)
+            // A busy mix queue misses 240 ms while the capture callback continues feeding it.
+            for _ in 0..<10 { mixer.appendMicAudio(speech) }
+            mixer.appendMicAudio(silence)
+            Thread.sleep(forTimeInterval: 0.24)
+            if callbacksResumed { mixer.appendMicAudio(silence) }
+            mixer.start()
+            defer { mixer.stop() }
+            XCTAssertTrue(eventually { packets.value >= 2 })
+            XCTAssertEqual(audible.value, 0, "Expired samples were played with current timestamps")
+            mixer.appendMicAudio(speech)
+            XCTAssertTrue(eventually { audible.value > 0 })
+        }
+    }
+
+    func testMixerStallPreservesFutureMicrophoneDelayAndFreshDesktopInput() throws {
         let mixer = AudioMixer()
         var settings = AudioMixerSettings()
         settings.isStreaming = true
+        settings.micDelayMs = 300
         mixer.updateSettings(settings)
-        let audible = Counts(), packets = Counts()
+        let waitForCapture = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let packets = Counts(), heard = Counts()
         mixer.onMixedPCMFrame = { data in
-            if data.contains(where: { $0 != 0 }) { audible.increment() }
             packets.increment()
+            if data.contains(where: { $0 != 0 }) { heard.increment() }
+            if packets.value == 2 || packets.value == 3 {
+                waitForCapture.signal()
+                _ = release.wait(timeout: .now() + 2)
+            }
         }
-        let speech = try tonePacket()
-        let silence = try tonePacket(amplitude: 0)
-        // A busy mix queue misses 240 ms while the capture callback continues feeding it.
-        for _ in 0..<10 { mixer.appendMicAudio(speech) }
-        mixer.appendMicAudio(silence)
-        Thread.sleep(forTimeInterval: 0.24)
+        let tone = try tonePacket()
         mixer.start()
-        defer { mixer.stop() }
-        XCTAssertTrue(eventually { packets.value >= 2 })
-        XCTAssertEqual(audible.value, 0, "Expired samples were played with current timestamps")
-        mixer.appendMicAudio(speech)
-        XCTAssertTrue(eventually { audible.value > 0 })
+        defer { release.signal(); mixer.stop() }
+        XCTAssertEqual(waitForCapture.wait(timeout: .now() + 2), .success)
+        mixer.appendMicAudio(tone)
+        release.signal()
+        // The microphone sample is now in its 300 ms delay line. A missed 100 ms of
+        // mixer deadlines must preserve its future playout and the newly arrived desktop packet.
+        XCTAssertEqual(waitForCapture.wait(timeout: .now() + 2), .success)
+        Thread.sleep(forTimeInterval: 0.10)
+        mixer.appendSystemAudio(tone)
+        release.signal()
+        XCTAssertTrue(eventually { heard.value >= 2 }, "Expected the fresh desktop packet and the delayed microphone packet")
     }
 
     func testMutedMicrophoneDoesNotReplayIntoTheStreamAfterUnmute() throws {
