@@ -110,6 +110,7 @@ public final class LocalRecorder: @unchecked Sendable {
     public var inProgressURL: URL? { lock.withLock { stagingURL } }
 
     private var origin: UInt64 = 0
+    private var activeSegmentStartNs: UInt64 = 0
     private var pauseTime: UInt64 = 0
     private var isStopping = true
     private var isPaused = false
@@ -125,7 +126,14 @@ public final class LocalRecorder: @unchecked Sendable {
     public var onLogLine: (@Sendable (String) -> Void)?
     public var onFinished: (@Sendable (URL?, Int32, String?) -> Void)?
 
-    public init() {
+    private let uptimeNanoseconds: @Sendable () -> UInt64
+
+    public convenience init() {
+        self.init(uptimeNanoseconds: { DispatchTime.now().uptimeNanoseconds })
+    }
+
+    init(uptimeNanoseconds: @escaping @Sendable () -> UInt64) {
+        self.uptimeNanoseconds = uptimeNanoseconds
         signal(SIGPIPE, SIG_IGN)
     }
 
@@ -242,8 +250,13 @@ public final class LocalRecorder: @unchecked Sendable {
     public func setPaused(_ paused: Bool) {
         lock.withLock {
             guard isPaused != paused, !isStopping else { return }
-            let now = DispatchTime.now().uptimeNanoseconds
-            if paused { pauseTime = now } else { origin += now - pauseTime }
+            let now = uptimeNanoseconds()
+            if paused {
+                pauseTime = now
+            } else {
+                origin += now - pauseTime
+                activeSegmentStartNs = now
+            }
             self.isPaused = paused
         }
     }
@@ -317,7 +330,8 @@ public final class LocalRecorder: @unchecked Sendable {
 
         lock.withLock {
             self.process = proc
-            self.origin = DispatchTime.now().uptimeNanoseconds
+            self.origin = uptimeNanoseconds()
+            self.activeSegmentStartNs = self.origin
             self.stagingURL = staging
             self.isStopping = false
             self.isPaused = false
@@ -407,11 +421,18 @@ public final class LocalRecorder: @unchecked Sendable {
     public func writeVideoFrame(_ buffer: PooledFrameBuffer) { enqueue(.video(buffer)) }
     public func writeAudioFrame(_ data: Data) { enqueue(.audio(data)) }
 
-    private func enqueue(_ packet: Packet) {
+    func writeAudioFrame(_ data: Data, captureTimeNs: UInt64) {
+        enqueue(.audio(data), captureTimeNs: captureTimeNs)
+    }
+
+    private func enqueue(_ incoming: Packet, captureTimeNs: UInt64? = nil) {
         lock.withLock {
+            let now = uptimeNanoseconds()
+            let capture = min(captureTimeNs ?? now, now)
+            let packet: Packet
             let video: Bool
             let count: Int
-            switch packet {
+            switch incoming {
             case .video(let buffer):
                 guard !isStopping, !isPaused, inputHandle != nil, pendingVideoFrames < Self.maxPendingVideoFrames else {
                     if !isStopping && !isPaused && inputHandle != nil { droppedFrames += 1 }
@@ -419,16 +440,32 @@ public final class LocalRecorder: @unchecked Sendable {
                     return
                 }
                 pendingVideoFrames += 1
+                packet = incoming
                 video = true
                 count = buffer.byteCount
             case .audio(let data):
                 guard !isStopping, !isPaused, inputHandle != nil, pendingAudioFrames < Self.maxPendingAudioFrames else { return }
+                // A delayed chunk can straddle Start or Resume. Retain only its active stereo samples.
+                let audio: Data
+                if capture < activeSegmentStartNs {
+                    let gap = activeSegmentStartNs - capture
+                    let seconds = gap / 1_000_000_000
+                    let remainder = gap % 1_000_000_000
+                    let rate = UInt64(AudioMixer.sampleRate)
+                    let skippedFrames = seconds * rate + (remainder * rate + 999_999_999) / 1_000_000_000
+                    let stride = AudioMixer.channels * MemoryLayout<Int16>.size
+                    guard skippedFrames < UInt64(data.count / stride) else { return }
+                    audio = data.dropFirst(Int(skippedFrames) * stride)
+                } else {
+                    audio = data
+                }
                 pendingAudioFrames += 1
+                packet = .audio(audio)
                 video = false
-                count = data.count
+                count = audio.count
             }
             guard let handle = inputHandle, let owner = process else { return }
-            let milliseconds = (DispatchTime.now().uptimeNanoseconds - origin) / 1_000_000
+            let milliseconds = (max(capture, activeSegmentStartNs) - origin) / 1_000_000
             writer.async {
                 let fd = handle.fileDescriptor
                 Self.writeData(TimestampedCapture.packetPrefix(video: video, milliseconds: milliseconds, bytes: count), to: fd)
