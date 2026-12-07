@@ -60,6 +60,10 @@ To check recovery, run the sparse-video, interruption and late-join tests togeth
 swift test -c release --filter 'PublisherIntegrationTests/testSoftwareMultistream'
 ```
 
+## Local recording audio timing
+
+The mixer assigns a capture time to each 20 ms PCM block. A late callback can deliver several blocks close together. The recorder must map those capture times onto the recording timeline, including across pause and resume. Validate the decoded audio against the mixer's samples and their timestamps. Total file duration alone can hide a stretched silent interval. [Build 24 recording audit](RELEASE-2.6.1-AUDIT.md)
+
 ## Upgrade and rollback
 
 Quit after finalizing any active recording or stream. Keep a copy of the signed app and a private export of the preferences domain. Capture and recording locations are unchanged. The app uses the existing stream-key Keychain service and a separate `com.shadowfetch.streamshadows.ingest` service for private server addresses. Older versions cannot resolve the new server-address marker. To roll back, quit, restore the previous signed app and import its matching preferences export before launching. Retain or re-enter changes made since that backup. Treat preference backups from older versions as sensitive.
@@ -70,8 +74,8 @@ Quit after finalizing any active recording or stream. Keep a copy of the signed 
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v2.6.0
-(cd dist && shasum -a 256 -c StreamShadows-2.6.0-mac-arm64.zip.sha256)
+./scripts/package-release.sh v2.6.1
+(cd dist && shasum -a 256 -c StreamShadows-2.6.1-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 

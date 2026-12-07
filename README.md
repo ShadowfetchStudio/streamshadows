@@ -28,7 +28,7 @@ The broadcast strip shows send delay and output health while streaming. Open a d
 
 Addresses containing login information, queries or fragments are stored in macOS Keychain alongside the separately stored stream keys. Existing addresses migrate on launch after a successful Keychain write. If macOS reports that Keychain is locked, unlock it and reopen the app.
 
-[Release measurements and verification](docs/RELEASE-2.6.0-AUDIT.md)
+The 2.6.1 patch corrects local recording audio timing after a mixer callback runs late. Each block keeps its original position in the take. [Recording timing and verification](docs/RELEASE-2.6.1-AUDIT.md)
 
 ## Capturing a game
 
@@ -153,4 +153,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For this build and its latency measurements, see the [2.6.0 release audit](docs/RELEASE-2.6.0-AUDIT.md). The [QA report](docs/QA.md) provides earlier endurance measurements and coverage limits.
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). The [2.6.1 audit](docs/RELEASE-2.6.1-AUDIT.md) covers the recorder timing correction. The [2.6.0 audit](docs/RELEASE-2.6.0-AUDIT.md) records the studio redesign, live latency measurements and 59-session endurance run. The [QA report](docs/QA.md) indexes earlier measurements and coverage limits.

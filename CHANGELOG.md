@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.1
+
+Build 24 for Apple silicon, macOS 14 or later.
+
+- Local recordings use the mixer's capture timestamps for audio. When a delayed callback delivers several audio blocks together, the recorder keeps their original spacing. In a build-23 reproduction, 20 ms of source silence became 84 ms in the decoded take.
+
+[Recording timing and verification](docs/RELEASE-2.6.1-AUDIT.md)
+
 ## 2.6.0
 
 Build 23 for Apple silicon, macOS 14 or later.
