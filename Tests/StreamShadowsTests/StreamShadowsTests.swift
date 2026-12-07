@@ -89,8 +89,8 @@ final class StreamShadowsTests: XCTestCase {
                 profile: PublishingProfile(preset: .p720_60, platforms: [], latencyMode: .ultraLow),
                 latencyMode: .ultraLow
             )
-            let opts = "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(buffer):rw_timeout=10000000:flvflags=no_duration_filesize]"
-            return $0.contains(opts + #"rtmps://a.rtmps.youtube.com/live2/key\|1|"# + opts + #"rtmp://live.twitch.tv/app/key\[2\]"#)
+            let opts = "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(buffer):rw_timeout=10000000:flvflags=no_duration_filesize"
+            return $0.contains(opts + ":tls_verify=1]" + #"rtmps://a.rtmps.youtube.com/live2/key\|1|"# + opts + "]" + #"rtmp://live.twitch.tv/app/key\[2\]"#)
         })
     }
 
