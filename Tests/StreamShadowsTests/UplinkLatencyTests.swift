@@ -12,18 +12,19 @@ import Darwin
 /// Nothing leaves 127.0.0.1.
 ///
 /// Opt in with `STREAMSHADOWS_UPLINK=1`. Optional: `STREAMSHADOWS_UPLINK_SECONDS` (default 90),
-/// `STREAMSHADOWS_UPLINK_PROFILE` (`congested`, the default, or `steady`), `STREAMSHADOWS_UPLINK_PRESET`
+/// `STREAMSHADOWS_UPLINK_PROFILE` (`congested`, the default, `steady`, or `slowPeer`), `STREAMSHADOWS_UPLINK_PRESET`
 /// (default `1080p30`), `STREAMSHADOWS_UPLINK_ENCODER` (`h264_videotoolbox` default or `libx264`) and
 /// `STREAMSHADOWS_UPLINK_REPORT` (a path for a JSON summary).
 final class UplinkLatencyTests: XCTestCase {
     func testLatencyStaysBoundedOnCongestedUplink() throws {
         let env = ProcessInfo.processInfo.environment
         guard env["STREAMSHADOWS_UPLINK"] == "1" else { throw XCTSkip("Set STREAMSHADOWS_UPLINK=1 for the uplink latency run.") }
-        let seconds = Double(env["STREAMSHADOWS_UPLINK_SECONDS"] ?? "") ?? 90
-        let profile = UplinkProfile(rawValue: env["STREAMSHADOWS_UPLINK_PROFILE"] ?? "congested") ?? .congested
-        let preset = VideoQualityPreset(rawValue: env["STREAMSHADOWS_UPLINK_PRESET"] ?? "1080p30") ?? .p1080_30
-        let encoder = VideoEncoderPreference(rawValue: env["STREAMSHADOWS_UPLINK_ENCODER"] ?? "") ?? .hardwareVideoToolbox
-        let mode = StreamLatencyMode(rawValue: env["STREAMSHADOWS_UPLINK_MODE"] ?? "") ?? .ultraLow
+        let seconds = try XCTUnwrap(Double(env["STREAMSHADOWS_UPLINK_SECONDS"] ?? "90"), "Invalid duration")
+        guard seconds.isFinite, seconds > 0 else { return XCTFail("Duration must be finite and positive") }
+        let profile = try XCTUnwrap(UplinkProfile(rawValue: env["STREAMSHADOWS_UPLINK_PROFILE"] ?? "congested"), "Unknown uplink profile")
+        let preset = try XCTUnwrap(VideoQualityPreset(rawValue: env["STREAMSHADOWS_UPLINK_PRESET"] ?? "1080p30"), "Unknown video preset")
+        let encoder = try XCTUnwrap(VideoEncoderPreference(rawValue: env["STREAMSHADOWS_UPLINK_ENCODER"] ?? VideoEncoderPreference.hardwareVideoToolbox.rawValue), "Unknown encoder")
+        let mode = try XCTUnwrap(StreamLatencyMode(rawValue: env["STREAMSHADOWS_UPLINK_MODE"] ?? StreamLatencyMode.ultraLow.rawValue), "Unknown latency mode")
         let result = try UplinkLatencyBench.run(seconds: seconds, profile: profile, preset: preset, encoder: encoder, latencyMode: mode)
         print(result.summaryLine)
         for window in result.windows { print("UPLINK window \(window)") }
@@ -32,7 +33,10 @@ final class UplinkLatencyTests: XCTestCase {
             try data.write(to: URL(fileURLWithPath: path))
         }
         XCTAssertGreaterThan(result.samples, Int(seconds * 3), "Too few decoded markers to judge latency")
-        if profile == .steady {
+        if profile == .slowPeer {
+            XCTAssertGreaterThan(result.samples, Int(Double(result.markersSent) * 0.80), "A slow second destination must not interrupt the healthy receiver")
+            XCTAssertLessThan(result.p95Ms, 400)
+        } else if profile == .steady {
             XCTAssertLessThan(result.p95Ms, 400)
         } else {
             // A congested uplink must never build an ever-growing backlog: the last window stays near the first.
@@ -40,18 +44,56 @@ final class UplinkLatencyTests: XCTestCase {
             XCTAssertLessThan(result.p95Ms, 2_000)
         }
     }
+
+    func testLongBenchmarkCountsMarkersAfterTheBarcodeWraps() {
+        let clock = MarkerClock()
+        clock.start = DispatchTime.now().uptimeNanoseconds
+        for value in 1..<(1 << 14) { clock.sent(value) }
+        clock.received((1 << 14) - 1)
+        clock.sent(1)
+        clock.received(1)
+        clock.received(1)
+        XCTAssertEqual(clock.totalSent, 1 << 14)
+        XCTAssertEqual(clock.samples.count, 2)
+    }
+
+    /// Reuse one publisher across a congestion/recovery cycle and an isolated two-output session.
+    func testPublisherRestartAfterCongestion() throws {
+        guard ProcessInfo.processInfo.environment["STREAMSHADOWS_UPLINK_RESTART"] == "1" else {
+            throw XCTSkip("Set STREAMSHADOWS_UPLINK_RESTART=1 to exercise two successive RTMP sessions.")
+        }
+        let publisher = RTMPStreamer()
+        let single = try UplinkLatencyBench.run(seconds: 38, profile: .recovery, preset: .p720_30,
+                                                encoder: .hardwareVideoToolbox, latencyMode: .ultraLow, publisher: publisher)
+        print(single.summaryLine)
+        let lowest = try XCTUnwrap(single.videoKbpsSteps.min())
+        XCTAssertLessThan(lowest, VideoQualityPreset.p720_30.videoBitrateKbps)
+        XCTAssertGreaterThan(try XCTUnwrap(single.videoKbpsSteps.last), lowest, "Bitrate should rise on the restored connection")
+        XCTAssertLessThan(single.lastWindowMedianMs, 400)
+        let multi = try UplinkLatencyBench.run(seconds: 16, profile: .slowPeer, preset: .p720_30,
+                                               encoder: .hardwareVideoToolbox, latencyMode: .ultraLow, publisher: publisher)
+        print(multi.summaryLine)
+        XCTAssertEqual(multi.videoKbpsSteps, [VideoQualityPreset.p720_30.videoBitrateKbps])
+        XCTAssertGreaterThan(multi.samples, Int(Double(multi.markersSent) * 0.8))
+        XCTAssertLessThan(multi.p95Ms, 400)
+    }
 }
 
 enum UplinkProfile: String, Codable {
     /// No pacing: the relay only forwards. Measures the pipeline itself.
     case steady
+    /// Healthy measured destination alongside a second receiver limited to 12% capacity after startup.
+    case slowPeer
+    /// One connection drops to half capacity from 4–10 seconds, then fully recovers.
+    case recovery
     /// 10 s at 110% of the stream's bitrate, then a 5 s dip to 60%. Average capacity is about 93%
     /// of the stream, like busy Wi-Fi or a shared home uplink.
     case congested
 
     func bytesPerSecond(at t: Double, streamKbps: Int) -> Double? {
         switch self {
-        case .steady: return nil
+        case .steady, .slowPeer: return nil
+        case .recovery: return (4..<10).contains(t) ? Double(streamKbps) * 1_000 / 8 * 0.5 : nil
         case .congested:
             let factor = t.truncatingRemainder(dividingBy: 15) < 10 ? 1.10 : 0.60
             return Double(streamKbps) * 1000 / 8 * factor
@@ -77,13 +119,14 @@ struct UplinkLatencyResult: Codable {
     var windows: [String]
     var maxMediaAheadMs: Double
     var maxMediaPerSecondMs: Double
+    var videoKbpsSteps: [Int]
 
     var summaryLine: String {
         "UPLINK \(encoder) \(preset) \(latencyMode) \(profile) \(Int(seconds))s: samples=\(samples)/\(markersSent) "
             + "median=\(Int(medianMs))ms p95=\(Int(p95Ms))ms max=\(Int(maxMs))ms "
             + "first10s=\(Int(firstWindowMedianMs))ms last10s=\(Int(lastWindowMedianMs))ms "
             + "drops=\(droppedVideoFrames) received=\(Int(receivedKbps))kbps "
-            + "mediaAhead=\(Int(maxMediaAheadMs))ms mediaPerSec=\(Int(maxMediaPerSecondMs))ms"
+            + "mediaAhead=\(Int(maxMediaAheadMs))ms mediaPerSec=\(Int(maxMediaPerSecondMs))ms videoKbps=\(videoKbpsSteps)"
     }
 }
 
@@ -147,11 +190,38 @@ enum UplinkLatencyBench {
     }
 
     static func run(seconds: Double, profile: UplinkProfile, preset: VideoQualityPreset,
-                    encoder: VideoEncoderPreference, latencyMode: StreamLatencyMode) throws -> UplinkLatencyResult {
+                    encoder: VideoEncoderPreference, latencyMode: StreamLatencyMode,
+                    publisher: RTMPStreamer = RTMPStreamer()) throws -> UplinkLatencyResult {
         guard let ffmpeg = RTMPStreamer.detectFFmpegPath() else { throw XCTSkip("Install ffmpeg to run the uplink bench.") }
         let receiverPort = freePort()
         let relayPort = freePort()
         let streamKbps = preset.videoBitrateKbps + preset.audioBitrateKbps
+
+        let slowReceiver = Process()
+        var slowRelay: PacedRelay?
+        var slowDestination: StreamDestinationConfig?
+        defer {
+            slowRelay?.close()
+            if slowReceiver.isRunning {
+                kill(slowReceiver.processIdentifier, SIGKILL)
+                slowReceiver.waitUntilExit()
+            }
+        }
+        if profile == .slowPeer {
+            let port = freePort()
+            slowReceiver.executableURL = URL(fileURLWithPath: ffmpeg)
+            slowReceiver.arguments = ["-nostdin", "-v", "error", "-listen", "1", "-i",
+                                      "rtmp://127.0.0.1:\(port)/live/peer", "-c", "copy", "-f", "null", "-"]
+            slowReceiver.standardError = FileHandle.nullDevice
+            slowReceiver.standardOutput = FileHandle.nullDevice
+            try slowReceiver.run()
+            let slowPort = freePort()
+            slowRelay = try PacedRelay(listenPort: slowPort, targetPort: port) { t in
+                t < 3 ? nil : Double(streamKbps) * 1_000 / 8 * 0.12
+            }
+            slowDestination = StreamDestinationConfig(platform: .twitch, isEnabled: true,
+                                                       ingestURL: "rtmp://127.0.0.1:\(slowPort)/live", streamKey: "peer")
+        }
 
         let receiver = Process()
         let output = Pipe()
@@ -167,7 +237,12 @@ enum UplinkLatencyBench {
         let packets = Pipe()
         receiver.standardError = packets
         try receiver.run()
-        defer { if receiver.isRunning { kill(receiver.processIdentifier, SIGKILL) } }
+        defer {
+            if receiver.isRunning {
+                kill(receiver.processIdentifier, SIGKILL)
+                receiver.waitUntilExit()
+            }
+        }
         Thread.sleep(forTimeInterval: 0.3)
 
         let relay = try PacedRelay(listenPort: relayPort, targetPort: receiverPort) { t in
@@ -190,7 +265,6 @@ enum UplinkLatencyBench {
 
         let compositor = FrameCompositor()
         let mixer = AudioMixer()
-        let publisher = RTMPStreamer()
         defer { compositor.stop(); mixer.stop(); publisher.stopAndWait() }
         if ProcessInfo.processInfo.environment["STREAMSHADOWS_UPLINK_VERBOSE"] == "1" {
             let origin = DispatchTime.now().uptimeNanoseconds
@@ -217,26 +291,38 @@ enum UplinkLatencyBench {
         mixer.onMixedPCMFrame = { publisher.writeAudioFrame($0) }
         let destination = StreamDestinationConfig(platform: .youtube, isEnabled: true,
                                                   ingestURL: "rtmp://127.0.0.1:\(relayPort)/live", streamKey: "bench")
-        try publisher.start(destinations: [destination], preset: preset, encoder: encoder,
+        try publisher.start(destinations: [destination] + [slowDestination].compactMap { $0 }, preset: preset, encoder: encoder,
                             customFFmpegPath: ffmpeg, latencyMode: latencyMode)
         compositor.start()
         mixer.start()
 
         let start = DispatchTime.now().uptimeNanoseconds
         relay.startClock(at: start)
+        slowRelay?.startClock(at: start)
         clock.start = start
         var sequence = 1
+        var videoKbpsSteps: [Int] = []
         while Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9 < seconds {
+            if let rate = publisher.currentLiveBitrateKbps, rate != videoKbpsSteps.last {
+                videoKbpsSteps.append(rate)
+            }
             clock.sent(sequence)
             compositor.updateScreenFrame(markerFrame(sequence))
             sequence = (sequence + 1) % (1 << 14)
             if sequence == 0 { sequence = 1 }
             Thread.sleep(forTimeInterval: 0.1)
         }
+        if let slowRelay {
+            XCTAssertGreaterThan(slowRelay.forwardedBytes, 32_768, "The slow peer must actually receive media")
+        }
         let dropped = publisher.droppedVideoFrames
         if let path = ProcessInfo.processInfo.environment["STREAMSHADOWS_UPLINK_PACE_DUMP"] { pace.dump(to: path, origin: start) }
         let samples = clock.samples
         let latencies = samples.map(\.1).sorted()
+        guard !latencies.isEmpty else {
+            throw NSError(domain: "UplinkLatencyBench", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "The local RTMP receiver decoded no capture markers."])
+        }
         func percentile(_ values: [Double], _ p: Double) -> Double {
             guard !values.isEmpty else { return .nan }
             return values[min(values.count - 1, Int(Double(values.count - 1) * p))]
@@ -255,11 +341,11 @@ enum UplinkLatencyBench {
         let kbps = Double(relay.forwardedBytes) * 8 / 1000 / seconds
         return UplinkLatencyResult(
             profile: profile.rawValue, preset: preset.rawValue, encoder: encoder.rawValue,
-            latencyMode: latencyMode.rawValue, seconds: seconds, samples: latencies.count, markersSent: sequence - 1,
+            latencyMode: latencyMode.rawValue, seconds: seconds, samples: latencies.count, markersSent: clock.totalSent,
             medianMs: percentile(latencies, 0.5), p95Ms: percentile(latencies, 0.95), maxMs: latencies.last ?? .nan,
             firstWindowMedianMs: windowMedians.first ?? .nan, lastWindowMedianMs: windowMedians.last ?? .nan,
             droppedVideoFrames: dropped, receivedKbps: kbps, windows: windows,
-            maxMediaAheadMs: pace.maxAheadMs, maxMediaPerSecondMs: pace.maxMediaPerWallSecondMs)
+            maxMediaAheadMs: pace.maxAheadMs, maxMediaPerSecondMs: pace.maxMediaPerWallSecondMs, videoKbpsSteps: videoKbpsSteps)
     }
 }
 
@@ -322,25 +408,29 @@ final class MediaPaceProbe: @unchecked Sendable {
 /// Records when each marker was shown and when the receiver first decoded it.
 final class MarkerClock: @unchecked Sendable {
     private let lock = NSLock()
-    private var sentAt: [Int: UInt64] = [:]
-    private var seen: Set<Int> = []
-    private var lastSeen = 0
+    private var sentAt: [Int: (ordinal: Int, uptime: UInt64)] = [:]
+    private var sentCount = 0
+    private var lastSeenOrdinal = 0
+    var totalSent: Int { lock.withLock { sentCount } }
     private var recorded: [(Double, Double)] = []
     var start: UInt64 = 0
     var samples: [(Double, Double)] { lock.withLock { recorded } }
 
     func sent(_ value: Int) {
-        lock.withLock { sentAt[value] = DispatchTime.now().uptimeNanoseconds }
+        lock.withLock {
+            sentCount += 1
+            sentAt[value] = (sentCount, DispatchTime.now().uptimeNanoseconds)
+        }
     }
 
     func received(_ value: Int) {
         let now = DispatchTime.now().uptimeNanoseconds
         lock.withLock {
-            // Markers are shown in increasing order, so an older value is a misread, not a late frame.
-            guard !seen.contains(value), value > lastSeen, let at = sentAt[value] else { return }
-            lastSeen = value
-            seen.insert(value)
-            recorded.append((Double(at - start) / 1e9, Double(now - at) / 1e6))
+            // The 14-bit barcode wraps after about 28 minutes. Compare the source ordinals
+            // so following laps still contribute samples and repeated decodes count only once.
+            guard let mark = sentAt[value], mark.ordinal > lastSeenOrdinal, now >= mark.uptime else { return }
+            lastSeenOrdinal = mark.ordinal
+            recorded.append((Double(mark.uptime - start) / 1e9, Double(now - mark.uptime) / 1e6))
         }
     }
 }
@@ -371,6 +461,8 @@ final class PacedRelay: @unchecked Sendable {
     private let lock = NSLock()
     private var clockStart: UInt64 = 0
     private var fds: [Int32] = []
+    private let workers = DispatchGroup()
+    private var closing = false
     private var bytes = 0
     var forwardedBytes: Int { lock.withLock { bytes } }
 
@@ -395,7 +487,11 @@ final class PacedRelay: @unchecked Sendable {
             Darwin.close(listenFD)
             throw NSError(domain: "PacedRelay", code: Int(errno))
         }
-        Thread.detachNewThread { [self] in acceptLoop() }
+        workers.enter()
+        Thread.detachNewThread { [self] in
+            defer { workers.leave() }
+            acceptLoop()
+        }
     }
 
     func startClock(at uptime: UInt64) {
@@ -403,17 +499,26 @@ final class PacedRelay: @unchecked Sendable {
     }
 
     func close() {
-        let all = lock.withLock { () -> [Int32] in
-            let copy = fds
-            fds.removeAll()
-            return copy
+        let all = lock.withLock {
+            closing = true
+            return fds
         }
-        for fd in all { shutdown(fd, SHUT_RDWR); Darwin.close(fd) }
-        shutdown(listenFD, SHUT_RDWR)
+        for fd in all { shutdown(fd, SHUT_RDWR) }
+        // Wait for both pumps before closing descriptors. A subsequent fixture can immediately
+        // reuse their numbers, so outstanding writes or shutdowns must finish first.
+        workers.wait()
+        for fd in all { Darwin.close(fd) }
         Darwin.close(listenFD)
     }
 
     private func acceptLoop() {
+        var listener = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+        repeat {
+            if lock.withLock({ closing }) { return }
+            let ready = poll(&listener, 1, 100)
+            if ready > 0 { break }
+            if ready < 0 && errno != EINTR { return }
+        } while true
         let client = accept(listenFD, nil, nil)
         guard client >= 0 else { return }
         let server = socket(AF_INET, SOCK_STREAM, 0)
@@ -428,9 +533,21 @@ final class PacedRelay: @unchecked Sendable {
         }
         var one: Int32 = 1
         setsockopt(server, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
-        lock.withLock { fds = [client, server] }
-        guard connected else { return }
-        Thread.detachNewThread { [self] in pump(from: server, to: client, paced: false) }
+        let registered = lock.withLock {
+            guard connected, !closing else { return false }
+            fds = [client, server]
+            return true
+        }
+        guard registered else {
+            Darwin.close(client)
+            Darwin.close(server)
+            return
+        }
+        workers.enter()
+        Thread.detachNewThread { [self] in
+            defer { workers.leave() }
+            pump(from: server, to: client, paced: false)
+        }
         pump(from: client, to: server, paced: true)
     }
 

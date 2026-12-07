@@ -1,0 +1,33 @@
+{
+  "droppedVideoFrames" : 0,
+  "encoder" : "h264_videotoolbox",
+  "firstWindowMedianMs" : 153.070042,
+  "lastWindowMedianMs" : 270.197125,
+  "latencyMode" : "ultra_low",
+  "markersSent" : 433,
+  "maxMediaAheadMs" : 594.012374997139,
+  "maxMediaPerSecondMs" : 1518,
+  "maxMs" : 753.563292,
+  "medianMs" : 135.18125,
+  "p95Ms" : 454.572459,
+  "preset" : "1080p30",
+  "profile" : "congested",
+  "receivedKbps" : 3889.2472888888888,
+  "samples" : 423,
+  "seconds" : 45,
+  "videoKbpsSteps" : [
+    6000,
+    4200,
+    2940,
+    3381,
+    3889,
+    4473
+  ],
+  "windows" : [
+    "0-10s n=88 median=153ms max=210ms",
+    "10-20s n=97 median=139ms max=753ms",
+    "20-30s n=96 median=123ms max=182ms",
+    "30-40s n=95 median=113ms max=143ms",
+    "40-50s n=47 median=270ms max=419ms"
+  ]
+}
