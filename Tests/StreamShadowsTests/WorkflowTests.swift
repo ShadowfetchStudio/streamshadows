@@ -5,6 +5,10 @@ import Combine
 
 private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
     private let lock = NSLock()
+    let writeStatus: OSStatus
+
+    init(writeStatus: OSStatus = errSecSuccess) { self.writeStatus = writeStatus }
+
     private var keys: [StreamingPlatform: String] = [:]
 
     func loadStreamKey(for platform: StreamingPlatform) -> String {
@@ -12,6 +16,7 @@ private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
     }
 
     func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus {
+        guard writeStatus == errSecSuccess else { return writeStatus }
         lock.withLock { keys[platform] = key }
         return errSecSuccess
     }
@@ -25,6 +30,69 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(StreamViewModel.availableDevice(devices, preferred: "wireless", systemDefault: "usb"), "wireless")
         XCTAssertEqual(StreamViewModel.availableDevice(devices, preferred: "unplugged", systemDefault: "usb"), "usb")
         XCTAssertNil(StreamViewModel.availableDevice([], preferred: "usb", systemDefault: nil))
+    }
+
+    @MainActor
+    func testFaderDragOnlyPersistsTheChangedGain() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let start = ContinuousClock.now
+        for tick in 0..<600 {
+            vm.masterVolume = Float(tick % 150) / 100
+        }
+        print("FADER 600 updates in \(start.duration(to: .now))")
+        XCTAssertEqual(defaults.float(forKey: "masterVolume"), 1.49, accuracy: 0.0001)
+        XCTAssertNil(defaults.object(forKey: "dest_url_youtube"))
+        XCTAssertNil(defaults.object(forKey: "micAudioVolume"))
+    }
+
+    @MainActor
+    func testLegacyPrivateServerMigrationAndRemoval() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = "rtmps://fixture:example@localhost/live?token=sample%2Ftoken"
+        defaults.set(server, forKey: "dest_url_custom")
+        let keys = TestKeys()
+        let locked = TestKeys(writeStatus: errSecInteractionNotAllowed)
+        let failedMigration = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: locked)
+        XCTAssertEqual(defaults.string(forKey: "dest_url_custom"), server, "Retain legacy data until the protected write succeeds")
+        XCTAssertNotNil(failedMigration.statusBanner)
+
+        let servers = TestKeys()
+        let vm = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+        XCTAssertEqual(servers.loadStreamKey(for: .custom), server)
+        XCTAssertFalse(defaults.string(forKey: "dest_url_custom")?.contains("token") == true)
+        let reopened = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+        let dest = try XCTUnwrap(reopened.destinations.first { $0.platform == .custom })
+        XCTAssertEqual(dest.ingestURL, server)
+        let message = RTMPStreamer.redactSecrets(in: "example sample/token sample%2Ftoken", secrets: dest.urlSecretsToRedact)
+        XCTAssertFalse(message.contains("example"))
+        XCTAssertFalse(message.contains("sample"))
+        var draft = dest
+        draft.ingestURL = "rtmps://fixture:partial-password"
+        vm.updateDestination(draft)
+        vm.flushPendingDestinationSaves()
+        XCTAssertEqual(servers.loadStreamKey(for: .custom), draft.ingestURL)
+        XCTAssertFalse(defaults.string(forKey: "dest_url_custom")?.contains("partial") == true)
+        vm.removeDestination(.custom)
+        XCTAssertEqual(servers.loadStreamKey(for: .custom), "")
+        XCTAssertNil(defaults.object(forKey: "dest_url_custom"))
+    }
+
+    @MainActor
+    func testFailedDestinationRemovalKeepsDisabledCardForRetry() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "dest_enabled_youtube")
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(writeStatus: errSecInteractionNotAllowed))
+        vm.removeDestination(.youtube)
+        XCTAssertTrue(vm.visiblePlatforms.contains(.youtube))
+        XCTAssertFalse(defaults.bool(forKey: "dest_enabled_youtube"))
+        XCTAssertNotNil(vm.statusBanner)
     }
 
     @MainActor

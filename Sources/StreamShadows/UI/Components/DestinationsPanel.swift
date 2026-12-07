@@ -5,6 +5,7 @@ import AppKit
 struct DestinationsPanel: View {
     @ObservedObject var viewModel: StreamViewModel
     @Binding var revealedKeys: Set<StreamingPlatform>
+    @State private var expanded: Set<StreamingPlatform> = []
     @State private var pendingRemoval: StreamingPlatform?
 
     private var isLocked: Bool { viewModel.streamState.isActive }
@@ -18,7 +19,7 @@ struct DestinationsPanel: View {
             if visible.isEmpty {
                 emptyState
             } else {
-                ForEach(visible) { dest in destinationCard(for: dest) }
+                ForEach(visible) { dest in destinationCard(for: dest).id(dest.platform) }
                 if !viewModel.addablePlatforms.isEmpty {
                     addMenu(label: Label("Add another destination", systemImage: "plus.circle"))
                         .menuStyle(.button).buttonStyle(.bordered).controlSize(.regular)
@@ -33,6 +34,7 @@ struct DestinationsPanel: View {
         ) { platform in
             Button("Remove and Delete Key", role: .destructive) {
                 revealedKeys.remove(platform)
+                expanded.remove(platform)
                 viewModel.removeDestination(platform)
             }
             Button("Cancel", role: .cancel) {}
@@ -46,7 +48,7 @@ struct DestinationsPanel: View {
     private func header(enabledCount: Int, total: Int) -> some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(enabledCount == 0 ? "No destinations on" : "Streaming to \(enabledCount) of \(total)")
+                Text(enabledCount == 0 ? "No destinations enabled" : "\(enabledCount) of \(total) enabled")
                     .font(.subheadline.weight(.semibold))
                 Label("Stream keys stay in macOS Keychain", systemImage: "key")
                     .font(.caption2).foregroundStyle(.secondary)
@@ -64,7 +66,10 @@ struct DestinationsPanel: View {
             ForEach(StreamingPlatform.grouped(viewModel.addablePlatforms), id: \.0) { category, platforms in
                 Section(category.title) {
                     ForEach(platforms) { platform in
-                        Button(platform.displayName) { viewModel.addDestination(platform) }
+                        Button(platform.displayName) {
+                            viewModel.addDestination(platform)
+                            expanded.insert(platform)
+                        }
                     }
                 }
             }
@@ -113,11 +118,11 @@ struct DestinationsPanel: View {
 
     // MARK: Destination card
 
-    private func destinationBinding<T>(_ dest: StreamDestinationConfig, _ keyPath: WritableKeyPath<StreamDestinationConfig, T>) -> Binding<T> {
+    func destinationBinding<T>(_ dest: StreamDestinationConfig, _ keyPath: WritableKeyPath<StreamDestinationConfig, T>) -> Binding<T> {
         Binding(
-            get: { dest[keyPath: keyPath] },
+            get: { (viewModel.destinations.first { $0.platform == dest.platform } ?? dest)[keyPath: keyPath] },
             set: { newVal in
-                var updated = dest
+                guard var updated = viewModel.destinations.first(where: { $0.platform == dest.platform }) else { return }
                 updated[keyPath: keyPath] = newVal
                 viewModel.updateDestination(updated)
             }
@@ -134,7 +139,7 @@ struct DestinationsPanel: View {
 
     private func destinationCard(for dest: StreamDestinationConfig) -> some View {
         let platform = dest.platform
-        let isRevealed = revealedKeys.contains(platform)
+        let isExpanded = expanded.contains(platform)
         return GroupBox {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -168,80 +173,48 @@ struct DestinationsPanel: View {
                         }
                         if !platform.requiresAssignedServer && dest.ingestURL != platform.defaultIngestURL {
                             Button("Reset Server to Default") { viewModel.resetIngestURL(for: platform) }
+                                .disabled(isLocked)
                         }
                         Divider()
                         Button("Remove Destination…", role: .destructive) { pendingRemoval = platform }
+                            .disabled(isLocked)
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
                     .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
                     .fixedSize()
-                    .disabled(isLocked)
+                    .disabled(isLocked && platform.dashboardURL == nil)
                     .accessibilityLabel("\(platform.displayName) options")
                     .help("More options")
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    if isExpanded {
+                        revealedKeys.remove(platform)
+                        expanded.remove(platform)
+                    } else {
+                        expanded.insert(platform)
+                    }
+                } label: {
                     HStack {
-                        Text("Server").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Label(dest.isEnabled && !dest.isReadyToStream ? "Set up connection" : "Connection settings",
+                              systemImage: "key")
                         Spacer()
-                        if !platform.requiresAssignedServer && dest.ingestURL != platform.defaultIngestURL {
-                            Button("Reset") { viewModel.resetIngestURL(for: platform) }
-                                .font(.caption2).buttonStyle(.borderless)
-                                .disabled(isLocked)
-                                .accessibilityLabel("Reset \(platform.displayName) server URL")
-                                .help("Restore \(platform.displayName)'s default server")
-                        }
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                     }
-                    TextField(platform.requiresAssignedServer ? "Paste the server URL from \(platform.displayName)" : "rtmps://…",
-                              text: destinationBinding(dest, \.ingestURL))
-                        .textFieldStyle(.roundedBorder).font(.callout.monospaced())
-                        .accessibilityLabel("\(platform.displayName) server URL")
-                        .disabled(isLocked)
-                    if dest.isEnabled && !dest.hasValidIngestURL {
-                        Label(platform.requiresAssignedServer
-                              ? "\(platform.displayName) assigns your server. Paste the rtmp:// or rtmps:// URL it shows."
-                              : "Enter a valid rtmp:// or rtmps:// server URL.",
-                              systemImage: "exclamationmark.circle.fill")
-                            .font(.caption2).foregroundStyle(.red)
-                    } else if dest.isEnabled && !dest.isEncryptedIngestURL {
-                        if platform.defaultIsUnencrypted && dest.ingestURL == platform.defaultIngestURL {
-                            Label("\(platform.displayName) publishes plain RTMP ingest only, so the key is not encrypted in transit.",
-                                  systemImage: "lock.open")
-                                .font(.caption2).foregroundStyle(.secondary)
-                        } else if !platform.requiresAssignedServer && !platform.defaultIsUnencrypted {
-                            Label("Unencrypted RTMP. Click Reset for encrypted RTMPS.", systemImage: "lock.open.fill")
-                                .font(.caption2).foregroundStyle(.orange)
-                        } else {
-                            Label("Unencrypted RTMP. Use an rtmps:// URL if the service offers one.", systemImage: "lock.open.fill")
-                                .font(.caption2).foregroundStyle(.orange)
-                        }
-                    }
+                    .font(.caption.weight(.medium))
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(StudioStyle.accentInk)
+                .accessibilityLabel("\(platform.displayName) connection settings")
+                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Stream key").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        let keyBinding = destinationBinding(dest, \.streamKey)
-                        Group {
-                            if isRevealed { TextField("Paste stream key", text: keyBinding) }
-                            else { SecureField("Paste stream key", text: keyBinding) }
-                        }
-                        .textFieldStyle(.roundedBorder).font(.callout.monospaced()).privacySensitive()
-                        .accessibilityLabel("\(platform.displayName) stream key")
-                        .disabled(isLocked)
-
-                        Button {
-                            if isRevealed { revealedKeys.remove(platform) } else { revealedKeys.insert(platform) }
-                        } label: {
-                            Image(systemName: isRevealed ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("\(isRevealed ? "Hide" : "Show") \(platform.displayName) stream key")
-                        .help(isRevealed ? "Hide key" : "Show key")
-                    }
+                if isExpanded { connectionFields(for: dest) }
+                if !isExpanded && dest.isEnabled && dest.hasValidIngestURL && !dest.isEncryptedIngestURL {
+                    Label("Unencrypted RTMP", systemImage: "lock.open")
+                        .font(.caption).foregroundStyle(StudioStyle.warningInk)
                 }
-
                 if platform == .youtube && dest.isEnabled {
                     let kf = viewModel.publishingProfile.keyframeSeconds
                     Label(
@@ -262,17 +235,93 @@ struct DestinationsPanel: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(platform.setupHint).font(.caption2).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let url = platform.dashboardURL {
-                        Spacer(minLength: 0)
-                        Link(destination: url) { Image(systemName: "arrow.up.right.square") }
-                            .font(.caption)
-                            .help("Open \(platform.displayName) in your browser")
-                            .accessibilityLabel("Open \(platform.displayName) dashboard")
+                if isExpanded {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(platform.setupHint).font(.caption2).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let url = platform.dashboardURL {
+                            Spacer(minLength: 0)
+                            Link(destination: url) { Image(systemName: "arrow.up.right.square") }
+                                .font(.caption)
+                                .help("Open \(platform.displayName) in your browser")
+                                .accessibilityLabel("Open \(platform.displayName) dashboard")
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func connectionFields(for dest: StreamDestinationConfig) -> some View {
+        let platform = dest.platform
+        let isRevealed = !viewModel.isEncodingActive && revealedKeys.contains(platform)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(!platform.requiresAssignedServer && dest.ingestURL == platform.defaultIngestURL ? "Default server" : "Server")
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Spacer()
+                if !platform.requiresAssignedServer && dest.ingestURL != platform.defaultIngestURL {
+                    Button("Reset") { viewModel.resetIngestURL(for: platform) }
+                        .font(.caption2).buttonStyle(.borderless)
+                        .disabled(isLocked)
+                        .accessibilityLabel("Reset \(platform.displayName) server URL")
+                        .help("Restore \(platform.displayName)'s default server")
+                }
+            }
+            let prompt = platform.requiresAssignedServer ? "Paste the server URL from \(platform.displayName)" : "rtmps://…"
+            let server = destinationBinding(dest, \.ingestURL)
+            Group {
+                // Keep the field editor and caret when URL punctuation introduces private components.
+                if isRevealed { TextField(prompt, text: server) }
+                else { SecureField(prompt, text: server) }
+            }
+            .textFieldStyle(.roundedBorder).font(.callout.monospaced()).privacySensitive()
+            .accessibilityLabel("\(platform.displayName) server URL")
+            .disabled(isLocked)
+            if dest.isEnabled && !dest.hasValidIngestURL {
+                Label(platform.requiresAssignedServer
+                      ? "\(platform.displayName) assigns your server. Paste the rtmp:// or rtmps:// URL it shows."
+                      : "Enter a valid rtmp:// or rtmps:// server URL.",
+                      systemImage: "exclamationmark.circle.fill")
+                    .font(.caption2).foregroundStyle(.red)
+            } else if dest.isEnabled && !dest.isEncryptedIngestURL {
+                if platform.defaultIsUnencrypted && dest.ingestURL == platform.defaultIngestURL {
+                    Label("\(platform.displayName) publishes plain RTMP ingest only, so the key is not encrypted in transit.",
+                          systemImage: "lock.open")
+                        .font(.caption2).foregroundStyle(.secondary)
+                } else if !platform.requiresAssignedServer && !platform.defaultIsUnencrypted {
+                    Label("Unencrypted RTMP. Click Reset for encrypted RTMPS.", systemImage: "lock.open.fill")
+                        .font(.caption2).foregroundStyle(.orange)
+                } else {
+                    Label("Unencrypted RTMP. Use an rtmps:// URL if the service offers one.", systemImage: "lock.open.fill")
+                        .font(.caption2).foregroundStyle(.orange)
+                }
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Stream key").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                let keyBinding = destinationBinding(dest, \.streamKey)
+                Group {
+                    if isRevealed { TextField("Paste stream key", text: keyBinding) }
+                    else { SecureField("Paste stream key", text: keyBinding) }
+                }
+                .textFieldStyle(.roundedBorder).font(.callout.monospaced()).privacySensitive()
+                .accessibilityLabel("\(platform.displayName) stream key")
+                .disabled(isLocked)
+
+                Button {
+                    if isRevealed { revealedKeys.remove(platform) } else { revealedKeys.insert(platform) }
+                } label: {
+                    Image(systemName: isRevealed ? "eye.slash" : "eye")
+                }
+                .buttonStyle(.borderless)
+                .disabled(viewModel.isEncodingActive)
+                .accessibilityLabel("\(isRevealed ? "Hide" : "Show") \(platform.displayName) connection credentials")
+                .help(viewModel.isEncodingActive ? "Credentials stay hidden during recording and streaming." :
+                      (isRevealed ? "Hide server URL and stream key" : "Show server URL and stream key"))
             }
         }
     }

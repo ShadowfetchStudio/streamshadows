@@ -32,15 +32,16 @@ public final class StreamViewModel: ObservableObject {
     // MARK: - Source & Layout
     @Published public var sourceMode: StreamSourceMode = .screenOnly {
         didSet {
-            savePreferences()
+            storePreference(sourceMode.rawValue, forKey: "sourceMode")
             updateCompositorConfig()
+            pushAudioMixerSettings()
             Task { await reconfigureCaptureSources() }
         }
     }
 
     @Published public var screenTargetMode: ScreenCaptureTargetMode = .display {
         didSet {
-            savePreferences()
+            storePreference(screenTargetMode.rawValue, forKey: "screenTargetMode")
             Task {
                 if screenTargetMode == .window && hasScreenPermission && isBootstrapped {
                     await refreshScreenSources()
@@ -51,50 +52,50 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
-    @Published public var pipPosition: PiPPosition = .bottomRight { didSet { savePreferences(); updateCompositorConfig() } }
-    @Published public var pipSize: PiPSize = .medium { didSet { savePreferences(); updateCompositorConfig() } }
-    @Published public var pipShape: PiPShape = .rounded { didSet { savePreferences(); updateCompositorConfig() } }
-    @Published public var mirrorCamera: Bool = true { didSet { savePreferences(); updateCompositorConfig() } }
-    @Published public var excludeSelfFromCapture: Bool = true { didSet { savePreferences(); Task { await reconfigureScreenCapture() } } }
+    @Published public var pipPosition: PiPPosition = .bottomRight { didSet { storePreference(pipPosition.rawValue, forKey: "pipPosition"); updateCompositorConfig() } }
+    @Published public var pipSize: PiPSize = .medium { didSet { storePreference(pipSize.rawValue, forKey: "pipSize"); updateCompositorConfig() } }
+    @Published public var pipShape: PiPShape = .rounded { didSet { storePreference(pipShape.rawValue, forKey: "pipShape"); updateCompositorConfig() } }
+    @Published public var mirrorCamera: Bool = true { didSet { storePreference(mirrorCamera, forKey: "mirrorCamera"); updateCompositorConfig() } }
+    @Published public var excludeSelfFromCapture: Bool = true { didSet { storePreference(excludeSelfFromCapture, forKey: "excludeSelfFromCapture"); Task { await reconfigureScreenCapture() } } }
 
     // MARK: - Audio Mixer
-    @Published public var systemAudioEnabled: Bool = true { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var systemAudioEnabled: Bool = true { didSet { storePreference(systemAudioEnabled, forKey: "systemAudioEnabled"); pushAudioMixerSettings() } }
     @Published public var systemAudioMuted: Bool = false { didSet { pushAudioMixerSettings() } }
-    @Published public var systemAudioVolume: Float = 1.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
-    @Published public var micAudioEnabled: Bool = true { didSet { savePreferences(); pushAudioMixerSettings(); reconfigureMicCapture() } }
+    @Published public var systemAudioVolume: Float = 1.0 { didSet { storePreference(systemAudioVolume, forKey: "systemAudioVolume"); pushAudioMixerSettings() } }
+    @Published public var micAudioEnabled: Bool = true { didSet { storePreference(micAudioEnabled, forKey: "micAudioEnabled"); pushAudioMixerSettings(); reconfigureMicCapture() } }
     @Published public var micAudioMuted: Bool = false { didSet { pushAudioMixerSettings() } }
-    @Published public var micAudioVolume: Float = 1.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
-    @Published public var micNoiseGateThreshold: Float = 0.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
-    @Published public var micDelayMs: Int = 0 { didSet { savePreferences(); pushAudioMixerSettings() } }
-    @Published public var audioDuckingAmount: Float = 0.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var micAudioVolume: Float = 1.0 { didSet { storePreference(micAudioVolume, forKey: "micAudioVolume"); pushAudioMixerSettings() } }
+    @Published public var micNoiseGateThreshold: Float = 0.0 { didSet { storePreference(micNoiseGateThreshold, forKey: "micNoiseGateThreshold"); pushAudioMixerSettings() } }
+    @Published public var micDelayMs: Int = 0 { didSet { storePreference(micDelayMs, forKey: "micDelayMs"); pushAudioMixerSettings() } }
+    @Published public var audioDuckingAmount: Float = 0.0 { didSet { storePreference(audioDuckingAmount, forKey: "audioDuckingAmount"); pushAudioMixerSettings() } }
     @Published public var micMonitoringEnabled: Bool = false { didSet { pushAudioMixerSettings() } }
 
     // MARK: - Scene Presets
     @Published public var scenes: [ScenePreset] = ScenePreset.defaults
     @Published public var activeSceneID: String?
     @Published public var masterMuted: Bool = false { didSet { pushAudioMixerSettings() } }
-    @Published public var masterVolume: Float = 1.0 { didSet { savePreferences(); pushAudioMixerSettings() } }
+    @Published public var masterVolume: Float = 1.0 { didSet { storePreference(masterVolume, forKey: "masterVolume"); pushAudioMixerSettings() } }
     let meterDisplay = DisplayValue(AudioLevels())
 
     // MARK: - Destinations & Output
     @Published public var destinations: [StreamDestinationConfig] = []
     /// Destinations shown in the inspector, in the user's order. Hidden services keep no key.
     @Published public private(set) var visiblePlatforms: [StreamingPlatform] = StreamingPlatform.defaultVisible
-    @Published public var qualityPreset: VideoQualityPreset = .p1080_30 { didSet { savePreferences(); updateCompositorConfig(); Task { await reconfigureScreenCapture() } } }
-    @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox { didSet { savePreferences() } }
-    @Published public var latencyMode: StreamLatencyMode = .ultraLow { didSet { savePreferences() } }
+    @Published public var qualityPreset: VideoQualityPreset = .p1080_30 { didSet { storePreference(qualityPreset.rawValue, forKey: "qualityPreset"); updateCompositorConfig(); Task { await reconfigureScreenCapture() } } }
+    @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox { didSet { storePreference(encoderPreference.rawValue, forKey: "encoderPreference") } }
+    @Published public var latencyMode: StreamLatencyMode = .ultraLow { didSet { storePreference(latencyMode.rawValue, forKey: "streamLatencyMode") } }
     @Published public var isFocusPreview: Bool = false
-    @Published public var autoReconnectEnabled: Bool = true { didSet { savePreferences() } }
-    @Published public var customFFmpegPath: String = "" { didSet { savePreferences(); refreshFFmpegDetection() } }
+    @Published public var autoReconnectEnabled: Bool = true { didSet { storePreference(autoReconnectEnabled, forKey: "autoReconnectEnabled") } }
+    @Published public var customFFmpegPath: String = "" { didSet { storePreference(customFFmpegPath, forKey: "customFFmpegPath"); refreshFFmpegDetection() } }
     @Published public var detectedFFmpegPath: String?
 
     // MARK: - Recording Settings & State
-    @Published public var recordingFormat: RecordingFormat = .mp4 { didSet { savePreferences() } }
-    @Published public var highQualityRecording = false { didSet { savePreferences() } }
-    @Published public var recordingDirectoryPath: String = LocalRecorder.defaultRecordingsDirectory().path { didSet { savePreferences() } }
+    @Published public var recordingFormat: RecordingFormat = .mp4 { didSet { storePreference(recordingFormat.rawValue, forKey: "recordingFormat") } }
+    @Published public var highQualityRecording = false { didSet { storePreference(highQualityRecording, forKey: "highQualityRecording") } }
+    @Published public var recordingDirectoryPath: String = LocalRecorder.defaultRecordingsDirectory().path { didSet { storePreference(recordingDirectoryPath, forKey: "recordingDirectoryPath") } }
     /// When enabled (default), clicking Record prompts with a native Save dialog to pick exact location & filename.
-    @Published public var askRecordingLocationOnRecord: Bool = true { didSet { savePreferences() } }
-    @Published public var recordingCountdownEnabled: Bool = false { didSet { savePreferences() } }
+    @Published public var askRecordingLocationOnRecord: Bool = true { didSet { storePreference(askRecordingLocationOnRecord, forKey: "askRecordingLocationOnRecord") } }
+    @Published public var recordingCountdownEnabled: Bool = false { didSet { storePreference(recordingCountdownEnabled, forKey: "recordingCountdownEnabled") } }
     @Published public var recordingState: RecordingState = .idle
     @Published public var recordingElapsedText: String = "00:00:00"
     @Published public var recordingFileSizeText: String = ""
@@ -148,7 +149,9 @@ public final class StreamViewModel: ObservableObject {
     private var pendingKeyWrites: Set<StreamingPlatform> = []
     private var isBootstrapped = false
     private var isPreviewWindowHidden = false
-    private var lastSavedScenes: [ScenePreset]?
+    private static let protectedServerMarker = "keychain:ingest"
+    private let serverKeychain: any StreamKeyStorage
+    private var pendingServers: Set<StreamingPlatform> = []
     private var isRequestingMicPermission = false
     private var hasAutoPromptedMic = false
     private var isRequestingCameraPermission = false
@@ -162,7 +165,9 @@ public final class StreamViewModel: ObservableObject {
         self.init(defaults: .standard, keychain: KeychainStore())
     }
 
-    init(defaults: UserDefaults, keychain: any StreamKeyStorage) {
+    init(defaults: UserDefaults, keychain: any StreamKeyStorage,
+         serverKeychain: any StreamKeyStorage = KeychainStore(service: "com.shadowfetch.streamshadows.ingest")) {
+        self.serverKeychain = serverKeychain
         self.defaults = defaults
         self.keychain = keychain
         loadPreferences()
@@ -855,24 +860,25 @@ public final class StreamViewModel: ObservableObject {
     // MARK: - Destination Management (Debounced Keychain + UserDefaults)
 
     public func updateDestination(_ updated: StreamDestinationConfig) {
-        if let idx = destinations.firstIndex(where: { $0.platform == updated.platform }) {
-            let platform = updated.platform
-            if destinations[idx].streamKey != updated.streamKey { pendingKeyWrites.insert(platform) }
-            let enabledChanged = destinations[idx].isEnabled != updated.isEnabled
-            destinations[idx] = updated
+        guard !streamState.isActive,
+              let idx = destinations.firstIndex(where: { $0.platform == updated.platform }) else { return }
+        let platform = updated.platform
+        let previous = destinations[idx]
+        guard previous != updated else { return }
+        destinations[idx] = updated
+        if previous.isEnabled != updated.isEnabled {
+            defaults.set(updated.isEnabled, forKey: "dest_enabled_\(platform.rawValue)")
+        }
+        if previous.ingestURL != updated.ingestURL { pendingServers.insert(platform) }
+        if previous.streamKey != updated.streamKey { pendingKeyWrites.insert(platform) }
 
-            if enabledChanged {
-                savePreferences()
-            }
-
-            destinationSaveTasks[platform]?.cancel()
-            destinationSaveTasks[platform] = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled, let self else { return }
-                self.savePreferences()
-                self.savePendingKey(for: platform)
-                self.destinationSaveTasks.removeValue(forKey: platform)
-            }
+        destinationSaveTasks[platform]?.cancel()
+        destinationSaveTasks[platform] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            self.savePendingKey(for: platform)
+            self.savePendingServer(for: platform)
+            self.destinationSaveTasks.removeValue(forKey: platform)
         }
     }
 
@@ -880,7 +886,7 @@ public final class StreamViewModel: ObservableObject {
     public func addDestination(_ platform: StreamingPlatform) {
         guard !streamState.isActive, !visiblePlatforms.contains(platform) else { return }
         visiblePlatforms.append(platform)
-        savePreferences()
+        defaults.set(visiblePlatforms.map(\.rawValue), forKey: "visibleDestinations")
     }
 
     /// Hide a destination, turn it off and delete its stream key from Keychain.
@@ -889,20 +895,53 @@ public final class StreamViewModel: ObservableObject {
               let idx = destinations.firstIndex(where: { $0.platform == platform }) else { return }
         destinationSaveTasks[platform]?.cancel()
         destinationSaveTasks.removeValue(forKey: platform)
+        // Keep the card available for retry if the Keychain is locked.
+        destinations[idx].isEnabled = false
+        defaults.set(false, forKey: "dest_enabled_\(platform.rawValue)")
+        let status = keychain.saveStreamKey("", for: platform)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            statusBanner = "Could not remove the \(platform.displayName) stream key. Unlock Keychain and try again."
+            return
+        }
+        pendingKeyWrites.remove(platform)
+        destinations[idx].streamKey = ""
+        if defaults.string(forKey: "dest_url_\(platform.rawValue)") == Self.protectedServerMarker {
+            let status = serverKeychain.saveStreamKey("", for: platform)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                statusBanner = "Could not remove the \(platform.displayName) server from Keychain. Unlock Keychain and try again."
+                return
+            }
+        }
+        pendingServers.remove(platform)
         destinations[idx] = StreamDestinationConfig(platform: platform)
         visiblePlatforms.removeAll { $0 == platform }
         failedDestinations.remove(platform)
-        pendingKeyWrites.insert(platform)
-        savePendingKey(for: platform)
-        savePreferences()
+        defaults.removeObject(forKey: "dest_url_\(platform.rawValue)")
+        defaults.removeObject(forKey: "dest_enabled_\(platform.rawValue)")
+        defaults.set(visiblePlatforms.map(\.rawValue), forKey: "visibleDestinations")
         appendLog("Removed \(platform.displayName) from Destinations.")
     }
 
     public func resetIngestURL(for platform: StreamingPlatform) {
-        if let idx = destinations.firstIndex(where: { $0.platform == platform }) {
-            destinations[idx].ingestURL = platform.defaultIngestURL
-            savePreferences()
+        guard var destination = destinations.first(where: { $0.platform == platform }) else { return }
+        destination.ingestURL = platform.defaultIngestURL
+        updateDestination(destination)
+    }
+
+    private func savePendingServer(for platform: StreamingPlatform) {
+        guard pendingServers.contains(platform),
+              let destination = destinations.first(where: { $0.platform == platform }) else { return }
+        let key = "dest_url_\(platform.rawValue)"
+        let protect = destination.needsProtectedServerStorage
+        if protect || defaults.string(forKey: key) == Self.protectedServerMarker {
+            let status = serverKeychain.saveStreamKey(protect ? destination.ingestURL : "", for: platform)
+            guard status == errSecSuccess || (!protect && status == errSecItemNotFound) else {
+                statusBanner = "Could not update the \(platform.displayName) server in Keychain. Unlock Keychain and try again."
+                return
+            }
         }
+        defaults.set(protect ? Self.protectedServerMarker : destination.ingestURL, forKey: key)
+        pendingServers.remove(platform)
     }
 
     private func savePendingKey(for platform: StreamingPlatform) {
@@ -920,11 +959,10 @@ public final class StreamViewModel: ObservableObject {
     }
 
     func flushPendingDestinationSaves() {
-        guard !destinationSaveTasks.isEmpty || !pendingKeyWrites.isEmpty else { return }
         for task in destinationSaveTasks.values { task.cancel() }
         destinationSaveTasks.removeAll()
         for platform in Array(pendingKeyWrites) { savePendingKey(for: platform) }
-        savePreferences()
+        for platform in Array(pendingServers) { savePendingServer(for: platform) }
     }
 
     // MARK: - Streaming Control (with Auto-Reconnect)
@@ -1062,23 +1100,28 @@ public final class StreamViewModel: ObservableObject {
             return
         }
 
-        let chosenURL: URL
+        let destination: RecordingDestination
         if askRecordingLocationOnRecord {
             guard let picked = promptForRecordingSaveLocation() else {
                 // User cancelled Save dialog
                 return
             }
-            chosenURL = picked
+            do {
+                destination = try RecordingDestination.selected(picked, format: recordingFormat)
+            } catch {
+                recordingState = .error(error.localizedDescription)
+                return
+            }
             recordingDirectoryPath = picked.deletingLastPathComponent().path
         } else {
             let folderURL = URL(fileURLWithPath: recordingDirectoryPath, isDirectory: true)
-            chosenURL = LocalRecorder.makeRecordingURL(in: folderURL, format: recordingFormat)
+            destination = .automatic(in: folderURL, format: recordingFormat)
         }
 
         if recordingCountdownEnabled {
-            beginRecordingCountdown(to: chosenURL)
+            beginRecordingCountdown(to: destination)
         } else {
-            beginRecordingImmediately(to: chosenURL)
+            beginRecordingImmediately(to: destination)
         }
     }
 
@@ -1102,21 +1145,21 @@ public final class StreamViewModel: ObservableObject {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    private func beginRecordingCountdown(to fileURL: URL) {
+    private func beginRecordingCountdown(to destination: RecordingDestination) {
         countdownTask?.cancel()
-        recordingState = .countdown(remaining: 3, fileURL: fileURL)
+        recordingState = .countdown(remaining: 3, fileURL: destination.url)
         countdownTask = Task { [weak self] in
             for remaining in stride(from: 3, through: 1, by: -1) {
                 guard !Task.isCancelled, let self else { return }
-                self.recordingState = .countdown(remaining: remaining, fileURL: fileURL)
+                self.recordingState = .countdown(remaining: remaining, fileURL: destination.url)
                 try? await Task.sleep(for: .seconds(1))
             }
             guard !Task.isCancelled, let self else { return }
-            self.beginRecordingImmediately(to: fileURL)
+            self.beginRecordingImmediately(to: destination)
         }
     }
 
-    private func beginRecordingImmediately(to fileURL: URL) {
+    private func beginRecordingImmediately(to destination: RecordingDestination) {
         if let issue = captureSetupIssue {
             recordingState = .error(issue)
             return
@@ -1127,7 +1170,7 @@ public final class StreamViewModel: ObservableObject {
 
         do {
             let savedURL = try recorder.start(
-                outputURL: fileURL,
+                destination: destination,
                 format: recordingFormat,
                 preset: qualityPreset,
                 encoder: encoderPreference,
@@ -1286,7 +1329,7 @@ public final class StreamViewModel: ObservableObject {
         scenes[idx].systemAudioMuted = systemAudioMuted
         scenes[idx].micAudioMuted = micAudioMuted
         activeSceneID = sceneID
-        savePreferences()
+        if let data = try? JSONEncoder().encode(scenes) { defaults.set(data, forKey: "scenePresets") }
         statusBanner = "Saved current layout to “\(scenes[idx].name)”."
     }
 
@@ -1372,8 +1415,8 @@ public final class StreamViewModel: ObservableObject {
             recorder?.writeVideoFrame(frameBuffer)
         }
 
-        audioMixer.onMixedPCMFrame = { [weak streamer, weak recorder] pcmData in
-            streamer?.writeAudioFrame(pcmData)
+        audioMixer.onTimestampedPCMFrame = { [weak streamer, weak recorder] pcmData, captureTimeNs in
+            streamer?.writeAudioFrame(pcmData, captureTimeNs: captureTimeNs)
             recorder?.writeAudioFrame(pcmData)
         }
         let meters = PendingDisplayUpdate<AudioLevels>()
@@ -1530,12 +1573,12 @@ public final class StreamViewModel: ObservableObject {
                 guard !self.readingRecordingFileSize, let url = self.recorder.inProgressURL else { return }
                 self.readingRecordingFileSize = true
                 let size = await Task.detached(priority: .utility) {
-                    try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                    try? LocalRecorder.recordingFileSize(at: url)
                 }.value
                 self.readingRecordingFileSize = false
                 if let size, self.recorder.inProgressURL == url,
                    self.recordingState.isRecording || self.recordingState.isPaused {
-                    self.recordingFileSizeText = LocalRecorder.formatByteCount(Int64(size))
+                    self.recordingFileSizeText = LocalRecorder.formatByteCount(size)
                 }
             }
         }
@@ -1555,7 +1598,7 @@ public final class StreamViewModel: ObservableObject {
             if !key.isEmpty { list.append(key) }
             return list
         }
-        let sanitized = RTMPStreamer.redactSecrets(in: message, secrets: secrets)
+        let sanitized = RTMPStreamer.redactSecrets(in: message, secrets: Set(secrets).sorted { $0.count > $1.count })
         let timestamp = Self.timeFormatter.string(from: Date())
         logs.append("[\(timestamp)] \(sanitized)")
         if logs.count > 250 {
@@ -1621,12 +1664,24 @@ public final class StreamViewModel: ObservableObject {
 
         let keys = keychain.loadStreamKeys(for: StreamingPlatform.allCases)
         destinations = StreamingPlatform.allCases.map { platform in
-            StreamDestinationConfig(
+            let storedURL = defaults.string(forKey: "dest_url_\(platform.rawValue)")
+            let serverURL = storedURL == Self.protectedServerMarker ? serverKeychain.loadStreamKey(for: platform) : storedURL
+            if storedURL == Self.protectedServerMarker, serverURL?.isEmpty != false {
+                statusBanner = "Could not read the \(platform.displayName) server. Unlock Keychain and reopen StreamShadows."
+            }
+            return StreamDestinationConfig(
                 platform: platform,
                 isEnabled: defaults.bool(forKey: "dest_enabled_\(platform.rawValue)"),
-                ingestURL: defaults.string(forKey: "dest_url_\(platform.rawValue)") ?? platform.defaultIngestURL,
+                ingestURL: serverURL,
                 streamKey: keys[platform] ?? ""
             )
+        }
+        for destination in destinations where destination.needsProtectedServerStorage {
+            let platform = destination.platform
+            if defaults.string(forKey: "dest_url_\(platform.rawValue)") != Self.protectedServerMarker {
+                pendingServers.insert(platform)
+                savePendingServer(for: platform)
+            }
         }
         visiblePlatforms = Self.restoredVisiblePlatforms(
             stored: defaults.stringArray(forKey: "visibleDestinations"), destinations: destinations)
@@ -1642,48 +1697,9 @@ public final class StreamViewModel: ObservableObject {
         return visible.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
-    private func savePreferences() {
+    private func storePreference(_ value: Any, forKey key: String) {
         guard !restoringPreferences else { return }
-        defaults.set(sourceMode.rawValue, forKey: "sourceMode")
-        defaults.set(screenTargetMode.rawValue, forKey: "screenTargetMode")
-        defaults.set(pipPosition.rawValue, forKey: "pipPosition")
-        defaults.set(pipSize.rawValue, forKey: "pipSize")
-        defaults.set(pipShape.rawValue, forKey: "pipShape")
-        defaults.set(mirrorCamera, forKey: "mirrorCamera")
-        defaults.set(excludeSelfFromCapture, forKey: "excludeSelfFromCapture")
-        defaults.set(systemAudioEnabled, forKey: "systemAudioEnabled")
-        defaults.set(systemAudioVolume, forKey: "systemAudioVolume")
-        defaults.set(micAudioEnabled, forKey: "micAudioEnabled")
-        defaults.set(micAudioVolume, forKey: "micAudioVolume")
-        defaults.set(micNoiseGateThreshold, forKey: "micNoiseGateThreshold")
-        defaults.set(micDelayMs, forKey: "micDelayMs")
-        defaults.set(audioDuckingAmount, forKey: "audioDuckingAmount")
-        defaults.set(masterVolume, forKey: "masterVolume")
-        if lastSavedScenes != scenes, let sceneData = try? JSONEncoder().encode(scenes) {
-            defaults.set(sceneData, forKey: "scenePresets")
-            lastSavedScenes = scenes
-        }
-        defaults.set(qualityPreset.rawValue, forKey: "qualityPreset")
-        defaults.set(encoderPreference.rawValue, forKey: "encoderPreference")
-        defaults.set(latencyMode.rawValue, forKey: "streamLatencyMode")
-        defaults.set(autoReconnectEnabled, forKey: "autoReconnectEnabled")
-        defaults.set(customFFmpegPath, forKey: "customFFmpegPath")
-        defaults.set(highQualityRecording, forKey: "highQualityRecording")
-        defaults.set(recordingFormat.rawValue, forKey: "recordingFormat")
-        defaults.set(recordingDirectoryPath, forKey: "recordingDirectoryPath")
-        defaults.set(askRecordingLocationOnRecord, forKey: "askRecordingLocationOnRecord")
-        defaults.set(recordingCountdownEnabled, forKey: "recordingCountdownEnabled")
-
-        defaults.set(visiblePlatforms.map(\.rawValue), forKey: "visibleDestinations")
-        for dest in destinations {
-            if visiblePlatforms.contains(dest.platform) {
-                defaults.set(dest.isEnabled, forKey: "dest_enabled_\(dest.platform.rawValue)")
-                defaults.set(dest.ingestURL, forKey: "dest_url_\(dest.platform.rawValue)")
-            } else {
-                defaults.removeObject(forKey: "dest_enabled_\(dest.platform.rawValue)")
-                defaults.removeObject(forKey: "dest_url_\(dest.platform.rawValue)")
-            }
-        }
+        defaults.set(value, forKey: key)
     }
 }
 

@@ -1,0 +1,26 @@
+{
+  "droppedVideoFrames" : 1,
+  "encoder" : "h264_videotoolbox",
+  "firstWindowMedianMs" : 188.298333,
+  "lastWindowMedianMs" : 154.534291,
+  "latencyMode" : "ultra_low",
+  "markersSent" : 288,
+  "maxMediaAheadMs" : 52.4947499781847,
+  "maxMediaPerSecondMs" : 1023,
+  "maxMs" : 247.967208,
+  "medianMs" : 158.315791,
+  "p95Ms" : 213.622083,
+  "preset" : "720p30",
+  "profile" : "slowPeer",
+  "receivedKbps" : 2989.4248000000002,
+  "samples" : 278,
+  "seconds" : 30,
+  "videoKbpsSteps" : [
+    3000
+  ],
+  "windows" : [
+    "0-10s n=87 median=188ms max=247ms",
+    "10-20s n=96 median=154ms max=174ms",
+    "20-30s n=95 median=154ms max=172ms"
+  ]
+}

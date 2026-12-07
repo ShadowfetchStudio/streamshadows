@@ -15,9 +15,15 @@ final class PublisherIntegrationTests: XCTestCase {
         var has_b_frames: Int?
     }
 
+    private struct MediaPacket: Decodable {
+        let pts_time: String
+        let duration_time: String?
+    }
+
     private struct Probe: Decodable {
         var streams: [MediaTrack]
         var format: [String: String]
+        var packets: [MediaPacket]?
     }
 
     private func executable(_ name: String) throws -> String {
@@ -44,12 +50,13 @@ final class PublisherIntegrationTests: XCTestCase {
         return try XCTUnwrap(success ? UInt16(bigEndian: address.sin_port) : nil)
     }
 
-    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false) throws {
+    private func probeMedia(_ url: URL, live: Bool) throws -> (tracks: [MediaTrack], seconds: Double) {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
+        var entries = "stream=codec_name,width,height,sample_rate,channels,nb_read_frames,has_b_frames:format=duration"
+        if live { entries += ":packet=pts_time,duration_time" }
         probe.arguments = ["-v","error","-count_frames","-show_entries",
-                           "stream=codec_name,width,height,sample_rate,channels,nb_read_frames,has_b_frames:format=duration",
-                           "-of","json",url.path]
+                           entries,"-of","json",url.path]
         let pipe = Pipe()
         probe.standardOutput = pipe
         try probe.run()
@@ -57,18 +64,40 @@ final class PublisherIntegrationTests: XCTestCase {
         probe.waitUntilExit()
         XCTAssertEqual(probe.terminationStatus, 0, url.lastPathComponent)
         let result = try JSONDecoder().decode(Probe.self, from: data)
-        let video = try XCTUnwrap(result.streams.first { $0.codec_name == "h264" })
-        let audio = try XCTUnwrap(result.streams.first { $0.codec_name == "aac" })
+        guard live else { return (result.streams, try XCTUnwrap(Double(result.format["duration"] ?? ""))) }
+
+        // A live FLV can end with an older AVC end tag and retain the broadcast's original
+        // timestamps after reconnect. Measure only the interval actually delivered to this peer.
+        let packets = try XCTUnwrap(result.packets)
+        let first = try XCTUnwrap(packets.lazy.compactMap { Double($0.pts_time) }.min())
+        let last = try XCTUnwrap(packets.lazy.compactMap { packet -> Double? in
+            guard let start = Double(packet.pts_time) else { return nil }
+            return start + (packet.duration_time.flatMap(Double.init) ?? 0)
+        }.max())
+        return (result.streams, last - first)
+    }
+
+    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false,
+                         continuousAudio: Bool = false, submittedSamples: Int? = nil) throws {
+        let (tracks, seconds) = try probeMedia(url, live: live)
+        let video = try XCTUnwrap(tracks.first { $0.codec_name == "h264" }, "Missing H.264 track in \(url.lastPathComponent)")
+        let audio = try XCTUnwrap(tracks.first { $0.codec_name == "aac" }, "Missing AAC track in \(url.lastPathComponent)")
         XCTAssertEqual(video.width, preset.width)
         XCTAssertEqual(video.height, preset.height)
         XCTAssertEqual(audio.sample_rate, "48000")
         XCTAssertEqual(audio.channels, 2)
         if live { XCTAssertEqual(video.has_b_frames, 0) }
-        let seconds = try XCTUnwrap(Double(result.format["duration"] ?? ""))
         let frames = try XCTUnwrap(Int(video.nb_read_frames ?? ""))
         let audioFrames = try XCTUnwrap(Int(audio.nb_read_frames ?? ""))
         let videoSeconds = Double(frames) / Double(fps)
         let audioSeconds = Double(audioFrames * 1024) / 48000
+        if let submittedSamples {
+            XCTAssertEqual(audioSeconds, Double(submittedSamples) / 48_000, accuracy: 0.25,
+                           "Decoded AAC coverage differs from PCM submitted to the publisher")
+        }
+        if continuousAudio {
+            XCTAssertEqual(audioSeconds, seconds, accuracy: 0.25, "Missing decoded audio during sparse video")
+        }
         if recovered {
             XCTAssertGreaterThan(seconds, 2, "Expected more than two seconds of media after reconnect")
             // The starved hosted runner can fall to 3-5 fps; there, require only that video resumed.
@@ -96,6 +125,26 @@ final class PublisherIntegrationTests: XCTestCase {
         print("MEDIA bytes=\(bytes) \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
     }
 
+    private func listen(_ dest: StreamDestinationConfig, to url: URL, ffmpeg: String) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: ffmpeg)
+        // Capture the RTMP-delivered FLV intact. Selecting tracks from a short probe can discard
+        // a video track whose first picture arrives after the initial audio packets.
+        process.arguments = ["-nostdin", "-loglevel", "error", "-rw_timeout", "3000000", "-listen", "1",
+                             "-f", "data", "-raw_packet_size", "1024", "-i", try XCTUnwrap(dest.fullRTMPURL),
+                             "-map", "0:0", "-c", "copy", "-f", "data", "-flush_packets", "1", url.path]
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        return process
+    }
+
+    private func finishReceiver(_ process: Process, at url: URL) throws {
+        let deadline = Date().addingTimeInterval(8)
+        while process.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertFalse(process.isRunning, "Receiver did not observe disconnect: \(url.lastPathComponent)")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "No media received at \(url.lastPathComponent)")
+    }
+
     func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
                      format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
                      disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false) throws {
@@ -107,22 +156,13 @@ final class PublisherIntegrationTests: XCTestCase {
         var receivers: [(Process, URL)] = []
         defer { for (process, _) in receivers where process.isRunning { kill(process.processIdentifier, SIGKILL) } }
         var destinations: [StreamDestinationConfig] = []
-        func listen(_ dest: StreamDestinationConfig, to url: URL) throws -> Process {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: ffmpeg)
-            process.arguments = ["-nostdin","-loglevel","error","-rw_timeout","3000000","-listen","1","-probesize","32768","-analyzeduration","1",
-                                 "-i",try XCTUnwrap(dest.fullRTMPURL),"-c","copy","-flush_packets","1",url.path]
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            return process
-        }
         for platform in platforms {
             let base = "rtmp://127.0.0.1:\(try port())/live"
             let dest = StreamDestinationConfig(platform: platform, isEnabled: true, ingestURL: base, streamKey: "local-test")
             destinations.append(dest)
             if platform == offline { continue }
             let url = folder.appendingPathComponent("\(platform.rawValue).flv")
-            let process = try listen(dest, to: url)
+            let process = try listen(dest, to: url, ffmpeg: ffmpeg)
             receivers.append((process, url))
         }
         Thread.sleep(forTimeInterval: 0.3)
@@ -149,15 +189,6 @@ final class PublisherIntegrationTests: XCTestCase {
             streamDone.fulfill()
         }
         let poolStart = Date()
-        compositor.onEncodedVideoFrame = { buffer in
-            buffer.retain()
-            streamer.writeVideoFrame(buffer)
-            recorder.writeVideoFrame(buffer)
-        }
-        mixer.onMixedPCMFrame = { data in
-            recorder.writeAudioFrame(data)
-            streamer.writeAudioFrame(data)
-        }
         var config = CompositorConfig()
         config.width = preset.width
         config.height = preset.height
@@ -193,6 +224,15 @@ final class PublisherIntegrationTests: XCTestCase {
         } else {
             streamDone.fulfill()
         }
+        compositor.onEncodedVideoFrame = { buffer in
+            buffer.retain()
+            streamer.writeVideoFrame(buffer)
+            recorder.writeVideoFrame(buffer)
+        }
+        mixer.onTimestampedPCMFrame = { data, captureTimeNs in
+            recorder.writeAudioFrame(data)
+            streamer.writeAudioFrame(data, captureTimeNs: captureTimeNs)
+        }
         compositor.start()
         mixer.start()
         let start = Date()
@@ -210,7 +250,7 @@ final class PublisherIntegrationTests: XCTestCase {
                Date().timeIntervalSince(start) >= (offline == nil ? 3 : 1),
                let dest = destinations.first(where: { $0.platform == (offline ?? disconnect) }) {
                 let url = folder.appendingPathComponent("recovered.flv")
-                let process = try listen(dest, to: url)
+                let process = try listen(dest, to: url, ffmpeg: ffmpeg)
                 receivers.append((process, url))
                 replacementURL = url
             }
@@ -246,16 +286,9 @@ final class PublisherIntegrationTests: XCTestCase {
         try inspect(expectedRecording, preset: preset, fps: preset.fps, duration: seconds + 0.4, live: false)
         for (receiver, url) in receivers {
             if url.deletingPathExtension().lastPathComponent == disconnect?.rawValue { continue }
-            let deadline = Date().addingTimeInterval(8)
-            while receiver.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-            XCTAssertFalse(receiver.isRunning, "Receiver did not observe disconnect: \(url.lastPathComponent)")
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                XCTFail("No media received at \(url.lastPathComponent)")
-                continue
-            }
+            try finishReceiver(receiver, at: url)
             let expectedFPS = PublishingProfile(preset: preset, platforms: platforms, latencyMode: .ultraLow).fps
-            try inspect(url, preset: preset, fps: expectedFPS,
-                        duration: seconds + 1.05, live: true, recovered: url == replacementURL)
+            try inspect(url, preset: preset, fps: expectedFPS, duration: seconds + 1.05, live: true, recovered: url == replacementURL)
         }
         if !receivers.isEmpty {
             let latency = try XCTUnwrap(firstPacket)
@@ -464,6 +497,172 @@ final class PublisherIntegrationTests: XCTestCase {
         }
     }
 
+    func testSoftwarePublisherDropsExpiredPCMAndKeepsRestartIsolated() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-publisher-restart-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func reader(named name: String, body: String) throws -> URL {
+            let script = folder.appendingPathComponent(name)
+            try Data(("#!/bin/sh\ncd \"$(/usr/bin/dirname \"$0\")\" || exit 1\n" + body).utf8).write(to: script)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            return script
+        }
+        // The reader waits for two explicit releases. The second one occurs partway
+        // through a known video frame, with the sole writer blocked behind that frame.
+        let gate = folder.appendingPathComponent("advance")
+        guard mkfifo(gate.path, 0o600) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let gateFD = open(gate.path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+        guard gateFD >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(gateFD) }
+        func advanceReader() {
+            var newline: UInt8 = 10
+            XCTAssertEqual(Darwin.write(gateFD, &newline, 1), 1)
+        }
+        let paused = try reader(named: "paused", body: """
+            IFS= read -r step < advance || exit 1
+            /bin/dd bs=8192 count=1 > first.mkv 2>/dev/null
+            /bin/dd bs=4096 count=400 >> first.mkv 2>/dev/null
+            : > blocked
+            IFS= read -r step < advance || exit 1
+            exec /bin/cat >> first.mkv
+            """)
+        let restarted = try reader(named: "restarted", body: "exec /bin/cat > second.mkv")
+        let publisher = RTMPStreamer()
+        let pool = FrameBufferPool()
+        let target = StreamDestinationConfig(platform: .youtube, isEnabled: true, ingestURL: "rtmp://127.0.0.1/live", streamKey: "fixture")
+        func start(_ script: URL) throws {
+            try publisher.start(destinations: [target], preset: .p720_30, encoder: .softwareX264, customFFmpegPath: script.path)
+        }
+        func sendVideo() {
+            let frame = pool.acquire(byteCount: 1280 * 720 * 4)
+            memset(frame.pointer, 64, frame.byteCount)
+            publisher.writeVideoFrame(frame)
+        }
+        func pcm(_ marker: Int16) -> Data {
+            [Int16](repeating: marker, count: 1920).withUnsafeBytes { Data($0) }
+        }
+        func sendSlots(_ marker: Int16, chunks: Int, endingAt end: UInt64) {
+            let block = pcm(marker)
+            for slot in (0..<chunks).reversed() {
+                publisher.writeAudioFrame(block, captureTimeNs: end - UInt64(slot) * 20_000_000)
+            }
+        }
+        func waitForMarker(_ marker: Int16, in filename: String) throws {
+            let file = folder.appendingPathComponent(filename)
+            let tail = pcm(marker).prefix(32)
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                if let reader = FileHandle(forReadingAtPath: file.path) {
+                    defer { try? reader.close() }
+                    let end = try reader.seekToEnd()
+                    if end >= UInt64(tail.count) {
+                        try reader.seek(toOffset: end - UInt64(tail.count))
+                        if try reader.read(upToCount: tail.count) == tail { return }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            XCTFail("Reader did not acknowledge PCM marker \(marker) in \(filename)")
+        }
+        func audioMarkers(in file: String) throws -> [Int16: Int] {
+            let decoder = Process(), pipe = Pipe()
+            decoder.executableURL = URL(fileURLWithPath: try executable("ffmpeg"))
+            decoder.arguments = ["-v", "error", "-i", folder.appendingPathComponent(file).path,
+                                 "-map", "0:a:0", "-c:a", "copy", "-f", "s16le", "pipe:1"]
+            decoder.standardOutput = pipe
+            try decoder.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            decoder.waitUntilExit()
+            XCTAssertEqual(decoder.terminationStatus, 0)
+            return data.withUnsafeBytes { bytes in
+                stride(from: 0, to: bytes.count, by: 2).reduce(into: [:]) { counts, offset in
+                    counts[bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self), default: 0] += 1
+                }
+            }
+        }
+        let firstExited = DispatchSemaphore(value: 0), finishCallback = DispatchSemaphore(value: 0)
+        publisher.onTerminated = { _, _ in
+            firstExited.signal()
+            finishCallback.wait()
+        }
+        defer { finishCallback.signal(); publisher.stopAndWait() }
+        try start(paused)
+        sendVideo()
+        // Six genuine capture slots following the first picture, delivered together
+        // before the child can consume the header.
+        Thread.sleep(forTimeInterval: 0.12)
+        sendSlots(555, chunks: 6, endingAt: DispatchTime.now().uptimeNanoseconds)
+        advanceReader()
+        try waitForMarker(555, in: "first.mkv")
+        sendVideo()
+        let blocked = folder.appendingPathComponent("blocked")
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while !FileManager.default.fileExists(atPath: blocked.path), ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
+        // The combined 24 slots fit the 25-block queue. A single pause expires only
+        // the first batch. Sending each batch together avoids aging it through repeated sleeps.
+        Thread.sleep(forTimeInterval: 0.24)
+        sendSlots(111, chunks: 12, endingAt: DispatchTime.now().uptimeNanoseconds)
+        Thread.sleep(forTimeInterval: 0.55)
+        sendSlots(222, chunks: 12, endingAt: DispatchTime.now().uptimeNanoseconds)
+        advanceReader()
+        Thread.sleep(forTimeInterval: 0.02)
+        sendSlots(444, chunks: 1, endingAt: DispatchTime.now().uptimeNanoseconds)
+        // stop() intentionally clears pending live packets; stop only after the
+        // reader has acknowledged this fence, which follows all twelve fresh blocks.
+        try waitForMarker(444, in: "first.mkv")
+        publisher.stop()
+        XCTAssertEqual(firstExited.wait(timeout: .now() + 5), .success)
+        // Restart the same instance while its previous termination handler is still on the stack.
+        publisher.onTerminated = nil
+        try start(restarted)
+        sendVideo()
+        publisher.writeAudioFrame(pcm(333)) // Exercise the API-compatible inferred timestamp.
+        try waitForMarker(333, in: "second.mkv")
+        finishCallback.signal()
+        publisher.stopAndWait()
+        let first = try audioMarkers(in: "first.mkv")
+        XCTAssertEqual(Set(first.keys), [222, 444, 555], "Stale PCM escaped after the blocked write")
+        XCTAssertEqual(first[555], 6 * 1920, "PCM matched to the first picture was lost while opening the input")
+        XCTAssertEqual(first[222], 12 * 1920, "Fresh PCM was lost during a sub-budget write stall")
+        XCTAssertEqual(Set(try audioMarkers(in: "second.mkv").keys), [333], "Previous-session PCM leaked across restart")
+    }
+
+    func testTimestampedSoftwareInputPreservesNV12PlanesAndOrientation() throws {
+        let width = 16, height = 16
+        let luma = [UInt8](repeating: 235, count: width * height / 2) + [UInt8](repeating: 16, count: width * height / 2)
+        let chroma = (0..<(width * height / 2)).map { UInt8($0.isMultiple(of: 2) ? 72 : 184) }
+        let pixels = Data(luma + chroma)
+        var stream = TimestampedCapture.nv12Header(width: width, height: height, fps: 30)
+        stream.append(TimestampedCapture.packetPrefix(video: true, milliseconds: 0, bytes: pixels.count))
+        stream.append(pixels)
+
+        let decoder = Process()
+        decoder.executableURL = URL(fileURLWithPath: try executable("ffmpeg"))
+        decoder.arguments = ["-v", "error", "-f", "matroska", "-i", "pipe:0", "-map", "0:v:0", "-frames:v", "1",
+                             "-pix_fmt", "nv12", "-f", "rawvideo", "pipe:1"]
+        let input = Pipe(), output = Pipe()
+        decoder.standardInput = input
+        decoder.standardOutput = output
+        try decoder.run()
+        try input.fileHandleForWriting.write(contentsOf: stream)
+        try input.fileHandleForWriting.close()
+        let decoded = output.fileHandleForReading.readDataToEndOfFile()
+        decoder.waitUntilExit()
+        XCTAssertEqual(decoder.terminationStatus, 0)
+        XCTAssertEqual(decoded, pixels)
+    }
+
+    private func microphoneTone() -> Data {
+        let samples = (0..<960).flatMap { index -> [Int16] in
+            let value = Int16(12000 * sin(Double(index) * .pi / 24))
+            return [value, value]
+        }
+        return samples.withUnsafeBytes { Data($0) }
+    }
+
     func testRecordingClockAfterVideoGapAndPause() throws {
         _ = try executable("ffmpeg")
         let recorder = LocalRecorder()
@@ -477,11 +676,7 @@ final class PublisherIntegrationTests: XCTestCase {
             done.fulfill()
         }
         try recorder.start(outputURL: output, format: .mkv, preset: .p720_30, encoder: .softwareX264)
-        let samples = (0..<960).flatMap { index -> [Int16] in
-            let value = Int16(12000 * sin(Double(index) * .pi / 24))
-            return [value, value]
-        }
-        let tone = samples.withUnsafeBytes { Data($0) }
+        let tone = microphoneTone()
         let start = Date()
         var nextVideo = 0.0
         var nextAudio = 0.0
@@ -525,10 +720,13 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertLessThan(result[1], 75, "Bottom of recorded image should be dark")
         }
 
-        // Decode across the video gap and measure the original 1 kHz microphone tone.
+        try verifyMicrophoneTone(in: output, at: 1.25)
+    }
+
+    private func verifyMicrophoneTone(in output: URL, at seconds: Double) throws {
         let audio = Process()
-        audio.executableURL = decode.executableURL
-        audio.arguments = ["-v", "error", "-i", output.path, "-ss", "1.25", "-t", "0.4",
+        audio.executableURL = URL(fileURLWithPath: try executable("ffmpeg"))
+        audio.arguments = ["-v", "error", "-i", output.path, "-ss", String(seconds), "-t", "0.4",
                            "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]
         let pcm = Pipe()
         audio.standardOutput = pcm
@@ -547,6 +745,144 @@ final class PublisherIntegrationTests: XCTestCase {
         XCTAssertEqual(Double(cycles) / 0.4, 1000, accuracy: 8)
     }
 
+    /// Feed the publisher a fixed number of PCM samples and static frames on independent
+    /// absolute deadlines. A mixer timer can legitimately skip expired 20 ms blocks under
+    /// load, and the recorder pads those gaps, so neither can be the audio oracle here.
+    private func publishKnownCapture(fps: Int, seconds: Int, gap: Range<Double>? = nil, lateJoin: Bool = false) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ss-publisher-clock-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ffmpeg = try executable("ffmpeg")
+        let destinations = try [StreamingPlatform.youtube, .x].map {
+            StreamDestinationConfig(platform: $0, isEnabled: true, ingestURL: "rtmp://127.0.0.1:\(try port())/live",
+                                    streamKey: "local-test")
+        }
+        var receivers: [(Process, URL)] = []
+        defer { for (child, _) in receivers where child.isRunning { kill(child.processIdentifier, SIGKILL) } }
+        func startReceiver(_ index: Int) throws {
+            let url = directory.appendingPathComponent("\(destinations[index].platform.rawValue).flv")
+            receivers.append((try listen(destinations[index], to: url, ffmpeg: ffmpeg), url))
+        }
+        try startReceiver(0)
+        if !lateJoin { try startReceiver(1) }
+        let tone = microphoneTone()
+        let silence = Data(repeating: 0, count: tone.count)
+        let frame = FrameBufferPool().acquire(byteCount: 1280 * 720 * 4)
+        defer { frame.recycle() }
+        memset(frame.pointer, 64, frame.byteCount)
+        Thread.sleep(forTimeInterval: 0.3)
+        let publisher = RTMPStreamer()
+        publisher.onTerminated = { _, error in XCTAssertNil(error) }
+        try publisher.start(destinations: destinations, preset: .p720_30, encoder: .softwareX264, customFFmpegPath: ffmpeg)
+        defer { publisher.stopAndWait() }
+        let startNs = DispatchTime.now().uptimeNanoseconds
+        let start = ProcessInfo.processInfo.systemUptime
+        var audioSlot = 0, videoSlot = 0, submittedSamples = 0, submittedFrames = 0
+        var firstMedia: Double?
+        while audioSlot < seconds * 50 || videoSlot < seconds * fps {
+            let videoTime = Double(videoSlot) / Double(fps)
+            let audioTime = Double(audioSlot) / 50
+            let next = min(videoTime, audioTime)
+            let wait = start + next - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            if lateJoin, receivers.count == 1, next >= 1 { try startReceiver(1) }
+            let active = gap?.contains(next) != true
+            if videoTime <= audioTime {
+                if active {
+                    frame.retain()
+                    publisher.writeVideoFrame(frame)
+                    submittedFrames += 1
+                }
+                videoSlot += 1
+            }
+            if audioTime <= videoTime {
+                if active {
+                    let block = next < (gap?.lowerBound ?? 0) ? silence : tone
+                    publisher.writeAudioFrame(block, captureTimeNs: startNs + UInt64(audioSlot) * 20_000_000)
+                    submittedSamples += block.count / (2 * MemoryLayout<Int16>.size)
+                }
+                audioSlot += 1
+                if firstMedia == nil, audioSlot.isMultiple(of: 5),
+                   let attrs = try? FileManager.default.attributesOfItem(atPath: receivers[0].1.path),
+                   let size = attrs[.size] as? NSNumber, size.intValue > 1024 {
+                    firstMedia = ProcessInfo.processInfo.systemUptime - start
+                }
+            }
+        }
+        Thread.sleep(forTimeInterval: 0.02)
+        publisher.stopAndWait()
+        print("CAPTURE INPUT frames=\(submittedFrames) stereoSamples=\(submittedSamples) fps=\(fps) drops=\(publisher.droppedVideoFrames)")
+        XCTAssertLessThan(try XCTUnwrap(firstMedia), 3)
+        let gapDuration = gap.map { $0.upperBound - $0.lowerBound } ?? 0
+        XCTAssertEqual(submittedSamples, Int((Double(seconds) - gapDuration) * 48_000))
+        for (index, receiver) in receivers.enumerated() {
+            let (process, file) = receiver
+            try finishReceiver(process, at: file)
+            let recovered = lateJoin && index == 1
+            try inspect(file, preset: .p720_30, fps: fps, duration: Double(seconds), live: true,
+                        recovered: recovered, continuousAudio: gap == nil,
+                        submittedSamples: recovered ? nil : submittedSamples)
+            if let gap {
+                try verifyCaptureGap(file, gap: gap, end: Double(seconds))
+            } else {
+                try verifyMicrophoneTone(in: file, at: 1.25)
+            }
+        }
+    }
+
+    func testSoftwareMultistreamResumesAfterCaptureGap() throws {
+        try publishKnownCapture(fps: 30, seconds: 13, gap: 4..<5.5)
+    }
+
+    func testSoftwareMultistreamSparseVideoAcrossCaptureGap() throws {
+        try publishKnownCapture(fps: 3, seconds: 13, gap: 4..<5.5)
+    }
+
+    private func verifyCaptureGap(_ url: URL, gap: Range<TimeInterval>, end: TimeInterval) throws {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
+        probe.arguments = ["-v", "error", "-show_frames", "-show_entries",
+                           "frame=media_type,best_effort_timestamp_time,nb_samples", "-of", "json", url.path]
+        let pipe = Pipe()
+        probe.standardOutput = pipe
+        try probe.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        probe.waitUntilExit()
+        XCTAssertEqual(probe.terminationStatus, 0)
+        struct Frame: Decodable {
+            let media_type: String
+            let best_effort_timestamp_time: String?
+            let nb_samples: Int?
+        }
+        struct Frames: Decodable { let frames: [Frame] }
+        let frames = try JSONDecoder().decode(Frames.self, from: data).frames
+        func timestamps(_ type: String) -> [Double] {
+            frames.filter { $0.media_type == type }.compactMap { $0.best_effort_timestamp_time.flatMap(Double.init) }
+        }
+        let audio = timestamps("audio")
+        let video = timestamps("video")
+        // Ignore startup and codec priming. Both equal-length windows must deliver
+        // comparable decoded video cadence, even on a CPU-limited CI runner.
+        let before = video.filter { (1..<3).contains($0) }.count
+        let after = video.filter { ((end - 3)..<(end - 1)).contains($0) }.count
+        XCTAssertGreaterThan(before, 3)
+        XCTAssertGreaterThan(after, before / 2, "Decoded video stayed starved after capture resumed")
+        let lastAudio = try XCTUnwrap(audio.last)
+        let lastVideo = try XCTUnwrap(video.last)
+        XCTAssertEqual(lastAudio, lastVideo, accuracy: 0.4, "Tracks ended on different clocks")
+        // Raw PCM is absent during the pause. Verify timestamps jump at the
+        // discontinuity, without encoding a backlog of old samples or filler.
+        let largestGap = try XCTUnwrap(zip(audio, audio.dropFirst()).max { $0.1 - $0.0 < $1.1 - $1.0 })
+        XCTAssertEqual(largestGap.0, gap.lowerBound, accuracy: 0.45)
+        XCTAssertEqual(largestGap.1, gap.upperBound, accuracy: 0.45)
+        let firstAudio = try XCTUnwrap(audio.first)
+        let samples = frames.compactMap(\.nb_samples).reduce(0, +)
+        let expectedAudio = lastAudio - firstAudio + 1024.0 / 48000 - (gap.upperBound - gap.lowerBound)
+        XCTAssertEqual(Double(samples) / 48000, expectedAudio, accuracy: 0.25, "Lost PCM beyond the capture pause")
+        try verifyMicrophoneTone(in: url, at: gap.upperBound + 0.75)
+        print("CAPTURE GAP video frames before=\(before) after=\(after), audio gap=\(largestGap), final A/V delta=\(lastAudio - lastVideo)s")
+    }
+
     func testSoftwareMultistreamRecoversAfterReceiverDisconnects() throws {
         try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
                         format: .mp4, seconds: 10, disconnect: .youtube, restoreDestination: true)
@@ -555,6 +891,13 @@ final class PublisherIntegrationTests: XCTestCase {
     func testSoftwareMultistreamRecoversWhenReceiverStartsLate() throws {
         try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
                         format: .mp4, seconds: 8, offline: .x, restoreDestination: true)
+    }
+
+    func testSoftwareMultistreamLateJoinWithSparseVideo() throws {
+        // A static scene prevents incidental scene-cut keyframes. Simulate a busy source
+        // supplying only three frames per second to the 30 fps preset.
+        // The reconnecting receiver needs another IDR before a 30-frame GOP elapses.
+        try publishKnownCapture(fps: 3, seconds: 9, lateJoin: true)
     }
 
     func testSoftwareMultistreamReportsPermanentOutageAndKeepsHealthyReceiver() throws {
@@ -639,18 +982,11 @@ final class PublisherIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let ffmpeg = try executable("ffmpeg")
-        let ffprobe = try executable("ffprobe")
         let preset: VideoQualityPreset = .p720_30
         let dest = StreamDestinationConfig(platform: .youtube, isEnabled: true,
                                            ingestURL: "rtmp://127.0.0.1:\(try port())/live", streamKey: "cbr-test")
         let outputURL = folder.appendingPathComponent("cbr.flv")
-        let receiver = Process()
-        receiver.executableURL = URL(fileURLWithPath: ffmpeg)
-        receiver.arguments = ["-nostdin", "-loglevel", "error", "-rw_timeout", "3000000", "-listen", "1",
-                              "-probesize", "32768", "-analyzeduration", "1",
-                              "-i", try XCTUnwrap(dest.fullRTMPURL), "-c", "copy", "-flush_packets", "1", outputURL.path]
-        receiver.standardError = FileHandle.nullDevice
-        try receiver.run()
+        let receiver = try listen(dest, to: outputURL, ffmpeg: ffmpeg)
         defer { if receiver.isRunning { kill(receiver.processIdentifier, SIGKILL) } }
         Thread.sleep(forTimeInterval: 0.3)
 
@@ -698,21 +1034,10 @@ final class PublisherIntegrationTests: XCTestCase {
         while receiver.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertFalse(receiver.isRunning, "CBR receiver did not observe disconnect")
 
-        let probe = Process()
-        probe.executableURL = URL(fileURLWithPath: ffprobe)
-        probe.arguments = ["-v", "error", "-count_frames", "-show_entries", "stream=codec_name,nb_read_frames:format=duration",
-                           "-of", "json", outputURL.path]
-        let pipe = Pipe()
-        probe.standardOutput = pipe
-        try probe.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        probe.waitUntilExit()
-        XCTAssertEqual(probe.terminationStatus, 0)
-        let parsed = try JSONDecoder().decode(Probe.self, from: data)
-        let duration = try XCTUnwrap(Double(parsed.format["duration"] ?? ""))
+        let (tracks, duration) = try probeMedia(outputURL, live: true)
         let bytes = try XCTUnwrap(outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         let kbps = (Double(bytes) * 8.0 / 1000.0) / max(0.1, duration)
-        let frames = Double(parsed.streams.first { $0.codec_name == "h264" }?.nb_read_frames ?? "") ?? 0
+        let frames = try XCTUnwrap(tracks.first { $0.codec_name == "h264" }?.nb_read_frames.flatMap(Double.init))
         let frameShare = frames / max(0.1, duration * Double(preset.fps))
         print("CBR \(encoder.rawValue) low-motion kbps=\(Int(kbps.rounded())) target=\(preset.videoBitrateKbps) drops=\(streamer.droppedVideoFrames) frameShare=\(String(format: "%.2f", frameShare))")
         // Rate control budgets bitrate/fps per frame, so frames a CPU-starved machine never delivers also

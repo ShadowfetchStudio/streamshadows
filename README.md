@@ -22,6 +22,14 @@ Use a trusted FFmpeg executable. During a broadcast, local tools able to inspect
 
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
 
+## Studio 2.6
+
+The broadcast strip shows send delay and output health while streaming. Open a destination from the studio to check its configuration, including in Focus Preview. Camera-only capture now renders arriving frames between timer ticks. Mixer and scene controls persist individual changes as you work.
+
+Addresses containing login information, queries or fragments are stored in macOS Keychain alongside the separately stored stream keys. Existing addresses migrate on launch after a successful Keychain write. If macOS reports that Keychain is locked, unlock it and reopen the app.
+
+[Release measurements and verification](docs/RELEASE-2.6.0-AUDIT.md)
+
 ## Capturing a game
 
 In **Sources → Single Window**, filter by game or window title, then choose the window by name and dimensions. The picker includes windows on other Spaces. StreamShadows keeps the same window selected through title changes and resizing. After a Space change it refreshes the list and reconnects a replacement window when the running application and title identify exactly one candidate. If several match, select the intended window in the preview bar or Sources.
@@ -46,9 +54,9 @@ For exclusive fullscreen games that macOS exposes only as a display, choose **Fu
   - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
 - **Apple Silicon Ultra-Low Latency Streaming (17 Native Destinations)**:
   - Native in-process **`VideoToolboxEncoder` (`VTCompressionSession`)** with zero-probe single-pipe Matroska remuxing (`-c:v copy`), phase-locked `FrameCompositor` dispatch, `-tcp_nodelay 1`, and selectable **Ultra-Low (1s keyframes)** / **Balanced (2s keyframes)** latency modes in **Output**.
-  - **Delay can't build up on a slow uplink.** Every packet carries its capture time. If the connection falls behind, StreamShadows skips anything older than the latency budget (500 ms in Ultra-Low, 1.2 s in Balanced), resumes on a fresh keyframe and lowers the video bitrate. When the connection recovers, the bitrate climbs back to your preset. A bounded TCP send buffer stops macOS from hiding seconds of video in the socket. The software x264 path no longer pads the stream with duplicate frames.
+  - **Hardware send queue.** Every encoded packet carries its capture time. If the connection falls behind, StreamShadows skips anything older than the latency budget (500 ms in Ultra-Low, 1.2 s in Balanced), resumes on a fresh keyframe and lowers the video bitrate. When the connection recovers, the bitrate climbs back to your preset. Single-destination hardware streams account for queued TCP bytes. In multistream, each FFmpeg output has its own queue so a slow receiver can shed packets independently. Send delay measures the local handoff. Platform ingest and player buffering add further delay. The software x264 publisher sends timestamped audio and video together, so pauses and low-frame-rate sources retain their timing without padding video with duplicate frames. Late receivers can resume at the next elapsed-time keyframe.
   - Native destination cards for **YouTube**, **Twitch**, **X (Twitter)**, **Kick**, **Facebook Live**, **Instagram Live**, **TikTok LIVE**, **LinkedIn Live**, **Rumble**, **Steam Broadcasting**, **Vimeo**, **Restream**, **SOOP**, **CHZZK**, **Bilibili Live**, **Picarto**, and **Custom RTMP(S)** — organized under a categorized **+ Add** menu with verified RTMPS/RTMP defaults, inline URL validation, direct dashboard links, automatic per-service encoder limit caps (`PublishingProfile`), and simultaneous multi-streaming (`tee` muxer with target escaping).
-  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, live **Stream Health**, **32-sample Bitrate Sparkline**, **send delay (`ms send`)** and **Uplink limited** readouts, plus **macOS Keychain** stream key storage with log redaction and automatic key masking during streams and recordings.
+  - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, live **Stream Health**, **32-sample Bitrate Sparkline**, **Send delay** and **Uplink limited** readouts, plus **macOS Keychain** stream key storage with log redaction and automatic key masking during streams and recordings.
 - **Native macOS Studio Ergonomics**:
   - **Focus Preview (`⌘⇧F`)**: Collapse the inspector sidebar with one click or shortcut for a distraction-free monitor during gameplay.
   - **Scene Presets (`⌘1`–`⌘3`)**: Switch between **Gameplay**, **Game + Cam**, and **Just Chatting** layouts instantly and save custom layouts back into any scene.
@@ -145,4 +153,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For the installed build, latency benchmarks, and GitHub checks, see the [2.3.0 release audit](docs/RELEASE-2.3.0-AUDIT.md) (earlier: [2.2.0](docs/RELEASE-2.2.0-AUDIT.md)). The [QA report](docs/QA.md) contains the endurance measurements and coverage limits.
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). For this build and its latency measurements, see the [2.6.0 release audit](docs/RELEASE-2.6.0-AUDIT.md). The [QA report](docs/QA.md) provides earlier endurance measurements and coverage limits.

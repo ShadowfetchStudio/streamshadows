@@ -24,6 +24,76 @@ public enum LocalRecorderError: LocalizedError, Sendable {
     }
 }
 
+/// Remembers what the operator approved before a recording countdown begins.
+struct RecordingDestination: Sendable {
+    let url: URL
+    private enum Policy: Sendable {
+        case automatic
+        case selected(FileVersion?)
+    }
+    private let policy: Policy
+
+    static func automatic(in directory: URL, format: RecordingFormat, date: Date = Date()) -> Self {
+        Self(url: LocalRecorder.makeRecordingURL(in: directory, format: format, date: date), policy: .automatic)
+    }
+
+    static func selected(_ url: URL, format: RecordingFormat) throws -> Self {
+        let normalized = LocalRecorder.normalizedOutputURL(url, format: format)
+        return try Self(url: normalized, policy: .selected(FileVersion(at: normalized)))
+    }
+
+    func finalize(staging: URL) throws -> URL {
+        let manager = FileManager.default
+        switch policy {
+        case .selected(let original):
+            if let original, let current = try FileVersion(at: url) {
+                guard current == original else { throw CocoaError(.fileWriteFileExists) }
+                _ = try manager.replaceItemAt(url, withItemAt: staging)
+            } else {
+                try manager.moveItem(at: staging, to: url)
+            }
+            return url
+        case .automatic:
+            let name = url.deletingPathExtension().lastPathComponent
+            let folder = url.deletingLastPathComponent()
+            var candidate = url
+            var number = 1
+            while true {
+                do {
+                    try manager.moveItem(at: staging, to: candidate)
+                    return candidate
+                } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                    number += 1
+                    candidate = folder.appendingPathComponent("\(name)-\(number)").appendingPathExtension(url.pathExtension)
+                }
+            }
+        }
+    }
+
+    // A save-panel replacement applies to the file that existed at the start of the take.
+    private struct FileVersion: Sendable, Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+
+        init?(at url: URL) throws {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else {
+                if errno == ENOENT || errno == ENOTDIR { return nil }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            modifiedSeconds = info.st_mtimespec.tv_sec
+            modifiedNanoseconds = info.st_mtimespec.tv_nsec
+        }
+    }
+
+}
+
 /// Records the composited video and mixed stereo audio directly to local MP4, MKV, or MOV files.
 /// Features timestamped capture, pause/resume, disk-space checks, and graceful EOF finalization.
 public final class LocalRecorder: @unchecked Sendable {
@@ -94,6 +164,17 @@ public final class LocalRecorder: @unchecked Sendable {
         var info = statvfs()
         guard statvfs(directory.path, &info) == 0 else { return values?.volumeAvailableCapacityForImportantUsage }
         return Int64(info.f_bavail) * Int64(info.f_frsize)
+    }
+
+    /// URL resource values cache metadata across copies of the same URL. Ask the
+    /// filesystem for the current length each time a growing take is inspected.
+    static func recordingFileSize(at url: URL) throws -> Int64 {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
+        return info.st_size
     }
 
     public static func formatByteCount(_ bytes: Int64) -> String {
@@ -176,23 +257,30 @@ public final class LocalRecorder: @unchecked Sendable {
         customFFmpegPath: String = "",
         highQuality: Bool = false
     ) throws -> URL {
-        let resolvedOutputURL = Self.normalizedOutputURL(outputURL, format: format)
-        try lifecycle.withLock {
-            guard lock.withLock({ process == nil }) else { throw LocalRecorderError.alreadyRecording }
-            try launch(outputURL: resolvedOutputURL, format: format, preset: preset, encoder: encoder,
-                       customFFmpegPath: customFFmpegPath, highQuality: highQuality)
-        }
-        onLogLine?("Recording started → \(resolvedOutputURL.path)")
-        return resolvedOutputURL
+        try start(destination: RecordingDestination.selected(outputURL, format: format),
+                  format: format, preset: preset, encoder: encoder, customFFmpegPath: customFFmpegPath,
+                  highQuality: highQuality)
     }
 
-    private func launch(outputURL: URL, format: RecordingFormat, preset: VideoQualityPreset,
+    @discardableResult
+    func start(destination: RecordingDestination, format: RecordingFormat, preset: VideoQualityPreset,
+               encoder: VideoEncoderPreference, customFFmpegPath: String = "", highQuality: Bool = false) throws -> URL {
+        try lifecycle.withLock {
+            guard lock.withLock({ process == nil }) else { throw LocalRecorderError.alreadyRecording }
+            try launch(destination: destination, format: format, preset: preset, encoder: encoder,
+                       customFFmpegPath: customFFmpegPath, highQuality: highQuality)
+        }
+        onLogLine?("Recording started → \(destination.url.path)")
+        return destination.url
+    }
+
+    private func launch(destination: RecordingDestination, format: RecordingFormat, preset: VideoQualityPreset,
                         encoder: VideoEncoderPreference, customFFmpegPath: String, highQuality: Bool) throws {
         guard let ffmpegPath = RTMPStreamer.detectFFmpegPath(customPath: customFFmpegPath) else {
             throw LocalRecorderError.ffmpegNotFound
         }
 
-        let parentDir = outputURL.deletingLastPathComponent()
+        let parentDir = destination.url.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
         } catch {
@@ -256,29 +344,10 @@ public final class LocalRecorder: @unchecked Sendable {
                 self.isStopping = true
                 return self.lastErrorLine
             }
-            let manager = FileManager.default
-            let size = (try? staging.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            var finalURL: URL?
-            var errorMessage: String?
-            if code == 0 && size > 0 {
-                do {
-                    if manager.fileExists(atPath: outputURL.path) {
-                        _ = try manager.replaceItemAt(outputURL, withItemAt: staging)
-                    } else {
-                        try manager.moveItem(at: staging, to: outputURL)
-                    }
-                    finalURL = outputURL
-                } catch {
-                    errorMessage = "Could not finalize recording. Recover the take at \(staging.path): \(error.localizedDescription)"
-                }
-            } else if size > 0 {
-                errorMessage = "Recording interrupted. Partial file at \(staging.path). \(detail ?? "")"
-            } else {
-                try? manager.removeItem(at: staging)
-                errorMessage = detail.map { "Recording failed: \($0)" } ?? "Recording stopped before any media was written."
-            }
+            let (finalURL, error) = Self.finishFile(staging: staging, destination: destination,
+                                                    exitCode: code, encoderDetail: detail)
             self.cleanupInput()
-            self.onFinished?(finalURL, code, errorMessage)
+            self.onFinished?(finalURL, code, error)
         }
 
         do {
@@ -302,6 +371,31 @@ public final class LocalRecorder: @unchecked Sendable {
             writer.async {
                 Self.writeData(TimestampedCapture.header(preset: preset), to: handle.fileDescriptor)
             }
+        }
+    }
+
+    private static func finishFile(staging: URL, destination: RecordingDestination, exitCode: Int32,
+                                   encoderDetail: String?) -> (URL?, String?) {
+        let size: Int64
+        do {
+            size = try recordingFileSize(at: staging)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return (nil, encoderDetail.map { "Recording failed: \($0)" } ?? "No recording file was found at \(staging.path).")
+        } catch {
+            return (nil, "Could not inspect the recording. Check for the take at \(staging.path): \(error.localizedDescription)")
+        }
+        guard size > 0 else {
+            // Only remove a confirmed empty regular file. unlink cannot remove a directory.
+            _ = unlink(staging.path)
+            return (nil, encoderDetail.map { "Recording failed: \($0)" } ?? "Recording stopped before any media was written.")
+        }
+        guard exitCode == 0 else {
+            return (nil, "Recording interrupted. Partial file at \(staging.path). \(encoderDetail ?? "")")
+        }
+        do {
+            return (try destination.finalize(staging: staging), nil)
+        } catch {
+            return (nil, "Could not finalize recording. Recover the take at \(staging.path): \(error.localizedDescription)")
         }
     }
 

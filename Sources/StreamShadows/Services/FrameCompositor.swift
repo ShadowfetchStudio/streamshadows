@@ -133,7 +133,7 @@ public final class FrameCompositor: @unchecked Sendable {
     private var previewRevision: UInt64?
     private var encodedRevision: UInt64?
     private var cachedEncodedFrame: PooledFrameBuffer?
-    private var frameCounter: Int = 0
+    private var lastPreviewSlot: UInt64?
 
     // Wall-clock drift tracking for steady FPS over long streams
     private var streamStartUptimeNs: UInt64 = 0
@@ -182,29 +182,45 @@ public final class FrameCompositor: @unchecked Sendable {
     }
 
     public func updateScreenFrame(_ pixelBuffer: CVPixelBuffer?, contentRect: CGRect? = nil) {
+        updateFrame(pixelBuffer, source: .screen, contentRect: contentRect)
+    }
+
+    public func updateCameraFrame(_ pixelBuffer: CVPixelBuffer?) {
+        updateFrame(pixelBuffer, source: .camera, contentRect: nil)
+    }
+
+    private enum FrameSource { case screen, camera }
+
+    private func updateFrame(_ pixelBuffer: CVPixelBuffer?, source: FrameSource, contentRect: CGRect?) {
         let nowNs = DispatchTime.now().uptimeNanoseconds
         lock.lock()
-        let availabilityChanged = (pixelBuffer != nil) != (latestScreenBuffer != nil)
-        let isNewContent = config.mode.usesScreen && (pixelBuffer != nil || latestScreenBuffer != nil)
-        if isNewContent {
-            sceneRevision &+= 1
+        let wasAvailable: Bool
+        let visible: Bool
+        let drivesCadence: Bool
+        switch source {
+        case .screen:
+            wasAvailable = latestScreenBuffer != nil
+            latestScreenBuffer = pixelBuffer
+            screenContentRect = contentRect
+            visible = config.mode.usesScreen
+            drivesCadence = visible
+        case .camera:
+            wasAvailable = latestCameraBuffer != nil
+            latestCameraBuffer = pixelBuffer
+            visible = config.mode.usesCamera
+            // Keep the main screen in charge of timing when a camera overlays it.
+            drivesCadence = config.mode == .cameraOnly
         }
-        latestScreenBuffer = pixelBuffer
-        screenContentRect = contentRect
-        // Phase-lock: when a fresh screen frame arrives while streaming and at least a quarter frame
-        // interval has elapsed since the previous emit, dispatch immediately instead of waiting
-        // up to a full frame period for the periodic polling timer.
+        let available = pixelBuffer != nil
+        if visible && (available || wasAvailable) { sceneRevision &+= 1 }
+        // An arriving primary-source frame can claim the next output slot early.
+        // Keep at most one render queued when capture outruns composition.
         let frameIntervalNs = UInt64(1_000_000_000 / max(1, config.fps))
-        let shouldWake = isNewContent
-            && pixelBuffer != nil
-            && config.isStreaming
-            && !immediateRenderPending
+        let shouldWake = available && drivesCadence && config.isStreaming && !immediateRenderPending
             && (lastEmittedVideoNs == 0 || nowNs >= lastEmittedVideoNs + frameIntervalNs / 4)
-        if shouldWake {
-            immediateRenderPending = true
-        }
+        if shouldWake { immediateRenderPending = true }
         lock.unlock()
-        if availabilityChanged { onFrameAvailabilityChanged?() }
+        if available != wasAvailable { onFrameAvailabilityChanged?() }
         if shouldWake {
             renderQueue.async { [weak self] in
                 guard let self else { return }
@@ -213,17 +229,6 @@ public final class FrameCompositor: @unchecked Sendable {
                 self.renderTick(fromFreshCapture: true)
             }
         }
-    }
-
-    public func updateCameraFrame(_ pixelBuffer: CVPixelBuffer?) {
-        lock.lock()
-        let availabilityChanged = (pixelBuffer != nil) != (latestCameraBuffer != nil)
-        if config.mode.usesCamera && (pixelBuffer != nil || latestCameraBuffer != nil) {
-            sceneRevision &+= 1
-        }
-        latestCameraBuffer = pixelBuffer
-        lock.unlock()
-        if availabilityChanged { onFrameAvailabilityChanged?() }
     }
 
     public func clearFrames() {
@@ -278,6 +283,7 @@ public final class FrameCompositor: @unchecked Sendable {
             self?.cachedEncodedFrame = nil
             self?.encodedRevision = nil
             self?.previewRevision = nil
+            self?.lastPreviewSlot = nil
             self?.cachedPiPMaskKey = nil
             self?.cachedPiPBorderImage = nil
             self?.cachedPiPMaskImage = nil
@@ -310,7 +316,8 @@ public final class FrameCompositor: @unchecked Sendable {
             let phaseAllowanceNs: UInt64 = fromFreshCapture ? ((frameIntervalNs * 3) / 4) : 0
             let expectedFrames = ((elapsedNs + phaseAllowanceNs) * UInt64(max(1, cfg.fps))) / 1_000_000_000 + 1
             if expectedFrames > emittedVideoFrames {
-                emittedVideoFrames += 1
+                // A delayed render represents the current slot. Missed slots have no captured media to send.
+                emittedVideoFrames = expectedFrames
                 lastEmittedVideoNs = nowNs
             } else {
                 shouldEmitStreamFrame = false
@@ -318,10 +325,12 @@ public final class FrameCompositor: @unchecked Sendable {
         }
         lock.unlock()
 
-        frameCounter &+= 1
-        let previewStride = (cfg.isStreaming && cfg.fps >= 60) ? 2 : 1
-        let needsPreview = !cfg.isPreviewPaused && frameCounter % previewStride == 0
-            && previewRevision != revision && onPreviewFrame != nil
+        // Capture callbacks and timer ticks can both wake this queue. Limit thumbnail
+        // work by elapsed time even when fresh frames consistently arrive between ticks.
+        let previewSlot = nowNs / 33_333_333
+        let needsPreview = !cfg.isPreviewPaused && previewRevision != revision && onPreviewFrame != nil
+            && (!cfg.isStreaming || lastPreviewSlot != previewSlot)
+        if needsPreview { lastPreviewSlot = previewSlot }
 
         if !cfg.isStreaming || encodedRevision != revision {
             cachedEncodedFrame?.recycle()

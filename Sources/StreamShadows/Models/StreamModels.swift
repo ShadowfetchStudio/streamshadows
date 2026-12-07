@@ -64,9 +64,25 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
 
     public var isEncryptedIngestURL: Bool { URL(string: trimmedIngestURL)?.scheme?.lowercased() == "rtmps" }
 
+    // Protect partial edits too, even while the address is not yet a valid URL.
+    var hasPrivateServerComponents: Bool { ingestURL.contains { "@?#".contains($0) } }
+
+    var needsProtectedServerStorage: Bool {
+        let address = trimmedIngestURL
+        guard !address.isEmpty, address != platform.defaultIngestURL else { return false }
+        if hasPrivateServerComponents { return true }
+        // While typing user:password, the delimiter that identifies user info has
+        // not arrived yet. Keep unfinished authorities out of the preferences file.
+        guard let scheme = address.range(of: "://") else { return true }
+        return !address[scheme.upperBound...].contains("/")
+    }
+
     public var urlSecretsToRedact: [String] {
-        guard let url = URL(string: trimmedIngestURL) else { return [] }
-        var secrets: [String] = []
+        guard hasPrivateServerComponents, let url = URLComponents(string: trimmedIngestURL) else { return [] }
+        var secrets = [trimmedIngestURL]
+        secrets += [url.percentEncodedPassword, url.user, url.percentEncodedUser, url.percentEncodedQuery, url.fragment].compactMap { $0 }
+        secrets += (url.queryItems ?? []).compactMap(\.value)
+        secrets += (url.percentEncodedQueryItems ?? []).compactMap(\.value)
         if let password = url.password, !password.isEmpty { secrets.append(password) }
         if let user = url.user, !user.isEmpty, let password = url.password { secrets.append("\(user):\(password)") }
         return secrets
@@ -151,8 +167,8 @@ public enum StreamLatencyMode: String, CaseIterable, Identifiable, Codable, Send
     public var shortLabel: String { self == .ultraLow ? "Ultra-Low" : "Balanced" }
     public var summary: String {
         self == .ultraLow
-            ? "1s keyframes and zero-lookahead encoding. Never sends anything older than 0.5 s: on a slow uplink it skips ahead and lowers the bitrate. Pair with Ultra-low latency in YouTube Studio."
-            : "2s keyframes and a 1.2 s delay budget. Rides out brief Wi-Fi hiccups with fewer skips, at the cost of a little more delay."
+            ? "Targets 1 s keyframes and a 0.5 s local send budget. The hardware publisher can skip stale video and reduce bitrate under pressure. Pair with Ultra-low latency in YouTube Studio."
+            : "Targets 2 s keyframes and a 1.2 s local send budget to absorb brief uplink stalls. Destination limits can change the keyframe interval."
     }
     public var videoThreadQueueSize: Int { self == .ultraLow ? 2 : 4 }
     public var audioThreadQueueSize: Int { self == .ultraLow ? 8 : 16 }

@@ -46,14 +46,32 @@ Each run prints median, p95, max and the last 10-second window, and writes a JSO
 
 The extended suite uses synthetic frames and audio, local RTMP receivers, ffprobe and the hardware and software H.264 encoders. Run it serially on an idle Apple silicon Mac. The Actions workflow runs deterministic tests and selected software encoder tests on a hosted macOS runner, then verifies an ad-hoc-signed archive. Capture permissions, physical USB devices, external ingest and Gatekeeper assessment require separate checks. Opt into the repeatable software-encoder soak by setting `STREAMSHADOWS_ENDURANCE_SECONDS` and filtering on `testEnduranceMixedMedia`. Use a test destination for a platform preview. The app’s Sending state confirms encoder activity.
 
+## Slow-peer regression
+
+Run `./scripts/measure-uplink-latency.sh 1 30 slowPeer h264_videotoolbox 720p30` to decode a healthy RTMP receiver while a second local receiver falls behind. Compare marker count and p95 decoded delay, alongside telemetry. This exercises multistream isolation. Use the single-destination congested profile to verify shared-queue backoff independently.
+
+## Software publisher timing
+
+The app sends NV12 frames and 48 kHz stereo PCM to FFmpeg through one streaming Matroska input. Both tracks carry capture times on the same monotonic clock. A capture interruption leaves a timestamp gap. The encoder can resume at the next frame without generating duplicate video or accumulating silence. A bounded queue discards expired PCM before starting another packet. The writer finishes an in-progress packet to preserve the container framing. A five-second startup check reports an encoder that never consumes its input header.
+
+To check recovery, run the sparse-video, interruption and late-join tests together. They decode the received media and check elapsed timestamps, frame delivery and audio coverage.
+
+```sh
+swift test -c release --filter 'PublisherIntegrationTests/testSoftwareMultistream'
+```
+
+## Upgrade and rollback
+
+Quit after finalizing any active recording or stream. Keep a copy of the signed app and a private export of the preferences domain. Capture and recording locations are unchanged. The app uses the existing stream-key Keychain service and a separate `com.shadowfetch.streamshadows.ingest` service for private server addresses. Older versions cannot resolve the new server-address marker. To roll back, quit, restore the previous signed app and import its matching preferences export before launching. Retain or re-enter changes made since that backup. Treat preference backups from older versions as sensitive.
+
 ## Sign and package
 
 `Resources/Info.plist` holds the marketing version, build number, identifier and deployment minimum. For a new version, update both version fields and add its heading to `CHANGELOG.md`. Keep the README download button pointed at the latest release.
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v2.3.0
-(cd dist && shasum -a 256 -c StreamShadows-2.3.0-mac-arm64.zip.sha256)
+./scripts/package-release.sh v2.6.0
+(cd dist && shasum -a 256 -c StreamShadows-2.6.0-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 

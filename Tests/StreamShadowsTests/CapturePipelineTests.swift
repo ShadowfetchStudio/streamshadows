@@ -82,6 +82,89 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(manager.hasCameraFrame(for: "camera"))
     }
 
+    // A camera that delivers mid-slot should wake the compositor immediately.
+    // Use Quartz here so the timing measures scheduler delay without GPU warmup.
+    func testCameraOnlyCaptureWakesLiveCompositor() throws {
+        let compositor = FrameCompositor(metalDevice: nil)
+        var config = CompositorConfig()
+        config.mode = .cameraOnly
+        config.width = 16
+        config.height = 16
+        config.fps = 2
+        config.isStreaming = true
+        config.isPreviewPaused = true
+        let firstFrame = DispatchSemaphore(value: 0), newFrame = DispatchSemaphore(value: 0)
+        compositor.onEncodedVideoFrame = { frame in
+            let white = frame.pointer.load(as: UInt8.self) == 255
+            frame.recycle()
+            (white ? newFrame : firstFrame).signal()
+        }
+        let white = try solidCameraFrame(white: true)
+        compositor.updateConfig(config)
+        compositor.start()
+        defer { compositor.stop() }
+        XCTAssertEqual(firstFrame.wait(timeout: .now() + 2), .success)
+        Thread.sleep(forTimeInterval: 0.20)
+        compositor.updateCameraFrame(white)
+        XCTAssertEqual(newFrame.wait(timeout: .now() + 0.18), .success,
+                       "The new camera frame waited for the next 500 ms polling interval")
+    }
+
+    func testCameraCaptureSchedulingBenchmark() throws {
+        guard ProcessInfo.processInfo.environment["STREAMSHADOWS_MOTION_BENCHMARK"] == "1" else {
+            throw XCTSkip("Set STREAMSHADOWS_MOTION_BENCHMARK=1 to measure compositor wake latency.")
+        }
+        let compositor = FrameCompositor(metalDevice: nil)
+        let white = try solidCameraFrame(white: true), black = try solidCameraFrame(white: false)
+        let whiteReady = DispatchSemaphore(value: 0), blackReady = DispatchSemaphore(value: 0)
+        var config = CompositorConfig()
+        config.width = 16
+        config.height = 16
+        config.mode = .cameraOnly
+        config.isStreaming = true
+        config.isPreviewPaused = true
+        compositor.onEncodedVideoFrame = { frame in
+            let white = frame.pointer.load(as: UInt8.self) == 255
+            frame.recycle()
+            (white ? whiteReady : blackReady).signal()
+        }
+        compositor.updateCameraFrame(black)
+        compositor.updateConfig(config)
+        compositor.start()
+        defer { compositor.stop() }
+        var samples: [Double] = []
+        for i in 0..<20 {
+            let toWhite = i.isMultiple(of: 2)
+            let prior = toWhite ? blackReady : whiteReady
+            let next = toWhite ? whiteReady : blackReady
+            // Synchronize to a repeated output frame, then deliver mid-slot.
+            XCTAssertEqual(prior.wait(timeout: .now() + 1), .success)
+            XCTAssertEqual(prior.wait(timeout: .now() + 1), .success)
+            Thread.sleep(forTimeInterval: 0.016)
+            let start = DispatchTime.now().uptimeNanoseconds
+            compositor.updateCameraFrame(toWhite ? white : black)
+            XCTAssertEqual(next.wait(timeout: .now() + 1), .success)
+            samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+        }
+        samples.sort()
+        print(String(format: "CAMERA dispatch_to_composite_30fps_ms median=%.2f p95=%.2f samples=%d",
+                     (samples[9] + samples[10]) / 2, samples[18], samples.count))
+    }
+
+    private func solidCameraFrame(white: Bool) throws -> CVPixelBuffer {
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+        let buffer = try XCTUnwrap(pixel)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let p = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
+        for y in 0..<16 {
+            let row = p.advanced(by: y * CVPixelBufferGetBytesPerRow(buffer)).assumingMemoryBound(to: UInt32.self)
+            row.initialize(repeating: white ? 0xffffffff : 0xff000000, count: 16)
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        return buffer
+    }
+
     func testStaticPreviewIsNotRedrawnWhileEncoderKeepsRunning() throws {
         let compositor = FrameCompositor()
         var config = CompositorConfig()
@@ -225,103 +308,233 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(eventually { centeredWide.value > 0 })
     }
 
+    private final class MixerTimeline: @unchecked Sendable {
+        private let lock = NSLock()
+        private var timeNs: UInt64 = 1_000_000_000
+        private var slots: [UInt64] = []
+        var captureSlots: [UInt64] { lock.withLock { slots } }
+        private var frames: [Data] = []
+
+        func makeMixer(micDelayMs: Int = 0, micMuted: Bool = false) -> AudioMixer {
+            let mixer = AudioMixer(uptimeNanoseconds: { self.lock.withLock { self.timeNs } })
+            var settings = AudioMixerSettings()
+            settings.isStreaming = true
+            settings.micDelayMs = micDelayMs
+            settings.micAudioMuted = micMuted
+            mixer.updateSettings(settings)
+            mixer.onMixedPCMFrame = { _ = self.record($0) }
+            mixer.onTimestampedPCMFrame = { _, captureNs in self.lock.withLock { self.slots.append(captureNs) } }
+            return mixer
+        }
+
+        func advance(_ milliseconds: UInt64) {
+            lock.withLock { timeNs += milliseconds * 1_000_000 }
+        }
+
+        func play(_ slots: Int, on mixer: AudioMixer) {
+            for _ in 0..<slots {
+                advance(20)
+                mixer.mixOnce()
+            }
+        }
+
+        func record(_ pcm: Data) -> Int {
+            lock.withLock { frames.append(pcm); return frames.count }
+        }
+
+        var count: Int { lock.withLock { frames.count } }
+
+        var audibleSlots: [Int] {
+            lock.withLock {
+                frames.enumerated().compactMap { index, pcm in
+                    pcm.contains(where: { $0 != 0 }) ? index + 1 : nil
+                }
+            }
+        }
+
+        func firstSample(inSlot slot: Int) -> Int16? {
+            lock.withLock {
+                guard frames.indices.contains(slot - 1), frames[slot - 1].count >= 2 else { return nil }
+                return frames[slot - 1].withUnsafeBytes { $0.loadUnaligned(as: Int16.self) }
+            }
+        }
+    }
+
+    func testMixerReportsIndividualCaptureSlotsAfterDelayedDelivery() {
+        let timeline = MixerTimeline(), mixer = timeline.makeMixer()
+        mixer.mixOnce()
+        timeline.advance(60)
+        mixer.mixOnce()
+        timeline.advance(200)
+        mixer.mixOnce()
+        let milliseconds = timeline.captureSlots.map { $0 / 1_000_000 }
+        XCTAssertEqual(milliseconds, [1000, 1020, 1040, 1060, 1220, 1240, 1260])
+    }
+
     func testSilentMetersPublishOnceWhilePCMContinues() {
-        let mixer = AudioMixer()
-        var settings = AudioMixerSettings()
-        settings.isStreaming = true
-        mixer.updateSettings(settings)
-        let meters = Counts()
-        let chunks = Counts()
+        let timeline = MixerTimeline(), meters = Counts()
+        let mixer = timeline.makeMixer()
         mixer.onLevelsUpdated = { _ in meters.increment() }
-        mixer.onMixedPCMFrame = { _ in chunks.increment() }
-        mixer.start()
-        defer { mixer.stop() }
-        XCTAssertTrue(eventually { chunks.value >= 6 && meters.value >= 1 })
+        mixer.mixOnce()
+        timeline.play(10, on: mixer)
+        XCTAssertEqual(timeline.count, 11)
         XCTAssertEqual(meters.value, 1)
     }
 
-    func testMutedMicrophoneDoesNotReplayIntoTheStreamAfterUnmute() throws {
-        let mixer = AudioMixer()
+    func testLiveMixerTimerDeliversContinuousMicrophoneInput() throws {
+        let mixer = AudioMixer(), audible = Counts()
+        let tone = try tonePacket()
         var settings = AudioMixerSettings()
         settings.isStreaming = true
-        settings.micAudioMuted = true
-        settings.micDelayMs = 300
         mixer.updateSettings(settings)
-        let packets = Counts()
-        let audible = Counts()
-        mixer.onMixedPCMFrame = { data in
-            if data.contains(where: { $0 != 0 }) { audible.increment() }
-            packets.increment()
+        mixer.onMixedPCMFrame = { pcm in
+            if pcm.contains(where: { $0 != 0 }) { audible.increment() }
         }
-        let tone = try tonePacket()
         mixer.start()
         defer { mixer.stop() }
-        XCTAssertTrue(eventually { packets.value >= 2 })
-        let beforeTone = packets.value
+        let deadline = DispatchTime.now() + .seconds(5)
+        while audible.value < 5 && DispatchTime.now() < deadline {
+            mixer.appendMicAudio(tone)
+            Thread.sleep(forTimeInterval: 0.020)
+        }
+        XCTAssertGreaterThanOrEqual(audible.value, 5)
+    }
+
+    func testMixerDiscontinuitySkipsExpiredSpeechAndAcceptsFreshInput() throws {
+        let speech = try tonePacket(), silence = try tonePacket(amplitude: 0)
+        for callbacksResumed in [false, true] {
+            let timeline = MixerTimeline()
+            let mixer = timeline.makeMixer()
+            for _ in 0..<10 {
+                mixer.appendMicAudio(speech)
+                timeline.advance(20)
+            }
+            mixer.appendMicAudio(silence)
+            timeline.advance(240)
+            if callbacksResumed { mixer.appendMicAudio(silence) }
+            mixer.mixOnce()
+            XCTAssertEqual(timeline.count, 3)
+            XCTAssertEqual(timeline.audibleSlots, [], "Expired samples replayed after the missed ticks")
+            mixer.appendMicAudio(speech)
+            timeline.play(2, on: mixer)
+            XCTAssertEqual(timeline.audibleSlots, [4])
+        }
+    }
+
+    func testInputArrivingBetweenRecoveryChunksDoesNotRepeatTheStall() throws {
+        let silence = try tonePacket(amplitude: 0)
+        nonisolated(unsafe) let tone = try tonePacket() // Immutable across the serial mixer callback.
+        for microphone in [false, true] {
+            for stallMs: UInt64 in [240, 400] {
+                for nextTickMs: UInt64 in [20, 240] {
+                    let timeline = MixerTimeline()
+                    let mixer = timeline.makeMixer()
+                    mixer.onMixedPCMFrame = { [weak mixer] pcm in
+                        if timeline.record(pcm) == 1 {
+                            if microphone { mixer?.appendMicAudio(tone) } else { mixer?.appendSystemAudio(tone) }
+                        }
+                    }
+                    if microphone { mixer.appendMicAudio(silence) } else { mixer.appendSystemAudio(silence) }
+                    timeline.advance(stallMs)
+                    mixer.mixOnce()
+                    XCTAssertEqual(timeline.count, 3)
+                    XCTAssertEqual(timeline.audibleSlots, [])
+                    timeline.advance(nextTickMs)
+                    mixer.mixOnce()
+                    if nextTickMs == 20 {
+                        XCTAssertEqual(timeline.audibleSlots, [4], "The recovered input repeated the original gap")
+                    } else {
+                        XCTAssertEqual(timeline.count, 6)
+                        XCTAssertEqual(timeline.audibleSlots, [], "The second stall must expire the single tone")
+                        if microphone { mixer.appendMicAudio(tone) } else { mixer.appendSystemAudio(tone) }
+                        timeline.play(1, on: mixer)
+                        XCTAssertEqual(timeline.audibleSlots, [7])
+                    }
+                }
+            }
+        }
+    }
+
+    func testMixerStallPreservesFutureMicrophoneDelayAndFreshDesktopInput() throws {
+        let timeline = MixerTimeline()
+        let mixer = timeline.makeMixer(micDelayMs: 300)
+        mixer.mixOnce()
+        mixer.appendMicAudio(try tonePacket(amplitude: 0.5))
+        timeline.play(1, on: mixer) // t=20 ms. The microphone tone is due at 320 ms.
+        timeline.advance(100)
+        mixer.appendSystemAudio(try tonePacket(amplitude: -0.25))
+        mixer.mixOnce()
+        XCTAssertEqual(timeline.count, 5)
+        XCTAssertEqual(timeline.audibleSlots, [5])
+        XCTAssertLessThan(try XCTUnwrap(timeline.firstSample(inSlot: 5)), 0)
+        timeline.play(9, on: mixer) // t=300 ms.
+        XCTAssertEqual(timeline.audibleSlots, [5])
+        timeline.play(1, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [5, 15])
+        XCTAssertGreaterThan(try XCTUnwrap(timeline.firstSample(inSlot: 15)), 0)
+    }
+
+    func testMutedMicrophoneDoesNotReplayIntoTheStreamAfterUnmute() throws {
+        let timeline = MixerTimeline()
+        let mixer = timeline.makeMixer(micDelayMs: 300, micMuted: true)
+        let tone = try tonePacket()
+        mixer.mixOnce()
         mixer.appendMicAudio(tone)
-        XCTAssertTrue(eventually { packets.value >= beforeTone + 3 })
-        settings.micAudioMuted = false
+        timeline.play(3, on: mixer)
+        var settings = AudioMixerSettings()
+        settings.isStreaming = true
+        settings.micDelayMs = 300
         mixer.updateSettings(settings)
-        let unmutedAt = packets.value
-        XCTAssertTrue(eventually { packets.value >= unmutedAt + 18 })
-        XCTAssertEqual(audible.value, 0, "Audio captured while muted escaped the lip-sync delay after unmuting")
+        timeline.play(18, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [], "Muted input escaped the microphone delay")
+        let freshSlot = timeline.count + 16 // One input tick plus the configured 15-slot delay.
         mixer.appendMicAudio(tone)
-        XCTAssertTrue(eventually { audible.value > 0 }, "New microphone input must remain audible after unmuting")
+        timeline.play(17, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [freshSlot])
     }
 
     func testMicrophoneChangeDropsDelayedAudioAndAcceptsTheNewSource() throws {
-        let mixer = AudioMixer(), manager = CaptureManager()
-        var settings = AudioMixerSettings()
-        settings.isStreaming = true
-        settings.micDelayMs = 300
-        mixer.updateSettings(settings)
-        let packets = Counts(), audible = Counts()
-        mixer.onMixedPCMFrame = { data in
-            if data.contains(where: { $0 != 0 }) { audible.increment() }
-            packets.increment()
-        }
-        let oldSession = AVCaptureSession()
-        manager.attachMicrophoneSession(oldSession, deviceID: "old", output: AVCaptureAudioDataOutput())
+        let timeline = MixerTimeline(), manager = CaptureManager()
+        let mixer = timeline.makeMixer(micDelayMs: 300)
+        manager.onMicAudioBuffer = { mixer.appendMicAudio($0) }
+        let oldSession = AVCaptureSession(), oldOutput = AVCaptureAudioDataOutput()
+        let oldConnection = AVCaptureConnection(inputPorts: [], output: oldOutput)
+        manager.attachMicrophoneSession(oldSession, deviceID: "old", output: oldOutput)
         let cleared = expectation(description: "Microphone detach flushes its input")
         manager.onMicAudioEnded = {
             mixer.clearMicInput()
             cleared.fulfill()
         }
         let tone = try tonePacket()
-        mixer.start()
-        defer { mixer.stop() }
-        XCTAssertTrue(eventually { packets.value >= 2 })
-        mixer.appendMicAudio(tone)
-        let before = packets.value
-        XCTAssertTrue(eventually { packets.value >= before + 2 })
+        mixer.mixOnce()
+        manager.captureOutput(oldOutput, didOutput: tone, from: oldConnection)
+        timeline.play(2, on: mixer)
         NotificationCenter.default.post(name: AVCaptureSession.didStopRunningNotification, object: oldSession)
-        wait(for: [cleared], timeout: 1)
-        let after = packets.value
-        XCTAssertTrue(eventually { packets.value >= after + 18 })
-        XCTAssertEqual(audible.value, 0)
-        mixer.appendMicAudio(tone)
-        XCTAssertTrue(eventually { audible.value > 0 })
+        wait(for: [cleared], timeout: 2)
+        let newOutput = AVCaptureAudioDataOutput()
+        let newConnection = AVCaptureConnection(inputPorts: [], output: newOutput)
+        manager.attachMicrophoneSession(AVCaptureSession(), deviceID: "new", output: newOutput)
+        manager.captureOutput(oldOutput, didOutput: tone, from: oldConnection)
+        timeline.play(18, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [])
+        let freshSlot = timeline.count + 16
+        manager.captureOutput(newOutput, didOutput: tone, from: newConnection)
+        timeline.play(17, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [freshSlot])
     }
 
     func testReplacingScreenCaptureDropsQueuedDesktopAudio() throws {
-        let mixer = AudioMixer()
-        var settings = AudioMixerSettings()
-        settings.isStreaming = true
-        mixer.updateSettings(settings)
+        let timeline = MixerTimeline()
+        let mixer = timeline.makeMixer()
         let tone = try tonePacket()
         mixer.appendSystemAudio(tone)
         mixer.clearSystemInput()
-        let packets = Counts(), audible = Counts()
-        mixer.onMixedPCMFrame = { data in
-            if data.contains(where: { $0 != 0 }) { audible.increment() }
-            packets.increment()
-        }
-        mixer.start()
-        defer { mixer.stop() }
-        XCTAssertTrue(eventually { packets.value >= 3 })
-        XCTAssertEqual(audible.value, 0)
+        mixer.mixOnce()
+        timeline.play(2, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [])
         mixer.appendSystemAudio(tone)
-        XCTAssertTrue(eventually { audible.value > 0 })
+        timeline.play(2, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [4])
     }
 
     @MainActor
@@ -341,10 +554,10 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertFalse(vm.isPreviewManuallyPaused)
     }
 
-    private func tonePacket() throws -> CMSampleBuffer {
+    private func tonePacket(amplitude: Float = 0.5) throws -> CMSampleBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
                                                  channels: 2, interleaved: true))
-        let samples = [Float](repeating: 0.5, count: AudioMixer.chunkFrames * 2)
+        let samples = [Float](repeating: amplitude, count: AudioMixer.chunkFrames * 2)
         let size = samples.count * MemoryLayout<Float>.size
         var block: CMBlockBuffer?
         XCTAssertEqual(CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: size,

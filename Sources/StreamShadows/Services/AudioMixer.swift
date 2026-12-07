@@ -98,6 +98,12 @@ public struct FloatRingBuffer: Sendable {
         count -= available
     }
 
+    mutating func discardOldest(_ requested: Int) {
+        let removed = min(requested, count)
+        head = (head + removed) % capacity
+        count -= removed
+    }
+
     public mutating func clear() {
         head = 0
         tail = 0
@@ -160,6 +166,8 @@ public final class AudioMixer: @unchecked Sendable {
     private var micResampler = StereoStreamResampler()
     private var micInputRevision: UInt64 = 0
     private var systemInputRevision: UInt64 = 0
+    private var micBufferEndNs: UInt64 = 0
+    private var systemBufferEndNs: UInt64 = 0
     private var processedMicRevision: UInt64 = 0  // Owned by mixQueue.
     private var lastMicDelayMs: Int = 0
     private var micGateGain: Float = 1.0
@@ -183,9 +191,24 @@ public final class AudioMixer: @unchecked Sendable {
     private let mixQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.audiomixer", qos: .userInteractive)
 
     public var onMixedPCMFrame: (@Sendable (Data) -> Void)?
+    /// The first stereo sample in each 20 ms block, on the video capture uptime clock.
+    var onTimestampedPCMFrame: (@Sendable (Data, UInt64) -> Void)?
     public var onLevelsUpdated: (@Sendable (AudioLevels) -> Void)?
 
-    public init() {}
+    private let uptimeNanoseconds: @Sendable () -> UInt64
+
+    public convenience init() {
+        self.init(uptimeNanoseconds: { DispatchTime.now().uptimeNanoseconds })
+    }
+
+    init(uptimeNanoseconds: @escaping @Sendable () -> UInt64) {
+        self.uptimeNanoseconds = uptimeNanoseconds
+    }
+
+    // Drive the same serial mixer tick with a supplied clock when no timer is running.
+    func mixOnce() {
+        mixQueue.sync { mixTick() }
+    }
 
     public func updateSettings(_ newSettings: AudioMixerSettings) {
         lock.lock()
@@ -199,7 +222,7 @@ public final class AudioMixer: @unchecked Sendable {
         }
         settings = newSettings
         if !wasStreaming && newSettings.isStreaming {
-            streamStartUptimeNs = DispatchTime.now().uptimeNanoseconds
+            streamStartUptimeNs = uptimeNanoseconds()
             emittedStreamChunks = 0
         } else if wasStreaming && !newSettings.isStreaming {
             streamStartUptimeNs = 0
@@ -259,6 +282,7 @@ public final class AudioMixer: @unchecked Sendable {
         micResampler = StereoStreamResampler()
         micInputRevision &+= 1
         micBuffer.clear()
+        micBufferEndNs = 0
         currentMicPeak = 0
         // mixQueue observes the revision before processing its next delay-line chunk.
     }
@@ -271,6 +295,7 @@ public final class AudioMixer: @unchecked Sendable {
         systemResampler = StereoStreamResampler()
         systemInputRevision &+= 1
         systemBuffer.clear()
+        systemBufferEndNs = 0
         currentSystemPeak = 0
     }
 
@@ -282,7 +307,7 @@ public final class AudioMixer: @unchecked Sendable {
         guard revision == systemInputRevision else { return }
         let stereo = systemResampler.convert(input.samples, from: input.rate)
         currentSystemPeak = max(Self.peakMagnitude(stereo) * abs(settings.systemAudioVolume), currentSystemPeak * 0.7)
-        systemBuffer.push(stereo)
+        Self.appendCaptured(stereo, to: &systemBuffer, endTime: &systemBufferEndNs, now: uptimeNanoseconds())
     }
 
     public func appendMicAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -293,7 +318,23 @@ public final class AudioMixer: @unchecked Sendable {
         guard revision == micInputRevision else { return }
         let stereo = micResampler.convert(input.samples, from: input.rate)
         currentMicPeak = max(Self.peakMagnitude(stereo) * abs(settings.micAudioVolume), currentMicPeak * 0.7)
-        micBuffer.push(stereo)
+        Self.appendCaptured(stereo, to: &micBuffer, endTime: &micBufferEndNs, now: uptimeNanoseconds())
+    }
+
+    private static func appendCaptured(_ samples: [Float], to buffer: inout FloatRingBuffer,
+                                       endTime: inout UInt64, now: UInt64) {
+        guard !samples.isEmpty else { return }
+        if buffer.count > 0, endTime > 0 {
+            // Do not attach speech from before a capture interruption to the timestamp
+            // of the first packet after it. Fill only the gap that can fit in the input ring.
+            let seconds = min(0.5, Double(now - endTime) / 1_000_000_000)
+            let missing = Int(seconds * sampleRate) * channels - samples.count
+            if missing > 3 * chunkFrames * channels {
+                buffer.push([Float](repeating: 0, count: missing))
+            }
+        }
+        buffer.push(samples)
+        endTime = now
     }
 
     private static func peakMagnitude(_ samples: [Float]) -> Float {
@@ -303,8 +344,27 @@ public final class AudioMixer: @unchecked Sendable {
         return peak.isFinite ? peak : 0
     }
 
+    // Reconstruct the bounded portion of the input timeline still needed after a missed deadline.
+    // Use the old buffer endpoint to place captured samples, then anchor the reconstructed
+    // window to this tick so captures arriving between recovery chunks extend the new timeline.
+    private static func recoverInput(_ buffer: inout FloatRingBuffer, endTime: inout UInt64, now: UInt64,
+                                     history: Int, output: Int) -> [Float] {
+        guard buffer.count > 0 else { return [Float](repeating: 0, count: history) }
+        let window = history + output
+        let age = now > endTime ? now - endTime : 0
+        let silence = min(window, Int(age / 20_000_000) * chunkFrames * channels)
+        let end = window - silence
+        let available = min(end, buffer.count)
+        buffer.discardOldest(buffer.count - available)
+        var samples = [Float](repeating: 0, count: window)
+        samples.replaceSubrange((end - available)..<end, with: buffer.pop(count: available))
+        buffer.push(Array(samples.suffix(output)))
+        endTime = max(endTime, now)
+        return Array(samples.prefix(history))
+    }
+
     private func mixTick() {
-        let nowNs = DispatchTime.now().uptimeNanoseconds
+        let nowNs = uptimeNanoseconds()
 
         lock.lock()
         let cfg = settings
@@ -313,8 +373,13 @@ public final class AudioMixer: @unchecked Sendable {
             lock.unlock()
             return
         }
-        let micRevision = micInputRevision
-        let systemRevision = systemInputRevision
+        if processedMicRevision != micInputRevision {
+            micDelayLine.clear()
+            lastMicDelayMs = 0
+            micGateGain = 1
+            processedMicRevision = micInputRevision
+        }
+        configureMicDelay(cfg.micAudioEnabled && !cfg.micAudioMuted && cfg.micAudioVolume > 0 ? cfg.micDelayMs : 0)
         let chunksToEmit: Int
         if cfg.isStreaming {
             if streamStartUptimeNs == 0 {
@@ -323,16 +388,28 @@ public final class AudioMixer: @unchecked Sendable {
             }
             let elapsedNs = nowNs >= streamStartUptimeNs ? (nowNs - streamStartUptimeNs) : 0
             let expectedChunks = (elapsedNs / 20_000_000) + 1
-            if expectedChunks > emittedStreamChunks {
-                // Cap catch-up to at most 3 chunks per tick to avoid bursts
-                chunksToEmit = Int(min(3, expectedChunks - emittedStreamChunks))
-                emittedStreamChunks += UInt64(chunksToEmit)
-            } else {
-                chunksToEmit = 0
+            let due = expectedChunks > emittedStreamChunks ? expectedChunks - emittedStreamChunks : 0
+            chunksToEmit = Int(min(due, 3))
+            if due > 3 {
+                let samplesPerChunk = Self.chunkFrames * Self.channels
+                let output = chunksToEmit * samplesPerChunk
+                // Skip expired playout slots. A microphone sample already delayed for a
+                // future slot must survive, as must input arriving just before this tick.
+                let advance = min(micDelayLine.count, Int(due - 3) * samplesPerChunk)
+                let pending = Self.recoverInput(&micBuffer, endTime: &micBufferEndNs, now: nowNs,
+                                                history: advance, output: output)
+                micDelayLine.discardOldest(advance)
+                micDelayLine.push(pending)
+                _ = Self.recoverInput(&systemBuffer, endTime: &systemBufferEndNs, now: nowNs,
+                                      history: 0, output: output)
             }
+            emittedStreamChunks = max(emittedStreamChunks, expectedChunks)
         } else {
             chunksToEmit = 1
         }
+        let firstSlotNs = cfg.isStreaming ? streamStartUptimeNs + (emittedStreamChunks - UInt64(chunksToEmit)) * 20_000_000 : 0
+        let micRevision = micInputRevision
+        let systemRevision = systemInputRevision
         lock.unlock()
 
         guard chunksToEmit > 0 else { return }
@@ -345,17 +422,11 @@ public final class AudioMixer: @unchecked Sendable {
         var latestMicPeak: Float = 0
         var latestMasterPeak: Float = 0
 
-        for _ in 0..<chunksToEmit {
+        for slot in 0..<chunksToEmit {
             lock.lock()
             guard micInputRevision == micRevision && systemInputRevision == systemRevision else {
                 lock.unlock()
                 return
-            }
-            if processedMicRevision != micRevision {
-                micDelayLine.clear()
-                lastMicDelayMs = 0
-                micGateGain = 1
-                processedMicRevision = micRevision
             }
             systemBuffer.pop(into: &sysChunkScratch)
             micBuffer.pop(into: &micChunkScratch)
@@ -367,15 +438,11 @@ public final class AudioMixer: @unchecked Sendable {
 
             let processedMic: [Float]
             if micGain > 0 {
-                processedMic = applyMicProcessing(micChunkScratch, delayMs: cfg.micDelayMs, gateThreshold: cfg.micNoiseGateThreshold)
+                processedMic = applyMicProcessing(micChunkScratch, gateThreshold: cfg.micNoiseGateThreshold)
                 if cfg.micMonitoringEnabled {
                     micMonitor.play(interleavedStereo: processedMic, gain: micGain)
                 }
             } else {
-                if lastMicDelayMs != 0 {
-                    micDelayLine.clear()
-                    lastMicDelayMs = 0
-                }
                 micGateGain = 1.0
                 processedMic = micChunkScratch
             }
@@ -402,6 +469,7 @@ public final class AudioMixer: @unchecked Sendable {
 
             // Only emit PCM to FFmpeg when actively streaming
             if cfg.isStreaming && lock.withLock({ micRevision == micInputRevision && systemRevision == systemInputRevision }) {
+                onTimestampedPCMFrame?(pcmData, firstSlotNs + UInt64(slot) * 20_000_000)
                 onMixedPCMFrame?(pcmData)
             }
         }
@@ -419,24 +487,21 @@ public final class AudioMixer: @unchecked Sendable {
         onLevelsUpdated?(levels)
     }
 
-    private func applyMicProcessing(_ samples: [Float], delayMs: Int, gateThreshold: Float) -> [Float] {
-        // 1. Apply optional lip-sync delay (0...300ms)
-        let clampedDelay = max(0, min(300, delayMs))
+    private func configureMicDelay(_ delayMs: Int) {
+        let delay = max(0, min(300, delayMs))
+        guard lastMicDelayMs != delay else { return }
+        micDelayLine.clear()
+        let samples = delay * Int(Self.sampleRate) / 1_000 * Self.channels
+        micDelayLine.push([Float](repeating: 0, count: samples))
+        lastMicDelayMs = delay
+    }
+
+    private func applyMicProcessing(_ samples: [Float], gateThreshold: Float) -> [Float] {
         let delayed: [Float]
-        if clampedDelay > 0 {
-            let delaySamples = (clampedDelay * Int(Self.sampleRate) / 1000) * Self.channels
-            if lastMicDelayMs != clampedDelay {
-                micDelayLine.clear()
-                micDelayLine.push([Float](repeating: 0, count: delaySamples))
-                lastMicDelayMs = clampedDelay
-            }
+        if lastMicDelayMs > 0 {
             micDelayLine.push(samples)
             delayed = micDelayLine.pop(count: samples.count)
         } else {
-            if lastMicDelayMs != 0 {
-                micDelayLine.clear()
-                lastMicDelayMs = 0
-            }
             delayed = samples
         }
 

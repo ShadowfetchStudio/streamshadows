@@ -27,6 +27,22 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertEqual(queue.droppedAudioPackets, 0)
     }
 
+    func testDrainedQueueReleasesPayloadBeforeNextPush() {
+        let released = expectation(description: "Sent payload released while the stream is idle")
+        var queue = LiveSendQueue(budgetMs: 500)
+        func sendOneFrame() {
+            let bytes = UnsafeMutableRawPointer.allocate(byteCount: 65_536, alignment: 16)
+            let data = Data(bytesNoCopy: bytes, count: 65_536, deallocator: .custom { buffer, _ in
+                buffer.deallocate()
+                released.fulfill()
+            })
+            queue.push(LiveOutgoingPacket(kind: .video, isKeyframe: true, captureNs: 10, data: data), now: 10)
+            XCTAssertNotNil(queue.next(now: 10).packet)
+        }
+        sendOneFrame()
+        withExtendedLifetime(queue) { wait(for: [released], timeout: 0.2) }
+    }
+
     func testStaleVideoIsSkippedToTheNextKeyframe() {
         var queue = LiveSendQueue(budgetMs: 500)
         let base: UInt64 = 10_000 * ms
@@ -178,6 +194,13 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertEqual(single[single.firstIndex(of: "-fps_mode")! + 1], "vfr")
         XCTAssertEqual(single[single.firstIndex(of: "-enc_time_base:v")! + 1], "1/1000")
         XCTAssertTrue(single.contains { $0.hasPrefix("settb=1/1000,") })
+        XCTAssertFalse(single.contains("-af"), "Explicit raw FIFOs preserve the PCM sample clock")
+        let interleaved = RTMPStreamer.buildFFmpegArguments(preset: .p1080_30, encoder: .softwareX264,
+                                                            destinationURLs: ["rtmp://127.0.0.1/live/k"])
+        XCTAssertTrue(interleaved.contains("matroska"))
+        XCTAssertEqual(interleaved.filter { $0 == "-i" }.count, 1)
+        XCTAssertFalse(interleaved.contains("-vf"))
+        XCTAssertFalse(interleaved.contains("-af"))
         let buffer = RTMPStreamer.sendBufferBytes(
             profile: PublishingProfile(preset: .p1080_30, platforms: [], latencyMode: .ultraLow),
             latencyMode: .ultraLow

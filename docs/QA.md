@@ -1,5 +1,7 @@
 # StreamShadows 1.5.0 media QA
 
+The [2.6.0 release audit](RELEASE-2.6.0-AUDIT.md) covers the shipping build. Its [mixed-media endurance results](benchmarks/2.6.0/README.md#mixed-media-endurance) include each recording, both receivers and the resource samples. Earlier release measurements follow.
+
 December 2, 2026. Tests ran on an Apple M6 Mac mini with 12 CPU cores, 24 GB memory and macOS 27.2.1. The release configuration used Swift 6.4 and FFmpeg/FFprobe 9.0.2. The reference was the 1.4.0 source at `2723acb`. All receiver addresses were loopback, all sources were synthetic and all recordings were temporary.
 
 ## Reproduce

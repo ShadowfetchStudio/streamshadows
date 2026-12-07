@@ -28,16 +28,13 @@ public enum RTMPStreamerError: LocalizedError, Sendable {
 /// Manages FFmpeg hardware/software encoding and RTMP(S) output to one or multiple platforms.
 public final class RTMPStreamer: @unchecked Sendable {
     public static let maxPendingVideoFrames = 1
-    public static let maxPendingAudioFrames = 8
+    public static let maxPendingAudioFrames = StreamLatencyMode.balanced.liveSendBudgetMs / Int(LiveAudioClock.chunkMs)
 
     private let lock = NSLock()
     private let lifecycle = NSLock()
     private let finalization = DispatchGroup()
     private var process: Process?
-    private var tempDirURL: URL?
 
-    private var videoFD: Int32 = -1
-    private var audioFD: Int32 = -1
     private var stdinHandle: FileHandle?
     private var isStopping = true
     private var secretsToRedact: [String] = []
@@ -54,13 +51,13 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var latestPendingVideoFrame: PooledFrameBuffer?
     private var latestPendingVideoEnqueueNs: UInt64 = 0
     private var videoDrainScheduled = false
-    private var pendingAudioFrames: Int = 0
+    private var scheduledPCMBlocks: Int = 0
     private var droppedFrames = 0
     public var droppedVideoFrames: Int { lock.withLock { droppedFrames + liveQueue.droppedVideoPackets } }
     private var latestPipelineLatencyMs: Double?
     public var currentPipelineLatencyMs: Double? { lock.withLock { latestPipelineLatencyMs } }
 
-    // Native hardware path: age-bounded send queue, congestion bitrate control and a shared media clock.
+    // The same age-bounded queue holds native encoded media or the software publisher's pending PCM.
     private var liveQueue = LiveSendQueue(budgetMs: StreamLatencyMode.ultraLow.liveSendBudgetMs)
     private var liveDrainScheduled = false
     private var bitrateController: AdaptiveBitrateController?
@@ -71,6 +68,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var audioClock = LiveAudioClock()
     private var liveTimeline = LiveTimeline() // Owned by encodedWriteQueue.
     // Backlog on FFmpeg's connection, refreshed at most every 50 ms. Owned by encodedWriteQueue.
+    private var monitorsSocketBacklog = false
     private var socketBacklogMs: Double = 0
     private var socketBacklogSampledNs: UInt64 = 0
     private var activeAudioKbps = 0
@@ -85,7 +83,6 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var vtEncoder: VideoToolboxEncoder? // Owned by videoWriteQueue.
     private var useNativeHardwareEncoder = false
     private var hasWrittenFirstVideoPacket = false
-    private var matroskaAudioChunkIndex: UInt64 = 0
     private var activeVideoSize: (width: Int, height: Int) = (0, 0)
     private var activePublishingFPS: Int = 30
     private var activeBitrateKbps: Int = 3000
@@ -94,7 +91,6 @@ public final class RTMPStreamer: @unchecked Sendable {
 
     private let videoWriteQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.rtmp.video", qos: .userInteractive)
     private let encodedWriteQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.rtmp.encoded", qos: .userInteractive)
-    private let audioWriteQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.rtmp.audio", qos: .userInteractive)
 
     public var onTelemetry: (@Sendable (StreamTelemetry) -> Void)?
     public var onLogLine: (@Sendable (String) -> Void)?
@@ -158,9 +154,10 @@ public final class RTMPStreamer: @unchecked Sendable {
         return escaped
     }
 
+    /// A single input carries timestamped Matroska. Supplying two paths selects the raw FIFO CLI format.
     public static func buildFFmpegArguments(
-        videoPipePath: String,
-        audioPipePath: String,
+        videoPipePath: String = "pipe:0",
+        audioPipePath: String? = nil,
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
         destinationURLs: [String],
@@ -180,7 +177,7 @@ public final class RTMPStreamer: @unchecked Sendable {
             : ["-nostdin", "-hide_banner", "-loglevel", "warning", "-stats"]
 
         if nativeVT {
-            args += RawCaptureInputs.preEncodedMatroskaArguments()
+            args += RawCaptureInputs.matroskaArguments()
             args += [
                 "-map", "0:v:0",
                 "-map", "0:a:0",
@@ -191,22 +188,18 @@ public final class RTMPStreamer: @unchecked Sendable {
                 "-muxpreload", "0"
             ]
         } else {
-            args += RawCaptureInputs.arguments(
-                video: videoPipePath,
-                audio: audioPipePath,
-                preset: preset,
-                fps: fps,
-                latencyMode: latencyMode
-            )
+            if let audioPipePath {
+                args += RawCaptureInputs.arguments(video: videoPipePath, audio: audioPipePath,
+                                                   preset: preset, fps: fps, latencyMode: latencyMode)
+                args += ["-map", "0:v:0", "-map", "1:a:0",
+                         "-vf", "settb=1/1000,setpts=(RTCTIME-RTCSTART)/(1000000*TB)"]
+            } else {
+                args += RawCaptureInputs.matroskaArguments(path: videoPipePath)
+                args += ["-map", "0:v:0", "-map", "0:a:0"]
+            }
             args += [
-                "-map", "0:v:0",
-                "-map", "1:a:0",
                 "-c:v", encoder.rawValue,
                 "-pix_fmt", encoder == .hardwareVideoToolbox ? "nv12" : "yuv420p",
-                // Millisecond filter and encoder timebases: frames FFmpeg reads in a burst keep distinct
-                // wall-clock stamps, so variable-frame-rate output never discards them as duplicates of
-                // the same 1/fps tick (which halved the frame rate on slower Macs).
-                "-vf", "settb=1/1000,setpts=(RTCTIME-RTCSTART)/(1000000*TB)",
                 // Never duplicate frames to hit a constant rate: on a slow uplink invented duplicates
                 // would be encoded at full CBR ahead of fresh pictures and the delay would only grow.
                 // Frames StreamShadows skipped stay skipped, which also lowers the bitrate to fit.
@@ -237,6 +230,10 @@ public final class RTMPStreamer: @unchecked Sendable {
                     "-bufsize", "\(bufsizeKbps)k",
                     "-preset", "veryfast",
                     "-tune", "zerolatency",
+                    // The frame-count GOP can span many seconds when capture or x264 drops frames.
+                    // A recovered destination needs an IDR on the next available deadline frame.
+                    "-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+\(keyframeSeconds)))",
+                    "-forced-idr", "1",
                     // fps= tells x264's rate control the real frame rate; with the millisecond timebase it
                     // would otherwise budget CBR for 1000 fps and collapse to about 100 kbps on static scenes.
                     "-x264-params", "nal-hrd=cbr:rc-lookahead=0:sync-lookahead=0:sliced-threads=1:fps=\(fps)"
@@ -254,6 +251,9 @@ public final class RTMPStreamer: @unchecked Sendable {
 
         let sendBuffer = sendBufferBytes(profile: profile, latencyMode: latencyMode)
         if destinationURLs.count == 1, let onlyURL = destinationURLs.first {
+            if onlyURL.lowercased().hasPrefix("rtmps://") {
+                args.append(contentsOf: ["-tls_verify", "1"])
+            }
             args.append(contentsOf: [
                 "-tcp_nodelay", "1",
                 // macOS auto-tunes TCP send buffers up to 4 MB (about 7 s of a 4.5 Mbps stream). Bound it so a
@@ -277,7 +277,10 @@ public final class RTMPStreamer: @unchecked Sendable {
             }
             args.append(contentsOf: ["-flags", "+global_header", "-flush_packets", "1", "-use_fifo", "1", "-fifo_options", fifoOptions])
             let teeTargets = destinationURLs
-                .map { "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(sendBuffer):rw_timeout=10000000:flvflags=no_duration_filesize]\(escapeTeeTarget($0))" }
+                .map { url in
+                    let tls = url.lowercased().hasPrefix("rtmps://") ? ":tls_verify=1" : ""
+                    return "[f=flv:onfail=ignore:tcp_nodelay=1:send_buffer_size=\(sendBuffer):rw_timeout=10000000:flvflags=no_duration_filesize\(tls)]\(escapeTeeTarget(url))"
+                }
                 .joined(separator: "|")
             args.append(contentsOf: [
                 "-f", "tee",
@@ -363,32 +366,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         let keyframeSeconds = profile.keyframeSeconds
         let useNativeVT = (encoder == .hardwareVideoToolbox)
 
-        var sessionDir: URL? = nil
-        var videoPipeURL: URL? = nil
-        var audioPipeURL: URL? = nil
-        if !useNativeVT {
-            let dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("streamshadows-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
-            let vURL = dir.appendingPathComponent("video.fifo")
-            let aURL = dir.appendingPathComponent("audio.fifo")
-            guard mkfifo(vURL.path, 0o600) == 0 else {
-                try? FileManager.default.removeItem(at: dir)
-                throw RTMPStreamerError.pipeCreationFailed("video FIFO errno=\(errno)")
-            }
-            guard mkfifo(aURL.path, 0o600) == 0 else {
-                try? FileManager.default.removeItem(at: dir)
-                throw RTMPStreamerError.pipeCreationFailed("audio FIFO errno=\(errno)")
-            }
-            sessionDir = dir
-            videoPipeURL = vURL
-            audioPipeURL = aURL
-        }
-
         let args = Self.buildFFmpegArguments(
-            videoPipePath: videoPipeURL?.path ?? "pipe:0",
-            audioPipePath: audioPipeURL?.path ?? "pipe:0",
             preset: preset,
             encoder: encoder,
             destinationURLs: urls,
@@ -403,9 +381,13 @@ public final class RTMPStreamer: @unchecked Sendable {
         proc.arguments = args
         proc.environment = Self.encoderEnvironment(ProcessInfo.processInfo.environment)
 
-        let stdinPipe: Pipe? = useNativeVT ? Pipe() : nil
-        if let stdinPipe {
-            proc.standardInput = stdinPipe
+        let stdinPipe = Pipe()
+        // Give Process the handle explicitly so Foundation leaves the startup monitor's read end open.
+        proc.standardInput = stdinPipe.fileHandleForReading
+        if !useNativeVT {
+            // A small, complete header fits the empty pipe before either producer can submit media.
+            let header = TimestampedCapture.nv12Header(width: preset.width, height: preset.height, fps: publishingFPS)
+            try stdinPipe.fileHandleForWriting.write(contentsOf: header)
         }
         let stderrPipe = Pipe()
         proc.standardError = stderrPipe
@@ -413,8 +395,7 @@ public final class RTMPStreamer: @unchecked Sendable {
 
         lock.lock()
         self.process = proc
-        self.tempDirURL = sessionDir
-        self.stdinHandle = stdinPipe?.fileHandleForWriting
+        self.stdinHandle = useNativeVT ? stdinPipe.fileHandleForWriting : nil
         self.isStopping = false
         self.secretsToRedact = secrets
         self.lastErrorLine = nil
@@ -426,19 +407,23 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.latestPendingVideoFrame = nil
         self.latestPendingVideoEnqueueNs = 0
         self.videoDrainScheduled = false
-        self.pendingAudioFrames = 0
+        self.scheduledPCMBlocks = 0
         self.droppedFrames = 0
         self.latestPipelineLatencyMs = nil
         self.useNativeHardwareEncoder = useNativeVT
-        self.hasWrittenFirstVideoPacket = !useNativeVT
-        self.matroskaAudioChunkIndex = 0
+        self.hasWrittenFirstVideoPacket = false
         self.activeVideoSize = (preset.width, preset.height)
         self.activePublishingFPS = publishingFPS
         self.activeBitrateKbps = profile.videoKbps
         self.activeKeyframeIntervalSeconds = keyframeSeconds
         self.activeLatencyMode = latencyMode
         self.activeAudioKbps = profile.audioKbps
-        self.liveQueue = LiveSendQueue(budgetMs: latencyMode.liveSendBudgetMs)
+        if useNativeVT {
+            self.liveQueue = LiveSendQueue(budgetMs: latencyMode.liveSendBudgetMs)
+        } else {
+            let blocks = latencyMode.liveSendBudgetMs / Int(LiveAudioClock.chunkMs)
+            self.liveQueue = LiveSendQueue(budgetMs: latencyMode.liveSendBudgetMs, maxItems: min(blocks, Self.maxPendingAudioFrames))
+        }
         self.liveDrainScheduled = false
         self.bitrateController = (useNativeVT && urls.count == 1)
             ? AdaptiveBitrateController(targetKbps: profile.videoKbps, budgetMs: latencyMode.liveSendBudgetMs)
@@ -450,13 +435,16 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.audioClock = LiveAudioClock()
         self.latestSendDelayMs = nil
         self.liveBitrateKbps = useNativeVT ? profile.videoKbps : nil
-        lock.unlock()
-        // Serial queue: the reset runs before this session's first drain.
+        // Schedule this before unlocking: a concurrent producer can now see the new process
+        // only after its timeline and backlog reset are ahead of its drain on the serial queue.
+        let singleDestination = urls.count == 1
         encodedWriteQueue.async { [weak self] in
             self?.liveTimeline = LiveTimeline()
+            self?.monitorsSocketBacklog = singleDestination
             self?.socketBacklogMs = 0
             self?.socketBacklogSampledNs = 0
         }
+        lock.unlock()
 
         let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self, weak proc] line in
             if let proc { self?.handleStderrLine(line, from: proc) }
@@ -475,7 +463,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                 return (stopping, self.lastErrorLine)
             }
 
-            self.cleanupPipesAndTempDir()
+            self.cleanupInput()
             let message: String?
             if !wasStopping {
                 if let detail, !detail.isEmpty {
@@ -492,27 +480,60 @@ public final class RTMPStreamer: @unchecked Sendable {
         do {
             try proc.run()
         } catch {
-            try? stdinPipe?.fileHandleForReading.close()
+            try? stdinPipe.fileHandleForReading.close()
+            try? stdinPipe.fileHandleForWriting.close()
             try? stderrPipe.fileHandleForWriting.close()
             diagnostics.finish()
             completion.leave()
-            cleanupPipesAndTempDir()
+            cleanupInput()
             throw RTMPStreamerError.processFailedToStart(error.localizedDescription)
         }
-        // Close parent's unused ends so EOF arrives immediately when FFmpeg exits.
-        try? stdinPipe?.fileHandleForReading.close()
         try? stderrPipe.fileHandleForWriting.close()
-
-        monitorProgress(of: proc)
-
-        if let vPath = videoPipeURL?.path, let aPath = audioPipeURL?.path {
-            // Open both FIFOs non-blocking with a bounded retry loop so an early ffmpeg crash never deadlocks the queues
+        if useNativeVT {
+            try? stdinPipe.fileHandleForReading.close()
+        } else {
             videoWriteQueue.async { [weak self] in
-                self?.openFIFOWithRetry(path: vPath, process: proc, isVideo: true)
+                self?.waitForSoftwareInput(stdinPipe, process: proc)
             }
-            audioWriteQueue.async { [weak self] in
-                self?.openFIFOWithRetry(path: aPath, process: proc, isVideo: false)
+        }
+        monitorProgress(of: proc)
+    }
+
+    /// The prewritten Matroska header is the only data in the pipe. Its read end
+    /// stops being readable as soon as FFmpeg consumes the header. Keep the old
+    /// five-second startup diagnosis without waiting for the ingest connection.
+    private func waitForSoftwareInput(_ pipe: Pipe, process owner: Process) {
+        let reader = pipe.fileHandleForReading
+        let writer = pipe.fileHandleForWriting
+        var opened = false
+        defer {
+            try? reader.close()
+            if !opened { try? writer.close() }
+        }
+        var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        let deadline = DispatchTime.now() + 5
+        while DispatchTime.now() < deadline {
+            guard lock.withLock({ process === owner && !isStopping }), owner.isRunning else { return }
+            let result = poll(&descriptor, 1, 0)
+            if result == 0 {
+                opened = lock.withLock {
+                    guard process === owner, !isStopping else { return false }
+                    stdinHandle = writer
+                    if latestPendingVideoFrame != nil, !videoDrainScheduled {
+                        videoDrainScheduled = true
+                        videoWriteQueue.async { [weak self] in self?.drainLatestVideoFrames(owner: owner) }
+                    }
+                    return true
+                }
+                return
             }
+            if result < 0 && errno != EINTR { break }
+            usleep(10_000)
+        }
+        lock.withLock {
+            guard process === owner, !isStopping, owner.isRunning else { return }
+            lastErrorLine = "FFmpeg did not read its media input. Check the FFmpeg path in Output."
+            kill(owner.processIdentifier, SIGKILL)
         }
     }
 
@@ -536,74 +557,28 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
     }
 
-    private func openFIFOWithRetry(path: String, process: Process, isVideo: Bool) {
-        let deadline = Date().addingTimeInterval(5.0)
-        while Date() < deadline {
-            lock.lock()
-            let stopping = isStopping || self.process !== process
-            lock.unlock()
-            if stopping || !process.isRunning {
-                return
-            }
-
-            let fd = Darwin.open(path, O_WRONLY | O_NONBLOCK)
-            if fd >= 0 {
-                // Switch to blocking writes once reader has opened the FIFO
-                let flags = fcntl(fd, F_GETFL, 0)
-                if flags >= 0 {
-                    _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
-                }
-
-                lock.lock()
-                if isStopping || self.process !== process {
-                    lock.unlock()
-                    Darwin.close(fd)
-                } else {
-                    if isVideo {
-                        self.videoFD = fd
-                    } else {
-                        self.audioFD = fd
-                    }
-                    lock.unlock()
-                }
-                return
-            }
-
-            // ENXIO means ffmpeg hasn't opened the read end yet; retry shortly
-            if errno == ENXIO || errno == EINTR {
-                usleep(10_000) // 10ms
-                continue
-            } else {
-                break
-            }
-        }
-        lock.withLock {
-            guard self.process === process, !isStopping, process.isRunning else { return }
-            lastErrorLine = "FFmpeg could not open the \(isVideo ? "video" : "audio") input. Check the FFmpeg path in Output."
-            kill(process.processIdentifier, SIGKILL)
-        }
-    }
-
     /// Writes a pooled BGRA video frame using a 1-slot latest-frame mailbox (drop-oldest) so
     /// encoder or network backpressure never builds a stale multi-frame backlog.
     public func writeVideoFrame(_ buffer: PooledFrameBuffer) {
         let nowNs = DispatchTime.now().uptimeNanoseconds
         lock.lock()
-        let pipesReady = useNativeHardwareEncoder ? (stdinHandle != nil) : (videoFD >= 0 && audioFD >= 0)
-        guard !isStopping, pipesReady,
+        // Retain the first software picture while FFmpeg reads the header. A sparse
+        // source may not produce another picture before the ingest probes its tracks.
+        guard !isStopping, process != nil, stdinHandle != nil || !useNativeHardwareEncoder,
               videoCadence?.admitsFrame(at: nowNs) != false else {
             lock.unlock()
             buffer.recycle()
             return
         }
         let owner = process
+        if !useNativeHardwareEncoder, streamOriginNs == 0 { streamOriginNs = nowNs }
         let replaced = latestPendingVideoFrame
         if replaced != nil {
             droppedFrames += 1
         }
         latestPendingVideoFrame = buffer
         latestPendingVideoEnqueueNs = nowNs
-        let shouldSchedule = !videoDrainScheduled
+        let shouldSchedule = !videoDrainScheduled && stdinHandle != nil
         if shouldSchedule {
             videoDrainScheduled = true
         }
@@ -618,15 +593,15 @@ public final class RTMPStreamer: @unchecked Sendable {
 
     private func drainLatestVideoFrames(owner: Process?) {
         while true {
-            let item: (PooledFrameBuffer, UInt64, Int32, Bool, (Int, Int), Int, Int, Int, StreamLatencyMode)? = lock.withLock {
+            let item: (PooledFrameBuffer, UInt64, FileHandle, UInt64, Bool, (Int, Int), Int, Int, Int, StreamLatencyMode)? = lock.withLock {
+                guard process === owner else { return nil }
                 guard let frame = latestPendingVideoFrame else {
                     videoDrainScheduled = false
                     return nil
                 }
                 latestPendingVideoFrame = nil
                 let enqueueNs = latestPendingVideoEnqueueNs
-                let ready = useNativeHardwareEncoder ? (stdinHandle != nil) : (videoFD >= 0 && audioFD >= 0)
-                guard !isStopping, process === owner, ready else {
+                guard !isStopping, let handle = stdinHandle else {
                     frame.recycle()
                     videoDrainScheduled = false
                     return nil
@@ -634,7 +609,8 @@ public final class RTMPStreamer: @unchecked Sendable {
                 return (
                     frame,
                     enqueueNs,
-                    videoFD,
+                    handle,
+                    streamOriginNs,
                     useNativeHardwareEncoder,
                     activeVideoSize,
                     activePublishingFPS,
@@ -643,7 +619,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                     activeLatencyMode
                 )
             }
-            guard let (buffer, enqueueNs, fd, nativeVT, size, fps, bitrateKbps, keyframeSec, latencyMode) = item else {
+            guard let (buffer, enqueueNs, handle, origin, nativeVT, size, fps, bitrateKbps, keyframeSec, latencyMode) = item else {
                 return
             }
 
@@ -706,11 +682,22 @@ public final class RTMPStreamer: @unchecked Sendable {
                 }
                 if let converter = nv12Converter,
                    let nv12Base = converter.convertBGRA(buffer.pointer, byteCount: buffer.byteCount) {
-                    Self.writeAll(fd: fd, base: nv12Base, count: converter.nv12ByteCount)
+                    let milliseconds = enqueueNs >= origin ? (enqueueNs - origin) / 1_000_000 : 0
+                    // Finish the packet before the converter reuses its NV12 storage.
+                    encodedWriteQueue.sync {
+                        Self.writePacket(to: handle, video: true, milliseconds: milliseconds,
+                                         base: nv12Base, count: converter.nv12ByteCount)
+                    }
                     let doneNs = DispatchTime.now().uptimeNanoseconds
                     let latencyMs = doneNs >= enqueueNs ? Double(doneNs - enqueueNs) / 1_000_000.0 : 0
                     lock.withLock {
                         if process === owner {
+                            // Start both tracks on the first picture. Otherwise a sparse
+                            // source can make a low-probe receiver select an audio-only stream.
+                            if !hasWrittenFirstVideoPacket {
+                                hasWrittenFirstVideoPacket = true
+                                scheduleSoftwarePCM(owner: owner)
+                            }
                             if let prev = latestPipelineLatencyMs {
                                 latestPipelineLatencyMs = prev * 0.75 + latencyMs * 0.25
                             } else {
@@ -773,10 +760,16 @@ public final class RTMPStreamer: @unchecked Sendable {
                     liveDrainScheduled = false
                     return nil
                 }
-                let (packet, startedDrop) = liveQueue.next(now: DispatchTime.now().uptimeNanoseconds + backlogNs)
+                let now = DispatchTime.now().uptimeNanoseconds
+                let (packet, startedDrop) = liveQueue.next(now: now + backlogNs)
                 if startedDrop {
                     keyframeRequested = true
-                    droppedSinceObservation = true
+                    // When the entire queue expires, no successful video write follows to sample
+                    // congestion. Back off on the drop itself so recovery can start during the stall.
+                    if let kbps = bitrateController?.observe(queueAgeMs: max(socketBacklogMs, Double(activeLatencyMode.liveSendBudgetMs)),
+                                                             droppedSinceLast: true, now: now) {
+                        pendingBitrateKbps = kbps
+                    }
                 }
                 guard let packet else {
                     liveDrainScheduled = false
@@ -788,13 +781,10 @@ public final class RTMPStreamer: @unchecked Sendable {
             if let timestampMs = packet.timestampMs {
                 // Only this serial queue touches the timeline; gaps left by skipped packets close here.
                 let sentMs = liveTimeline.map(timestampMs)
-                let prefix = TimestampedCapture.packetPrefix(video: packet.kind == .video, milliseconds: sentMs,
-                                                             bytes: packet.data.count, keyframe: packet.isKeyframe)
-                for part in [prefix, packet.data] {
-                    part.withUnsafeBytes { raw in
-                        if let base = raw.baseAddress {
-                            Self.writeAll(fd: handle.fileDescriptor, base: base, count: raw.count)
-                        }
+                packet.data.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        Self.writePacket(to: handle, video: packet.kind == .video, milliseconds: sentMs,
+                                         base: base, count: raw.count, keyframe: packet.isKeyframe)
                     }
                 }
             } else {
@@ -821,62 +811,99 @@ public final class RTMPStreamer: @unchecked Sendable {
 
     /// Samples FFmpeg's send queue (unsent plus unacknowledged bytes) as milliseconds of stream.
     private func refreshSocketBacklog(owner: Process?) {
+        // Tee destinations already have independent dropping FIFOs. The slowest TCP socket
+        // must not age packets on the shared feed and interrupt the healthy receivers.
+        guard monitorsSocketBacklog else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         guard now &- socketBacklogSampledNs >= 50_000_000, let owner, owner.isRunning else { return }
         socketBacklogSampledNs = now
-        let kbps: Int = lock.withLock { (liveBitrateKbps ?? activeBitrateKbps) + activeAudioKbps }
+        let kbps = lock.withLock { (liveBitrateKbps ?? activeBitrateKbps) + activeAudioKbps }
         let bytes = SocketBacklog.queuedBytes(pid: owner.processIdentifier) ?? 0
         socketBacklogMs = SocketBacklog.milliseconds(bytes: bytes, totalKbps: kbps)
     }
 
-    /// Writes mixed s16le stereo PCM audio with bounded queue backpressure and dual-FIFO gating.
     public func writeAudioFrame(_ data: Data) {
-        let nowNs = DispatchTime.now().uptimeNanoseconds
+        writeAudioFrame(data, captureTimeNs: nil)
+    }
+
+    /// Pass the mixer's capture slot when available. Delivery may be delayed or batched,
+    /// so the time a block reaches this method need not equal the time of its first sample.
+    func writeAudioFrame(_ data: Data, captureTimeNs: UInt64?) {
+        let now = DispatchTime.now().uptimeNanoseconds
         lock.lock()
-        let stopping = isStopping
-        let nativeVT = useNativeHardwareEncoder
-        if nativeVT {
-            // Audio joins after the codec header so the remuxer always sees the header first.
-            guard !stopping, stdinHandle != nil, hasWrittenFirstVideoPacket, streamOriginNs != 0,
-                  let timestampMs = audioClock.timestampMs(now: nowNs, originNs: streamOriginNs) else {
+        guard !isStopping, let owner = process, streamOriginNs != 0 else {
+            lock.unlock()
+            return
+        }
+        if useNativeHardwareEncoder {
+            guard stdinHandle != nil, hasWrittenFirstVideoPacket,
+                  let timestamp = audioClock.timestampMs(now: now, originNs: streamOriginNs) else {
                 lock.unlock()
                 return
             }
-            let owner = process
             lock.unlock()
-            enqueueLive(LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: nowNs,
-                                           data: data, timestampMs: timestampMs), owner: owner)
+            enqueueLive(LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: now,
+                                           data: data, timestampMs: timestamp), owner: owner)
             return
         }
-        let ready = videoFD >= 0 && audioFD >= 0
-        if stopping || !ready || pendingAudioFrames >= Self.maxPendingAudioFrames {
-            lock.unlock()
-            return
-        }
-        let owner = process
-        pendingAudioFrames += 1
-        lock.unlock()
 
-        audioWriteQueue.async { [weak self] in
-            defer {
-                if let self {
-                    self.lock.lock()
-                    if self.process === owner { self.pendingAudioFrames -= 1 }
-                    self.lock.unlock()
+        let capture = min(captureTimeNs ?? now, now)
+        let milliseconds: UInt64
+        if captureTimeNs != nil {
+            // A chunk straddling the origin can start at zero. An entirely
+            // pre-session chunk belongs to the previous capture timeline.
+            if capture < streamOriginNs && streamOriginNs - capture >= LiveAudioClock.chunkMs * 1_000_000 {
+                lock.unlock()
+                return
+            }
+            let elapsed = capture >= streamOriginNs ? (capture - streamOriginNs) / 1_000_000 : 0
+            milliseconds = elapsed + LiveAudioClock.primingOffsetMs
+        } else {
+            guard let inferred = audioClock.timestampMs(now: now, originNs: streamOriginNs) else {
+                lock.unlock()
+                return
+            }
+            milliseconds = inferred
+        }
+        let packet = LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: capture, data: data, timestampMs: milliseconds)
+        // Hold audio captured alongside the first picture until its video packet has
+        // entered the pipe. At capacity, keep the newest samples within the live budget.
+        liveQueue.push(packet, now: now)
+        scheduleSoftwarePCM(owner: owner)
+        lock.unlock()
+    }
+
+    /// Called under the session lock. Reserve one serial write per queued block so
+    /// video and audio retain their normal turn on the pipe, even under sustained load.
+    private func scheduleSoftwarePCM(owner: Process?) {
+        guard hasWrittenFirstVideoPacket, let handle = stdinHandle else { return }
+        while scheduledPCMBlocks < liveQueue.count {
+            scheduledPCMBlocks += 1
+            encodedWriteQueue.async { [weak self] in
+                guard let self else { return }
+                let packet: LiveOutgoingPacket? = self.lock.withLock {
+                    guard self.process === owner else { return nil }
+                    self.scheduledPCMBlocks -= 1
+                    guard !self.isStopping else { return nil }
+                    return self.liveQueue.next(now: DispatchTime.now().uptimeNanoseconds).packet
+                }
+                guard let packet, let milliseconds = packet.timestampMs else { return }
+                packet.data.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        Self.writePacket(to: handle, video: false, milliseconds: milliseconds, base: base, count: raw.count)
+                    }
                 }
             }
-            guard let self else { return }
-            self.lock.lock()
-            let fd = self.audioFD
-            let ready = (self.videoFD >= 0 && self.audioFD >= 0)
-            let stopping = self.isStopping || self.process !== owner
-            self.lock.unlock()
-            guard ready, fd >= 0, !stopping else { return }
-            data.withUnsafeBytes { rawBuffer in
-                guard let base = rawBuffer.baseAddress else { return }
-                Self.writeAll(fd: fd, base: base, count: rawBuffer.count)
-            }
         }
+    }
+
+    private static func writePacket(to handle: FileHandle, video: Bool, milliseconds: UInt64,
+                                    base: UnsafeRawPointer, count: Int, keyframe: Bool = true) {
+        let prefix = TimestampedCapture.packetPrefix(video: video, milliseconds: milliseconds, bytes: count, keyframe: keyframe)
+        prefix.withUnsafeBytes { raw in
+            if let bytes = raw.baseAddress { writeAll(fd: handle.fileDescriptor, base: bytes, count: raw.count) }
+        }
+        writeAll(fd: handle.fileDescriptor, base: base, count: count)
     }
 
     public func stop() {
@@ -884,7 +911,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     }
 
     private func requestStop() -> Process? {
-        let (proc, vfd, afd, stdin, shouldStop, droppedFrame) = lifecycle.withLock {
+        let (proc, shouldStop, droppedFrame) = lifecycle.withLock {
             lock.withLock {
                 let pending = latestPendingVideoFrame
                 latestPendingVideoFrame = nil
@@ -893,33 +920,18 @@ public final class RTMPStreamer: @unchecked Sendable {
                 liveDrainScheduled = false
                 let handle = stdinHandle
                 stdinHandle = nil
-                let resources = (process, videoFD, audioFD, handle, !isStopping, pending)
+                let resources = (process, !isStopping, pending)
+                if !isStopping { closeEncoderInput(handle, flush: true) }
                 isStopping = true
-                videoFD = -1
-                audioFD = -1
                 return resources
             }
         }
         droppedFrame?.recycle()
         guard shouldStop else { return proc }
 
-        videoWriteQueue.async { [weak self] in
-            self?.vtEncoder?.flushAndInvalidate()
-            self?.vtEncoder = nil
-            self?.nv12Converter = nil
-            if let stdin {
-                self?.encodedWriteQueue.async { try? stdin.close() }
-            }
-            if vfd >= 0 {
-                Darwin.close(vfd)
-            }
-        }
-        if afd >= 0 { audioWriteQueue.async { Darwin.close(afd) } }
-
         if let proc, proc.isRunning {
             // Closing inputs gives the muxer a chance to send its final packets
             // and RTMP unpublish before interrupting a blocked network write.
-            if stdin == nil && (vfd < 0 || afd < 0) { proc.terminate() }
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
                 if proc.isRunning { proc.terminate() }
             }
@@ -941,41 +953,30 @@ public final class RTMPStreamer: @unchecked Sendable {
         }
     }
 
-    private func cleanupPipesAndTempDir() {
+    private func cleanupInput() {
         lock.lock()
-        let vfd = videoFD
-        let afd = audioFD
-        let stdin = stdinHandle
-        videoFD = -1
-        audioFD = -1
+        closeEncoderInput(stdinHandle, flush: false)
         stdinHandle = nil
         let pending = latestPendingVideoFrame
         latestPendingVideoFrame = nil
         videoDrainScheduled = false
         liveQueue.removeAll()
         liveDrainScheduled = false
-        let dir = tempDirURL
-        tempDirURL = nil
         process = nil
         watchdog?.cancel()
         watchdog = nil
         lock.unlock()
         pending?.recycle()
+    }
 
+    /// Schedule teardown while the session lock is held, before a restart can queue a new frame.
+    private func closeEncoderInput(_ handle: FileHandle?, flush: Bool) {
+        let output = encodedWriteQueue
         videoWriteQueue.async { [weak self] in
-            self?.vtEncoder?.invalidate()
+            if flush { self?.vtEncoder?.flushAndInvalidate() } else { self?.vtEncoder?.invalidate() }
             self?.vtEncoder = nil
             self?.nv12Converter = nil
-            if let stdin {
-                self?.encodedWriteQueue.async { try? stdin.close() }
-            }
-            if vfd >= 0 {
-                Darwin.close(vfd)
-            }
-        }
-        if afd >= 0 { audioWriteQueue.async { Darwin.close(afd) } }
-        if let dir {
-            try? FileManager.default.removeItem(at: dir)
+            if let handle { output.async { try? handle.close() } }
         }
     }
 
@@ -1001,8 +1002,9 @@ public final class RTMPStreamer: @unchecked Sendable {
                 : nil
         }
         guard let (secrets, dropped, pipelineLatency, sendDelay, liveBitrate) = state else { return }
-        let line = Self.redactSecrets(in: raw, secrets: secrets)
-        if line.contains("frame="), line.contains("fps="), var telemetry = Self.parseProgressLine(line) {
+        // Credentials may contain ordinary letters or digits used in FFmpeg's stats and route indices.
+        // Read structured values first. Only recognized numeric metrics can reach the studio.
+        if var telemetry = Self.parseProgressLine(raw) {
             lock.withLock {
                 if telemetry.framesSent > latestFrame {
                     latestFrame = telemetry.framesSent
@@ -1016,10 +1018,11 @@ public final class RTMPStreamer: @unchecked Sendable {
             onTelemetry?(telemetry)
             return
         }
-        if let index = Self.failedOutputIndex(line),
+        if let index = Self.failedOutputIndex(raw),
            let platform = lock.withLock({ platforms.indices.contains(index) ? platforms[index] : nil }) {
             onDestinationFailure?(platform)
         }
+        let line = Self.redactSecrets(in: raw, secrets: secrets)
         lock.withLock { EncoderDiagnostics.retainCause(line, in: &lastErrorLine) }
         onLogLine?(line)
     }
@@ -1034,8 +1037,10 @@ public final class RTMPStreamer: @unchecked Sendable {
     }
 
     public static func parseProgressLine(_ line: String) -> StreamTelemetry? {
+        guard line.drop(while: \.isWhitespace).hasPrefix("frame=") else { return nil }
         var telemetry = StreamTelemetry()
-        var matched = false
+        var foundFrame = false
+        var foundFPS = false
         var i = line.startIndex
         let end = line.endIndex
         while i < end {
@@ -1054,14 +1059,33 @@ public final class RTMPStreamer: @unchecked Sendable {
             let val = line[valStart..<i]
             guard !val.isEmpty else { continue }
             switch key {
-            case "frame": telemetry.framesSent = Int(val) ?? 0; matched = true
-            case "fps": telemetry.fps = String(val); matched = true
-            case "bitrate": telemetry.bitrate = String(val); matched = true
-            case "speed": telemetry.speed = String(val); matched = true
+            case "frame":
+                guard let count = Int(val), count >= 0 else { return nil }
+                telemetry.framesSent = count
+                foundFrame = true
+            case "fps":
+                guard let fps = numericMetric(val) else { return nil }
+                telemetry.fps = fps
+                foundFPS = true
+            case "bitrate":
+                guard let bitrate = numericMetric(val, suffix: "kbits/s") else { return nil }
+                telemetry.bitrate = bitrate
+            case "speed":
+                guard let speed = numericMetric(val, suffix: "x") else { return nil }
+                telemetry.speed = speed
             default: break
             }
         }
-        return matched ? telemetry : nil
+        return foundFrame && foundFPS ? telemetry : nil
+    }
+
+    private static func numericMetric(_ token: Substring, suffix: String = "") -> String? {
+        if token == "N/A" { return "N/A" }
+        guard token.hasSuffix(suffix) else { return nil }
+        let number = token.dropLast(suffix.count)
+        guard number.allSatisfy({ "0123456789.+-eE".contains($0) }),
+              let value = Double(number), value.isFinite, value >= 0 else { return nil }
+        return String(token)
     }
 }
 
