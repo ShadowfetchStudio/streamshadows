@@ -15,9 +15,15 @@ final class PublisherIntegrationTests: XCTestCase {
         var has_b_frames: Int?
     }
 
+    private struct MediaPacket: Decodable {
+        let pts_time: String
+        let duration_time: String?
+    }
+
     private struct Probe: Decodable {
         var streams: [MediaTrack]
         var format: [String: String]
+        var packets: [MediaPacket]?
     }
 
     private func executable(_ name: String) throws -> String {
@@ -44,13 +50,13 @@ final class PublisherIntegrationTests: XCTestCase {
         return try XCTUnwrap(success ? UInt16(bigEndian: address.sin_port) : nil)
     }
 
-    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false,
-                         continuousAudio: Bool = false, submittedSamples: Int? = nil) throws {
+    private func probeMedia(_ url: URL, live: Bool) throws -> (tracks: [MediaTrack], seconds: Double) {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
+        var entries = "stream=codec_name,width,height,sample_rate,channels,nb_read_frames,has_b_frames:format=duration"
+        if live { entries += ":packet=pts_time,duration_time" }
         probe.arguments = ["-v","error","-count_frames","-show_entries",
-                           "stream=codec_name,width,height,sample_rate,channels,nb_read_frames,has_b_frames:format=duration",
-                           "-of","json",url.path]
+                           entries,"-of","json",url.path]
         let pipe = Pipe()
         probe.standardOutput = pipe
         try probe.run()
@@ -58,14 +64,29 @@ final class PublisherIntegrationTests: XCTestCase {
         probe.waitUntilExit()
         XCTAssertEqual(probe.terminationStatus, 0, url.lastPathComponent)
         let result = try JSONDecoder().decode(Probe.self, from: data)
-        let video = try XCTUnwrap(result.streams.first { $0.codec_name == "h264" }, "Missing H.264 track in \(url.lastPathComponent)")
-        let audio = try XCTUnwrap(result.streams.first { $0.codec_name == "aac" }, "Missing AAC track in \(url.lastPathComponent)")
+        guard live else { return (result.streams, try XCTUnwrap(Double(result.format["duration"] ?? ""))) }
+
+        // A live FLV can end with an older AVC end tag and retain the broadcast's original
+        // timestamps after reconnect. Measure only the interval actually delivered to this peer.
+        let packets = try XCTUnwrap(result.packets)
+        let first = try XCTUnwrap(packets.lazy.compactMap { Double($0.pts_time) }.min())
+        let last = try XCTUnwrap(packets.lazy.compactMap { packet -> Double? in
+            guard let start = Double(packet.pts_time) else { return nil }
+            return start + (packet.duration_time.flatMap(Double.init) ?? 0)
+        }.max())
+        return (result.streams, last - first)
+    }
+
+    private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false,
+                         continuousAudio: Bool = false, submittedSamples: Int? = nil) throws {
+        let (tracks, seconds) = try probeMedia(url, live: live)
+        let video = try XCTUnwrap(tracks.first { $0.codec_name == "h264" }, "Missing H.264 track in \(url.lastPathComponent)")
+        let audio = try XCTUnwrap(tracks.first { $0.codec_name == "aac" }, "Missing AAC track in \(url.lastPathComponent)")
         XCTAssertEqual(video.width, preset.width)
         XCTAssertEqual(video.height, preset.height)
         XCTAssertEqual(audio.sample_rate, "48000")
         XCTAssertEqual(audio.channels, 2)
         if live { XCTAssertEqual(video.has_b_frames, 0) }
-        let seconds = try XCTUnwrap(Double(result.format["duration"] ?? ""))
         let frames = try XCTUnwrap(Int(video.nb_read_frames ?? ""))
         let audioFrames = try XCTUnwrap(Int(audio.nb_read_frames ?? ""))
         let videoSeconds = Double(frames) / Double(fps)
@@ -107,8 +128,11 @@ final class PublisherIntegrationTests: XCTestCase {
     private func listen(_ dest: StreamDestinationConfig, to url: URL, ffmpeg: String) throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ffmpeg)
-        process.arguments = ["-nostdin","-loglevel","error","-rw_timeout","3000000","-listen","1","-probesize","32768","-analyzeduration","1",
-                             "-i",try XCTUnwrap(dest.fullRTMPURL),"-c","copy","-flush_packets","1",url.path]
+        // Capture the RTMP-delivered FLV intact. Selecting tracks from a short probe can discard
+        // a video track whose first picture arrives after the initial audio packets.
+        process.arguments = ["-nostdin", "-loglevel", "error", "-rw_timeout", "3000000", "-listen", "1",
+                             "-f", "data", "-raw_packet_size", "1024", "-i", try XCTUnwrap(dest.fullRTMPURL),
+                             "-map", "0:0", "-c", "copy", "-f", "data", "-flush_packets", "1", url.path]
         process.standardError = FileHandle.nullDevice
         try process.run()
         return process
@@ -923,18 +947,11 @@ final class PublisherIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let ffmpeg = try executable("ffmpeg")
-        let ffprobe = try executable("ffprobe")
         let preset: VideoQualityPreset = .p720_30
         let dest = StreamDestinationConfig(platform: .youtube, isEnabled: true,
                                            ingestURL: "rtmp://127.0.0.1:\(try port())/live", streamKey: "cbr-test")
         let outputURL = folder.appendingPathComponent("cbr.flv")
-        let receiver = Process()
-        receiver.executableURL = URL(fileURLWithPath: ffmpeg)
-        receiver.arguments = ["-nostdin", "-loglevel", "error", "-rw_timeout", "3000000", "-listen", "1",
-                              "-probesize", "32768", "-analyzeduration", "1",
-                              "-i", try XCTUnwrap(dest.fullRTMPURL), "-c", "copy", "-flush_packets", "1", outputURL.path]
-        receiver.standardError = FileHandle.nullDevice
-        try receiver.run()
+        let receiver = try listen(dest, to: outputURL, ffmpeg: ffmpeg)
         defer { if receiver.isRunning { kill(receiver.processIdentifier, SIGKILL) } }
         Thread.sleep(forTimeInterval: 0.3)
 
@@ -982,21 +999,10 @@ final class PublisherIntegrationTests: XCTestCase {
         while receiver.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertFalse(receiver.isRunning, "CBR receiver did not observe disconnect")
 
-        let probe = Process()
-        probe.executableURL = URL(fileURLWithPath: ffprobe)
-        probe.arguments = ["-v", "error", "-count_frames", "-show_entries", "stream=codec_name,nb_read_frames:format=duration",
-                           "-of", "json", outputURL.path]
-        let pipe = Pipe()
-        probe.standardOutput = pipe
-        try probe.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        probe.waitUntilExit()
-        XCTAssertEqual(probe.terminationStatus, 0)
-        let parsed = try JSONDecoder().decode(Probe.self, from: data)
-        let duration = try XCTUnwrap(Double(parsed.format["duration"] ?? ""))
+        let (tracks, duration) = try probeMedia(outputURL, live: true)
         let bytes = try XCTUnwrap(outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         let kbps = (Double(bytes) * 8.0 / 1000.0) / max(0.1, duration)
-        let frames = Double(parsed.streams.first { $0.codec_name == "h264" }?.nb_read_frames ?? "") ?? 0
+        let frames = try XCTUnwrap(tracks.first { $0.codec_name == "h264" }?.nb_read_frames.flatMap(Double.init))
         let frameShare = frames / max(0.1, duration * Double(preset.fps))
         print("CBR \(encoder.rawValue) low-motion kbps=\(Int(kbps.rounded())) target=\(preset.videoBitrateKbps) drops=\(streamer.droppedVideoFrames) frameShare=\(String(format: "%.2f", frameShare))")
         // Rate control budgets bitrate/fps per frame, so frames a CPU-starved machine never delivers also
