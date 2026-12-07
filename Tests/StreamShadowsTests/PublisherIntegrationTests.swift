@@ -99,7 +99,7 @@ final class PublisherIntegrationTests: XCTestCase {
     func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
                      format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
                      disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false,
-                     staticSourceFPS: Int? = nil) throws {
+                     staticSourceFPS: Int? = nil, captureGap: Range<TimeInterval>? = nil) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -150,15 +150,6 @@ final class PublisherIntegrationTests: XCTestCase {
             streamDone.fulfill()
         }
         let poolStart = Date()
-        compositor.onEncodedVideoFrame = { buffer in
-            buffer.retain()
-            streamer.writeVideoFrame(buffer)
-            recorder.writeVideoFrame(buffer)
-        }
-        mixer.onMixedPCMFrame = { data in
-            recorder.writeAudioFrame(data)
-            streamer.writeAudioFrame(data)
-        }
         var config = CompositorConfig()
         config.width = preset.width
         config.height = preset.height
@@ -193,6 +184,22 @@ final class PublisherIntegrationTests: XCTestCase {
             try streamer.start(destinations: destinations, preset: preset, encoder: encoder, customFFmpegPath: ffmpeg)
         } else {
             streamDone.fulfill()
+        }
+        let captureStart = ProcessInfo.processInfo.systemUptime
+        let captureActive: @Sendable () -> Bool = {
+            guard let captureGap else { return true }
+            return !captureGap.contains(ProcessInfo.processInfo.systemUptime - captureStart)
+        }
+        compositor.onEncodedVideoFrame = { buffer in
+            if captureActive() {
+                buffer.retain()
+                streamer.writeVideoFrame(buffer)
+            }
+            recorder.writeVideoFrame(buffer)
+        }
+        mixer.onMixedPCMFrame = { data in
+            recorder.writeAudioFrame(data)
+            if captureActive() { streamer.writeAudioFrame(data) }
         }
         compositor.start()
         mixer.start()
@@ -259,6 +266,7 @@ final class PublisherIntegrationTests: XCTestCase {
             let expectedFPS = PublishingProfile(preset: preset, platforms: platforms, latencyMode: .ultraLow).fps
             try inspect(url, preset: preset, fps: min(staticSourceFPS ?? expectedFPS, expectedFPS),
                         duration: seconds + 1.05, live: true, recovered: url == replacementURL)
+            if let captureGap { try verifyCaptureGap(url, gap: captureGap, end: seconds) }
         }
         if !receivers.isEmpty {
             let latency = try XCTUnwrap(firstPacket)
@@ -548,6 +556,50 @@ final class PublisherIntegrationTests: XCTestCase {
         XCTAssertGreaterThan(samplesAfterEncoding.max() ?? 0, 5000)
         let cycles = zip(samplesAfterEncoding, samplesAfterEncoding.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
         XCTAssertEqual(Double(cycles) / 0.4, 1000, accuracy: 8)
+    }
+
+    func testSoftwareMultistreamResumesAfterCaptureGap() throws {
+        try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
+                        format: .mp4, seconds: 12, staticSourceFPS: 30, captureGap: 4..<5.5)
+    }
+
+    private func verifyCaptureGap(_ url: URL, gap: Range<TimeInterval>, end: TimeInterval) throws {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
+        probe.arguments = ["-v", "error", "-show_frames", "-show_entries",
+                           "frame=media_type,best_effort_timestamp_time", "-of", "json", url.path]
+        let pipe = Pipe()
+        probe.standardOutput = pipe
+        try probe.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        probe.waitUntilExit()
+        XCTAssertEqual(probe.terminationStatus, 0)
+        struct Frame: Decodable {
+            let media_type: String
+            let best_effort_timestamp_time: String?
+        }
+        struct Frames: Decodable { let frames: [Frame] }
+        let frames = try JSONDecoder().decode(Frames.self, from: data).frames
+        func timestamps(_ type: String) -> [Double] {
+            frames.filter { $0.media_type == type }.compactMap { $0.best_effort_timestamp_time.flatMap(Double.init) }
+        }
+        let audio = timestamps("audio")
+        let video = timestamps("video")
+        // Ignore startup and codec priming. Both equal-length windows must deliver
+        // comparable decoded video cadence, even on a CPU-limited CI runner.
+        let before = video.filter { (1..<3).contains($0) }.count
+        let after = video.filter { ((end - 3)..<(end - 1)).contains($0) }.count
+        XCTAssertGreaterThan(before, 3)
+        XCTAssertGreaterThan(after, before / 2, "Decoded video stayed starved after capture resumed")
+        let lastAudio = try XCTUnwrap(audio.last)
+        let lastVideo = try XCTUnwrap(video.last)
+        XCTAssertEqual(lastAudio, lastVideo, accuracy: 0.4, "Tracks ended on different clocks")
+        // Raw PCM is absent during the pause. Verify timestamps jump at the
+        // discontinuity, without encoding a backlog of old samples or filler.
+        let largestGap = try XCTUnwrap(zip(audio, audio.dropFirst()).max { $0.1 - $0.0 < $1.1 - $1.0 })
+        XCTAssertEqual(largestGap.0, gap.lowerBound, accuracy: 0.45)
+        XCTAssertEqual(largestGap.1, gap.upperBound, accuracy: 0.45)
+        print("CAPTURE GAP video frames before=\(before) after=\(after), audio gap=\(largestGap), final A/V delta=\(lastAudio - lastVideo)s")
     }
 
     func testSoftwareMultistreamRecoversAfterReceiverDisconnects() throws {

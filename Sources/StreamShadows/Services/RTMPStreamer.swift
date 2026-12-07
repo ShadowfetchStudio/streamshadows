@@ -207,6 +207,10 @@ public final class RTMPStreamer: @unchecked Sendable {
                 // wall-clock stamps, so variable-frame-rate output never discards them as duplicates of
                 // the same 1/fps tick (which halved the frame rate on slower Macs).
                 "-vf", "settb=1/1000,setpts=(RTCTIME-RTCSTART)/(1000000*TB)",
+                // Raw PCM has no timestamps. When capture pauses, its sample count falls
+                // behind the wall-clock video and FFmpeg can stop draining the video FIFO.
+                // Timestamp arriving audio on the same clock, leaving real gaps unpadded.
+                "-af", "asetpts=(RTCTIME-RTCSTART)/(1000000*TB)",
                 // Never duplicate frames to hit a constant rate: on a slow uplink invented duplicates
                 // would be encoded at full CBR ahead of fresh pictures and the delay would only grow.
                 // Frames StreamShadows skipped stay skipped, which also lowers the bitrate to fit.
