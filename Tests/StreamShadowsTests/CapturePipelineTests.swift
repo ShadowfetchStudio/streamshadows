@@ -308,238 +308,219 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(eventually { centeredWide.value > 0 })
     }
 
-    func testSilentMetersPublishOnceWhilePCMContinues() {
-        let mixer = AudioMixer()
-        var settings = AudioMixerSettings()
-        settings.isStreaming = true
-        mixer.updateSettings(settings)
-        let meters = Counts()
-        let chunks = Counts()
-        mixer.onLevelsUpdated = { _ in meters.increment() }
-        mixer.onMixedPCMFrame = { _ in chunks.increment() }
-        mixer.start()
-        defer { mixer.stop() }
-        XCTAssertTrue(eventually { chunks.value >= 6 && meters.value >= 1 })
-        XCTAssertEqual(meters.value, 1)
-    }
+    private final class MixerTimeline: @unchecked Sendable {
+        private let lock = NSLock()
+        private var timeNs: UInt64 = 1_000_000_000
+        private var frames: [Data] = []
 
-    func testMixerDiscontinuitySkipsExpiredSpeechAndAcceptsFreshInput() throws {
-        for callbacksResumed in [false, true] {
-            let mixer = AudioMixer()
+        func makeMixer(micDelayMs: Int = 0, micMuted: Bool = false) -> AudioMixer {
+            let mixer = AudioMixer(uptimeNanoseconds: { self.lock.withLock { self.timeNs } })
             var settings = AudioMixerSettings()
             settings.isStreaming = true
+            settings.micDelayMs = micDelayMs
+            settings.micAudioMuted = micMuted
             mixer.updateSettings(settings)
-            let audible = Counts(), packets = Counts()
-            mixer.onMixedPCMFrame = { data in
-                if data.contains(where: { $0 != 0 }) { audible.increment() }
-                packets.increment()
+            mixer.onMixedPCMFrame = { _ = self.record($0) }
+            return mixer
+        }
+
+        func advance(_ milliseconds: UInt64) {
+            lock.withLock { timeNs += milliseconds * 1_000_000 }
+        }
+
+        func play(_ slots: Int, on mixer: AudioMixer) {
+            for _ in 0..<slots {
+                advance(20)
+                mixer.mixOnce()
             }
-            let speech = try tonePacket()
-            let silence = try tonePacket(amplitude: 0)
-            // A busy mix queue misses 240 ms while the capture callback continues feeding it.
-            for _ in 0..<10 { mixer.appendMicAudio(speech) }
-            mixer.appendMicAudio(silence)
-            Thread.sleep(forTimeInterval: 0.24)
-            if callbacksResumed { mixer.appendMicAudio(silence) }
-            mixer.start()
-            defer { mixer.stop() }
-            XCTAssertTrue(eventually { packets.value >= 2 })
-            XCTAssertEqual(audible.value, 0, "Expired samples were played with current timestamps")
-            mixer.appendMicAudio(speech)
-            XCTAssertTrue(eventually { audible.value > 0 })
+        }
+
+        func record(_ pcm: Data) -> Int {
+            lock.withLock { frames.append(pcm); return frames.count }
+        }
+
+        var count: Int { lock.withLock { frames.count } }
+
+        var audibleSlots: [Int] {
+            lock.withLock {
+                frames.enumerated().compactMap { index, pcm in
+                    pcm.contains(where: { $0 != 0 }) ? index + 1 : nil
+                }
+            }
+        }
+
+        func firstSample(inSlot slot: Int) -> Int16? {
+            lock.withLock {
+                guard frames.indices.contains(slot - 1), frames[slot - 1].count >= 2 else { return nil }
+                return frames[slot - 1].withUnsafeBytes { $0.loadUnaligned(as: Int16.self) }
+            }
         }
     }
 
-    // The serial mixer callback owns these fields until it signals completion at slot five.
-    private final class RecoveryWindow: @unchecked Sendable {
-        let tone: CMSampleBuffer
-        let complete = DispatchSemaphore(value: 0)
-        private(set) var heardSlot: Int?
-        private(set) var latencyMs = 0.0
-        private(set) var longestGapMs = 0.0
-        private var slot = 0
-        private var injectedAt: UInt64 = 0
-        private var previous: UInt64 = 0
+    func testSilentMetersPublishOnceWhilePCMContinues() {
+        let timeline = MixerTimeline(), meters = Counts()
+        let mixer = timeline.makeMixer()
+        mixer.onLevelsUpdated = { _ in meters.increment() }
+        mixer.mixOnce()
+        timeline.play(10, on: mixer)
+        XCTAssertEqual(timeline.count, 11)
+        XCTAssertEqual(meters.value, 1)
+    }
 
-        init(tone: CMSampleBuffer) { self.tone = tone }
+    func testLiveMixerTimerDeliversContinuousMicrophoneInput() throws {
+        let mixer = AudioMixer(), audible = Counts()
+        let tone = try tonePacket()
+        var settings = AudioMixerSettings()
+        settings.isStreaming = true
+        mixer.updateSettings(settings)
+        mixer.onMixedPCMFrame = { pcm in
+            if pcm.contains(where: { $0 != 0 }) { audible.increment() }
+        }
+        mixer.start()
+        defer { mixer.stop() }
+        let deadline = DispatchTime.now() + .seconds(5)
+        while audible.value < 5 && DispatchTime.now() < deadline {
+            mixer.appendMicAudio(tone)
+            Thread.sleep(forTimeInterval: 0.020)
+        }
+        XCTAssertGreaterThanOrEqual(audible.value, 5)
+    }
 
-        func observe(_ pcm: Data, append: (CMSampleBuffer) -> Void) {
-            guard slot < 5 else { return }
-            slot += 1
-            let now = DispatchTime.now().uptimeNanoseconds
-            if slot == 1 {
-                // Insert the real capture packet while the mixer is between recovery chunks.
-                // Doing this inline avoids pausing the mix queue for a second thread.
-                injectedAt = now
-                append(tone)
-            } else {
-                longestGapMs = max(longestGapMs, Double(now - previous) / 1e6)
-                if heardSlot == nil && pcm.contains(where: { $0 != 0 }) {
-                    heardSlot = slot
-                    latencyMs = Double(now - injectedAt) / 1e6
-                }
+    func testMixerDiscontinuitySkipsExpiredSpeechAndAcceptsFreshInput() throws {
+        let speech = try tonePacket(), silence = try tonePacket(amplitude: 0)
+        for callbacksResumed in [false, true] {
+            let timeline = MixerTimeline()
+            let mixer = timeline.makeMixer()
+            for _ in 0..<10 {
+                mixer.appendMicAudio(speech)
+                timeline.advance(20)
             }
-            previous = now
-            if slot == 5 { complete.signal() }
+            mixer.appendMicAudio(silence)
+            timeline.advance(240)
+            if callbacksResumed { mixer.appendMicAudio(silence) }
+            mixer.mixOnce()
+            XCTAssertEqual(timeline.count, 3)
+            XCTAssertEqual(timeline.audibleSlots, [], "Expired samples replayed after the missed ticks")
+            mixer.appendMicAudio(speech)
+            timeline.play(2, on: mixer)
+            XCTAssertEqual(timeline.audibleSlots, [4])
         }
     }
 
     func testInputArrivingBetweenRecoveryChunksDoesNotRepeatTheStall() throws {
-        let silence = try tonePacket(amplitude: 0), tone = try tonePacket()
+        let silence = try tonePacket(amplitude: 0)
+        nonisolated(unsafe) let tone = try tonePacket() // Immutable across the serial mixer callback.
         for microphone in [false, true] {
-            let source = microphone ? "mic" : "desktop"
-            for stallMs in [240, 400] {
-                for attempt in 1...4 {
-                    let mixer = AudioMixer()
-                    var settings = AudioMixerSettings()
-                    settings.isStreaming = true
-                    mixer.updateSettings(settings)
-                    let window = RecoveryWindow(tone: tone)
+            for stallMs: UInt64 in [240, 400] {
+                for nextTickMs: UInt64 in [20, 240] {
+                    let timeline = MixerTimeline()
+                    let mixer = timeline.makeMixer()
                     mixer.onMixedPCMFrame = { [weak mixer] pcm in
-                        guard let mixer else { return }
-                        window.observe(pcm) { packet in
-                            if microphone { mixer.appendMicAudio(packet) } else { mixer.appendSystemAudio(packet) }
+                        if timeline.record(pcm) == 1 {
+                            if microphone { mixer?.appendMicAudio(tone) } else { mixer?.appendSystemAudio(tone) }
                         }
                     }
                     if microphone { mixer.appendMicAudio(silence) } else { mixer.appendSystemAudio(silence) }
-                    Thread.sleep(forTimeInterval: Double(stallMs) / 1_000)
-                    mixer.start()
-                    defer { mixer.stop() }
-                    guard window.complete.wait(timeout: .now() + 5) == .success else {
-                        return XCTFail("Mixer did not emit five slots for \(source), stall \(stallMs) ms")
+                    timeline.advance(stallMs)
+                    mixer.mixOnce()
+                    XCTAssertEqual(timeline.count, 3)
+                    XCTAssertEqual(timeline.audibleSlots, [])
+                    timeline.advance(nextTickMs)
+                    mixer.mixOnce()
+                    if nextTickMs == 20 {
+                        XCTAssertEqual(timeline.audibleSlots, [4], "The recovered input repeated the original gap")
+                    } else {
+                        XCTAssertEqual(timeline.count, 6)
+                        XCTAssertEqual(timeline.audibleSlots, [], "The second stall must expire the single tone")
+                        if microphone { mixer.appendMicAudio(tone) } else { mixer.appendSystemAudio(tone) }
+                        timeline.play(1, on: mixer)
+                        XCTAssertEqual(timeline.audibleSlots, [7])
                     }
-                    if let slot = window.heardSlot {
-                        XCTAssertLessThanOrEqual(slot, 5)
-                        print(String(format: "RECOVERED_INPUT source=%@ stall_ms=%d slot=%d latency_ms=%.2f",
-                                     source, stallMs, slot, window.latencyMs))
-                        break
-                    }
-                    // A second stall of three chunk periods can legitimately expire this
-                    // one-packet tone. Only repeat if callback timestamps show that happened.
-                    if window.longestGapMs >= 60 && attempt < 4 {
-                        print("RECOVERY_SECOND_STALL source=\(source) gap_ms=\(window.longestGapMs)")
-                        continue
-                    }
-                    XCTFail("Fresh \(source) audio missing in first five slots after \(stallMs) ms recovery; longest callback gap \(window.longestGapMs) ms")
-                    break
                 }
             }
         }
     }
 
     func testMixerStallPreservesFutureMicrophoneDelayAndFreshDesktopInput() throws {
-        let mixer = AudioMixer()
-        var settings = AudioMixerSettings()
-        settings.isStreaming = true
-        settings.micDelayMs = 300
-        mixer.updateSettings(settings)
-        let waitForCapture = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
-        let packets = Counts(), heard = Counts()
-        mixer.onMixedPCMFrame = { data in
-            packets.increment()
-            if data.contains(where: { $0 != 0 }) { heard.increment() }
-            if packets.value == 2 || packets.value == 3 {
-                waitForCapture.signal()
-                _ = release.wait(timeout: .now() + 2)
-            }
-        }
-        let tone = try tonePacket()
-        mixer.start()
-        defer { release.signal(); mixer.stop() }
-        XCTAssertEqual(waitForCapture.wait(timeout: .now() + 2), .success)
-        mixer.appendMicAudio(tone)
-        release.signal()
-        // The microphone sample is now in its 300 ms delay line. A missed 100 ms of
-        // mixer deadlines must preserve its future playout and the newly arrived desktop packet.
-        XCTAssertEqual(waitForCapture.wait(timeout: .now() + 2), .success)
-        Thread.sleep(forTimeInterval: 0.10)
-        mixer.appendSystemAudio(tone)
-        release.signal()
-        XCTAssertTrue(eventually { heard.value >= 2 }, "Expected the fresh desktop packet and the delayed microphone packet")
+        let timeline = MixerTimeline()
+        let mixer = timeline.makeMixer(micDelayMs: 300)
+        mixer.mixOnce()
+        mixer.appendMicAudio(try tonePacket(amplitude: 0.5))
+        timeline.play(1, on: mixer) // t=20 ms. The microphone tone is due at 320 ms.
+        timeline.advance(100)
+        mixer.appendSystemAudio(try tonePacket(amplitude: -0.25))
+        mixer.mixOnce()
+        XCTAssertEqual(timeline.count, 5)
+        XCTAssertEqual(timeline.audibleSlots, [5])
+        XCTAssertLessThan(try XCTUnwrap(timeline.firstSample(inSlot: 5)), 0)
+        timeline.play(9, on: mixer) // t=300 ms.
+        XCTAssertEqual(timeline.audibleSlots, [5])
+        timeline.play(1, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [5, 15])
+        XCTAssertGreaterThan(try XCTUnwrap(timeline.firstSample(inSlot: 15)), 0)
     }
 
     func testMutedMicrophoneDoesNotReplayIntoTheStreamAfterUnmute() throws {
-        let mixer = AudioMixer()
+        let timeline = MixerTimeline()
+        let mixer = timeline.makeMixer(micDelayMs: 300, micMuted: true)
+        let tone = try tonePacket()
+        mixer.mixOnce()
+        mixer.appendMicAudio(tone)
+        timeline.play(3, on: mixer)
         var settings = AudioMixerSettings()
         settings.isStreaming = true
-        settings.micAudioMuted = true
         settings.micDelayMs = 300
         mixer.updateSettings(settings)
-        let packets = Counts()
-        let audible = Counts()
-        mixer.onMixedPCMFrame = { data in
-            if data.contains(where: { $0 != 0 }) { audible.increment() }
-            packets.increment()
-        }
-        let tone = try tonePacket()
-        mixer.start()
-        defer { mixer.stop() }
-        XCTAssertTrue(eventually { packets.value >= 2 })
-        let beforeTone = packets.value
+        timeline.play(18, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [], "Muted input escaped the microphone delay")
+        let freshSlot = timeline.count + 16 // One input tick plus the configured 15-slot delay.
         mixer.appendMicAudio(tone)
-        XCTAssertTrue(eventually { packets.value >= beforeTone + 3 })
-        settings.micAudioMuted = false
-        mixer.updateSettings(settings)
-        let unmutedAt = packets.value
-        XCTAssertTrue(eventually { packets.value >= unmutedAt + 18 })
-        XCTAssertEqual(audible.value, 0, "Audio captured while muted escaped the lip-sync delay after unmuting")
-        mixer.appendMicAudio(tone)
-        XCTAssertTrue(eventually { audible.value > 0 }, "New microphone input must remain audible after unmuting")
+        timeline.play(17, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [freshSlot])
     }
 
     func testMicrophoneChangeDropsDelayedAudioAndAcceptsTheNewSource() throws {
-        let mixer = AudioMixer(), manager = CaptureManager()
-        var settings = AudioMixerSettings()
-        settings.isStreaming = true
-        settings.micDelayMs = 300
-        mixer.updateSettings(settings)
-        let packets = Counts(), audible = Counts()
-        mixer.onMixedPCMFrame = { data in
-            if data.contains(where: { $0 != 0 }) { audible.increment() }
-            packets.increment()
-        }
-        let oldSession = AVCaptureSession()
-        manager.attachMicrophoneSession(oldSession, deviceID: "old", output: AVCaptureAudioDataOutput())
+        let timeline = MixerTimeline(), manager = CaptureManager()
+        let mixer = timeline.makeMixer(micDelayMs: 300)
+        manager.onMicAudioBuffer = { mixer.appendMicAudio($0) }
+        let oldSession = AVCaptureSession(), oldOutput = AVCaptureAudioDataOutput()
+        let oldConnection = AVCaptureConnection(inputPorts: [], output: oldOutput)
+        manager.attachMicrophoneSession(oldSession, deviceID: "old", output: oldOutput)
         let cleared = expectation(description: "Microphone detach flushes its input")
         manager.onMicAudioEnded = {
             mixer.clearMicInput()
             cleared.fulfill()
         }
         let tone = try tonePacket()
-        mixer.start()
-        defer { mixer.stop() }
-        XCTAssertTrue(eventually { packets.value >= 2 })
-        mixer.appendMicAudio(tone)
-        let before = packets.value
-        XCTAssertTrue(eventually { packets.value >= before + 2 })
+        mixer.mixOnce()
+        manager.captureOutput(oldOutput, didOutput: tone, from: oldConnection)
+        timeline.play(2, on: mixer)
         NotificationCenter.default.post(name: AVCaptureSession.didStopRunningNotification, object: oldSession)
-        wait(for: [cleared], timeout: 1)
-        let after = packets.value
-        XCTAssertTrue(eventually { packets.value >= after + 18 })
-        XCTAssertEqual(audible.value, 0)
-        mixer.appendMicAudio(tone)
-        XCTAssertTrue(eventually { audible.value > 0 })
+        wait(for: [cleared], timeout: 2)
+        let newOutput = AVCaptureAudioDataOutput()
+        let newConnection = AVCaptureConnection(inputPorts: [], output: newOutput)
+        manager.attachMicrophoneSession(AVCaptureSession(), deviceID: "new", output: newOutput)
+        manager.captureOutput(oldOutput, didOutput: tone, from: oldConnection)
+        timeline.play(18, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [])
+        let freshSlot = timeline.count + 16
+        manager.captureOutput(newOutput, didOutput: tone, from: newConnection)
+        timeline.play(17, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [freshSlot])
     }
 
     func testReplacingScreenCaptureDropsQueuedDesktopAudio() throws {
-        let mixer = AudioMixer()
-        var settings = AudioMixerSettings()
-        settings.isStreaming = true
-        mixer.updateSettings(settings)
+        let timeline = MixerTimeline()
+        let mixer = timeline.makeMixer()
         let tone = try tonePacket()
         mixer.appendSystemAudio(tone)
         mixer.clearSystemInput()
-        let packets = Counts(), audible = Counts()
-        mixer.onMixedPCMFrame = { data in
-            if data.contains(where: { $0 != 0 }) { audible.increment() }
-            packets.increment()
-        }
-        mixer.start()
-        defer { mixer.stop() }
-        XCTAssertTrue(eventually { packets.value >= 3 })
-        XCTAssertEqual(audible.value, 0)
+        mixer.mixOnce()
+        timeline.play(2, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [])
         mixer.appendSystemAudio(tone)
-        XCTAssertTrue(eventually { audible.value > 0 })
+        timeline.play(2, on: mixer)
+        XCTAssertEqual(timeline.audibleSlots, [4])
     }
 
     @MainActor

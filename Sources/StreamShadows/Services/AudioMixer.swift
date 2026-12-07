@@ -193,7 +193,20 @@ public final class AudioMixer: @unchecked Sendable {
     public var onMixedPCMFrame: (@Sendable (Data) -> Void)?
     public var onLevelsUpdated: (@Sendable (AudioLevels) -> Void)?
 
-    public init() {}
+    private let uptimeNanoseconds: @Sendable () -> UInt64
+
+    public convenience init() {
+        self.init(uptimeNanoseconds: { DispatchTime.now().uptimeNanoseconds })
+    }
+
+    init(uptimeNanoseconds: @escaping @Sendable () -> UInt64) {
+        self.uptimeNanoseconds = uptimeNanoseconds
+    }
+
+    // Drive the same serial mixer tick with a supplied clock when no timer is running.
+    func mixOnce() {
+        mixQueue.sync { mixTick() }
+    }
 
     public func updateSettings(_ newSettings: AudioMixerSettings) {
         lock.lock()
@@ -207,7 +220,7 @@ public final class AudioMixer: @unchecked Sendable {
         }
         settings = newSettings
         if !wasStreaming && newSettings.isStreaming {
-            streamStartUptimeNs = DispatchTime.now().uptimeNanoseconds
+            streamStartUptimeNs = uptimeNanoseconds()
             emittedStreamChunks = 0
         } else if wasStreaming && !newSettings.isStreaming {
             streamStartUptimeNs = 0
@@ -292,7 +305,7 @@ public final class AudioMixer: @unchecked Sendable {
         guard revision == systemInputRevision else { return }
         let stereo = systemResampler.convert(input.samples, from: input.rate)
         currentSystemPeak = max(Self.peakMagnitude(stereo) * abs(settings.systemAudioVolume), currentSystemPeak * 0.7)
-        Self.appendCaptured(stereo, to: &systemBuffer, endTime: &systemBufferEndNs)
+        Self.appendCaptured(stereo, to: &systemBuffer, endTime: &systemBufferEndNs, now: uptimeNanoseconds())
     }
 
     public func appendMicAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -303,13 +316,12 @@ public final class AudioMixer: @unchecked Sendable {
         guard revision == micInputRevision else { return }
         let stereo = micResampler.convert(input.samples, from: input.rate)
         currentMicPeak = max(Self.peakMagnitude(stereo) * abs(settings.micAudioVolume), currentMicPeak * 0.7)
-        Self.appendCaptured(stereo, to: &micBuffer, endTime: &micBufferEndNs)
+        Self.appendCaptured(stereo, to: &micBuffer, endTime: &micBufferEndNs, now: uptimeNanoseconds())
     }
 
     private static func appendCaptured(_ samples: [Float], to buffer: inout FloatRingBuffer,
-                                       endTime: inout UInt64) {
+                                       endTime: inout UInt64, now: UInt64) {
         guard !samples.isEmpty else { return }
-        let now = DispatchTime.now().uptimeNanoseconds
         if buffer.count > 0, endTime > 0 {
             // Do not attach speech from before a capture interruption to the timestamp
             // of the first packet after it. Fill only the gap that can fit in the input ring.
@@ -350,7 +362,7 @@ public final class AudioMixer: @unchecked Sendable {
     }
 
     private func mixTick() {
-        let nowNs = DispatchTime.now().uptimeNanoseconds
+        let nowNs = uptimeNanoseconds()
 
         lock.lock()
         let cfg = settings
