@@ -64,9 +64,15 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
 
     public var isEncryptedIngestURL: Bool { URL(string: trimmedIngestURL)?.scheme?.lowercased() == "rtmps" }
 
+    // Protect partial edits too, even while the address is not yet a valid URL.
+    var hasPrivateServerComponents: Bool { ingestURL.contains { "@?#".contains($0) } }
+
     public var urlSecretsToRedact: [String] {
-        guard let url = URL(string: trimmedIngestURL) else { return [] }
-        var secrets: [String] = []
+        guard hasPrivateServerComponents, let url = URLComponents(string: trimmedIngestURL) else { return [] }
+        var secrets = [trimmedIngestURL]
+        secrets += [url.percentEncodedPassword, url.user, url.percentEncodedUser, url.percentEncodedQuery, url.fragment].compactMap { $0 }
+        secrets += (url.queryItems ?? []).compactMap(\.value)
+        secrets += (url.percentEncodedQueryItems ?? []).compactMap(\.value)
         if let password = url.password, !password.isEmpty { secrets.append(password) }
         if let user = url.user, !user.isEmpty, let password = url.password { secrets.append("\(user):\(password)") }
         return secrets
