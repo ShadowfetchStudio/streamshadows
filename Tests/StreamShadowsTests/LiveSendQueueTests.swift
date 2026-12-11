@@ -13,6 +13,80 @@ final class LiveSendQueueTests: XCTestCase {
         LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: at, data: Data([2]))
     }
 
+    func testPacerBoundsCatchUpAfterBlockedWritesWithoutChargingForInterleaving() {
+        var pace = LivePacer()
+        let start: UInt64 = 9_000 * ms
+        pace.sent(mediaMs: 0, now: start)
+        pace.sent(mediaMs: 33, now: start + 300 * ms)
+        var now = start + 300 * ms
+        for stamp in stride(from: UInt64(53), through: 1_033, by: 20) {
+            now += pace.waitNs(mediaMs: stamp, now: now)
+            pace.sent(mediaMs: stamp, now: now)
+            XCTAssertEqual(0, pace.waitNs(mediaMs: stamp - 5, now: now))
+            pace.sent(mediaMs: stamp - 5, now: now)
+        }
+        XCTAssertGreaterThanOrEqual(now - start, 1_246 * ms)
+        XCTAssertLessThan(now - start, 1_300 * ms)
+    }
+
+    func testRateChangeReservesOnlyRemainingDrainHeadroom() {
+        let start = 1_000 * ms
+        var pace = LivePacer()
+        pace.sent(mediaMs: 0, now: start)
+        pace.reserveDrainTime(now: start, backlogMs: 60, packetAgeMs: 0, previousKbps: 6000, nextKbps: 4500)
+        XCTAssertEqual(pace.waitNs(mediaMs: 0, now: start), 185 * ms)
+        // A second cut while already delayed cannot keep extending the queue.
+        pace.sent(mediaMs: 20, now: start + 300 * ms)
+        pace.reserveDrainTime(now: start + 300 * ms, backlogMs: 120, packetAgeMs: 330,
+                               previousKbps: 4500, nextKbps: 3600)
+        XCTAssertEqual(pace.waitNs(mediaMs: 20, now: start + 300 * ms), 35 * ms)
+    }
+
+    func testWaitingPacketCanExpireBeforeTheScheduledWrite() {
+        var queue = LiveSendQueue(budgetMs: 500)
+        queue.push(video(ms, key: true), now: ms)
+        XCTAssertNil(queue.next(now: ms, ready: { _ in false }).packet)
+        XCTAssertEqual(queue.count, 1)
+        XCTAssertTrue(queue.next(now: 502 * ms).startedDrop)
+        XCTAssertTrue(queue.isEmpty)
+        XCTAssertTrue(queue.dropUntilKeyframe)
+    }
+
+    func testBriefJitterDoesNotTriggerEncoderReplacement() {
+        var control = AdaptiveBitrateController(targetKbps: 6000, budgetMs: 500)
+        for t: UInt64 in [1, 3001, 4001, 4050, 4150, 5000] {
+            let pressure = (4001...4050).contains(t) || t == 5000
+            XCTAssertNil(control.observe(queueAgeMs: pressure ? 90 : 5, droppedSinceLast: false, now: t * ms))
+        }
+        XCTAssertEqual(control.observe(queueAgeMs: 90, droppedSinceLast: false, now: 5100 * ms), 4500)
+        XCTAssertNil(control.observe(queueAgeMs: 10, droppedSinceLast: false, now: 12_000 * ms))
+        XCTAssertEqual(control.observe(queueAgeMs: 10, droppedSinceLast: false, now: 15_100 * ms), 4951)
+    }
+
+    func testHandoffPaceUsesRecentMediaAndRetainsQueueSpikes() {
+        var metrics = LiveSendMetrics()
+        var stats = StreamTelemetry()
+        metrics.populate(&stats, now: ms)
+        XCTAssertNil(stats.socketBacklogMs)
+        XCTAssertNil(stats.sendPace)
+        for index in 0...100 {
+            metrics.sentVideo(mediaMs: UInt64(index * 22), now: UInt64(index * 20) * ms)
+        }
+        metrics.observeSocket(150)
+        metrics.observeSocket(10)
+        metrics.populate(&stats, now: 2_000 * ms)
+        XCTAssertEqual(stats.sendPace ?? 0, 1.1, accuracy: 0.001)
+        XCTAssertEqual(stats.peakBacklogMs, 150)
+        XCTAssertEqual(stats.socketBacklogMs, 10)
+        XCTAssertEqual(stats.networkJitterMs, 140)
+        var later = StreamTelemetry()
+        metrics.observeSocket(nil)
+        metrics.populate(&later, now: 4_000 * ms)
+        XCTAssertNil(later.sendPace)
+        XCTAssertNil(later.peakBacklogMs)
+        XCTAssertNil(later.networkJitterMs)
+    }
+
     func testFreshPacketsPassInOrder() {
         var queue = LiveSendQueue(budgetMs: 500)
         let base: UInt64 = 10_000 * ms

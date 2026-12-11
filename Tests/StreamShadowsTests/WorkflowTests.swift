@@ -23,6 +23,32 @@ private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
 }
 
 final class WorkflowTests: XCTestCase {
+    func testConnectionHistoryRetainsBriefQueueSpikesAndExpiresOldBars() {
+        var history = UplinkHistory()
+        var stats = StreamTelemetry(fps: "30", bitrate: "6000kbits/s", speed: "1x", framesSent: 300)
+        history.record(stats, second: 100)
+        XCTAssertTrue(history.samples.isEmpty)
+        XCTAssertNil(history.peakPace)
+        stats.sendPace = 1.49
+        XCTAssertEqual(stats.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: false), .poor)
+        stats.socketBacklogMs = 4
+        stats.peakBacklogMs = 220
+        history.record(stats, second: 101)
+        stats.sendPace = 1.01
+        XCTAssertEqual(stats.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: false), .fair)
+        stats.peakBacklogMs = 8
+        history.record(stats, second: 101)
+        XCTAssertEqual(history.samples.map(\.backlogMs), [220])
+        XCTAssertEqual(stats.healthLevel(targetBitrateKbps: 6000, hasFailedDestination: false), .excellent)
+        for second in 102...161 { history.record(stats, second: second) }
+        XCTAssertEqual(history.samples.count, 60)
+        XCTAssertEqual(history.samples.first?.second, 102)
+        XCTAssertEqual(history.peakBacklogMs, 220)
+        XCTAssertEqual(history.peakPace, 1.49)
+        history.record(StreamTelemetry(), second: 250)
+        XCTAssertTrue(history.samples.isEmpty)
+    }
+
     @MainActor
     func testExplicitDeviceThenSystemDefaultThenConnectedFallback() {
         let devices = [CaptureDeviceOption(id: "wireless", name: "Phone"), CaptureDeviceOption(id: "usb", name: "USB")]

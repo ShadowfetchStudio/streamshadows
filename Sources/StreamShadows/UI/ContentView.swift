@@ -4,6 +4,7 @@ struct ContentView: View {
     @ObservedObject var viewModel: StreamViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var inspectorTab: InspectorTab
+    @State private var outputRequest = 0
 
     init(viewModel: StreamViewModel, inspectorTab: InspectorTab = .sources) {
         self.viewModel = viewModel
@@ -37,7 +38,7 @@ struct ContentView: View {
 
                     if !viewModel.isFocusPreview {
                         Divider()
-                        InspectorSidebar(viewModel: viewModel, selectedTab: $inspectorTab)
+                        InspectorSidebar(viewModel: viewModel, selectedTab: $inspectorTab, outputRequest: outputRequest)
                             .frame(width: min(390, max(312, bounds.size.width * 0.29)))
                     }
                 }
@@ -107,6 +108,7 @@ struct ContentView: View {
     }
 
     private func openInspector(_ tab: InspectorTab) {
+        if tab == .output && inspectorTab == .output { outputRequest += 1 }
         inspectorTab = tab
         viewModel.isFocusPreview = false
     }

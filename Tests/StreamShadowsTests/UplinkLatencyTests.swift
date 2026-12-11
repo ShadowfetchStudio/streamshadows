@@ -33,6 +33,10 @@ final class UplinkLatencyTests: XCTestCase {
             try data.write(to: URL(fileURLWithPath: path))
         }
         XCTAssertGreaterThan(result.samples, Int(seconds * 3), "Too few decoded markers to judge latency")
+        if encoder == .hardwareVideoToolbox {
+            XCTAssertEqual(result.maxDecodeOffsetMs, 0, "The hardware stream has no frame reordering")
+            XCTAssertGreaterThan(result.maxMediaPerSecondMs, 0, "No receiver video clock samples")
+        }
         if profile == .slowPeer {
             XCTAssertGreaterThan(result.samples, Int(Double(result.markersSent) * 0.80), "A slow second destination must not interrupt the healthy receiver")
             XCTAssertLessThan(result.p95Ms, 400)
@@ -117,6 +121,7 @@ struct UplinkLatencyResult: Codable {
     var droppedVideoFrames: Int
     var receivedKbps: Double
     var windows: [String]
+    var maxDecodeOffsetMs: Double
     var maxMediaAheadMs: Double
     var maxMediaPerSecondMs: Double
     var videoKbpsSteps: [Int]
@@ -272,9 +277,10 @@ enum UplinkLatencyBench {
                 print(String(format: "UPLINK log %.2fs %@", Double(DispatchTime.now().uptimeNanoseconds - origin) / 1e9, line))
             }
             publisher.onTelemetry = { t in
-                print(String(format: "UPLINK stats %.2fs frame=%d fps=%@ bitrate=%@ speed=%@ send=%.0fms live=%d drops=%d",
+                print(String(format: "UPLINK stats %.2fs frame=%d fps=%@ bitrate=%@ speed=%@ send=%.0fms live=%d drops=%d pace=%.3f queue=%.0fms peak=%.0fms jitter=%.1fms",
                              Double(DispatchTime.now().uptimeNanoseconds - origin) / 1e9, t.framesSent, t.fps, t.bitrate, t.speed,
-                             t.sendDelayMs ?? -1, t.liveBitrateKbps ?? -1, t.droppedFrames))
+                             t.sendDelayMs ?? -1, t.liveBitrateKbps ?? -1, t.droppedFrames,
+                             t.sendPace ?? -1, t.socketBacklogMs ?? -1, t.peakBacklogMs ?? -1, t.networkJitterMs ?? -1))
             }
         }
         var config = CompositorConfig()
@@ -288,7 +294,7 @@ enum UplinkLatencyBench {
         var mix = AudioMixerSettings()
         mix.isStreaming = true
         mixer.updateSettings(mix)
-        mixer.onMixedPCMFrame = { publisher.writeAudioFrame($0) }
+        mixer.onTimestampedPCMFrame = { publisher.writeAudioFrame($0, captureTimeNs: $1) }
         let destination = StreamDestinationConfig(platform: .youtube, isEnabled: true,
                                                   ingestURL: "rtmp://127.0.0.1:\(relayPort)/live", streamKey: "bench")
         try publisher.start(destinations: [destination] + [slowDestination].compactMap { $0 }, preset: preset, encoder: encoder,
@@ -345,7 +351,7 @@ enum UplinkLatencyBench {
             medianMs: percentile(latencies, 0.5), p95Ms: percentile(latencies, 0.95), maxMs: latencies.last ?? .nan,
             firstWindowMedianMs: windowMedians.first ?? .nan, lastWindowMedianMs: windowMedians.last ?? .nan,
             droppedVideoFrames: dropped, receivedKbps: kbps, windows: windows,
-            maxMediaAheadMs: pace.maxAheadMs, maxMediaPerSecondMs: pace.maxMediaPerWallSecondMs, videoKbpsSteps: videoKbpsSteps)
+            maxDecodeOffsetMs: pace.maxDecodeOffsetMs, maxMediaAheadMs: pace.maxAheadMs, maxMediaPerSecondMs: pace.maxMediaPerWallSecondMs, videoKbpsSteps: videoKbpsSteps)
     }
 }
 
@@ -356,6 +362,8 @@ final class MediaPaceProbe: @unchecked Sendable {
     private var partial = ""
     /// (arrival seconds, media milliseconds) for stream 0 (video).
     private var points: [(Double, Double)] = []
+    private var decodeOffsetMs = 0.0
+    var maxDecodeOffsetMs: Double { lock.withLock { decodeOffsetMs } }
 
     func append(_ data: Data) {
         let now = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
@@ -365,7 +373,9 @@ final class MediaPaceProbe: @unchecked Sendable {
                 let line = String(partial[..<newline])
                 partial = String(partial[partial.index(after: newline)...])
                 let fields = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                guard fields.count >= 3, fields[0] == "0", let dts = Double(fields[1]) else { continue }
+                guard fields.count >= 3, fields[0] == "0", let dts = Double(fields[1]),
+                      let pts = Double(fields[2]) else { continue }
+                decodeOffsetMs = max(decodeOffsetMs, abs(pts - dts))
                 points.append((now, dts))
             }
         }

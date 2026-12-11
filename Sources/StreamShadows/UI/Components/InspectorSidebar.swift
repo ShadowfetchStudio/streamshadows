@@ -21,6 +21,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
 struct InspectorSidebar: View {
     @ObservedObject var viewModel: StreamViewModel
     @Binding var selectedTab: InspectorTab
+    let outputRequest: Int
     @State private var revealedKeys: Set<StreamingPlatform> = []
     @State private var windowSearchText: String = ""
 
@@ -58,13 +59,16 @@ struct InspectorSidebar: View {
                         case .destinations:
                             DestinationsPanel(viewModel: viewModel, revealedKeys: $revealedKeys)
                         case .output:
-                            outputSection
+                            outputSection.id("outputTop")
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                 }
                 .id(selectedTab)
+                .onChange(of: outputRequest) {
+                    scroll.scrollTo("outputTop", anchor: .top)
+                }
                 .onChange(of: viewModel.visiblePlatforms) { previous, current in
                     if selectedTab == .destinations, let added = current.first(where: { !previous.contains($0) }) {
                         scroll.scrollTo(added, anchor: .top)
@@ -466,6 +470,10 @@ struct InspectorSidebar: View {
 
     private var outputSection: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if viewModel.streamState.isActive || viewModel.telemetry.framesSent > 0 || viewModel.uplinkHistory.hasMeasurements {
+                UplinkDiagnostics(telemetry: viewModel.telemetry, history: viewModel.uplinkHistory,
+                                  state: viewModel.streamState)
+            }
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     sectionTitle("Video quality", icon: "slider.horizontal.3")

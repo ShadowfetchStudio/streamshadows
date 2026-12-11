@@ -66,8 +66,11 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var droppedSinceObservation = false
     private var streamOriginNs: UInt64 = 0
     private var audioClock = LiveAudioClock()
+    private var sendMetrics = LiveSendMetrics() // Protected by lock.
+    private var rateTransition: (boundaryNs: UInt64, backlogMs: Double, previous: Int, next: Int)?
+    private var pacer = LivePacer() // Owned by encodedWriteQueue.
     private var liveTimeline = LiveTimeline() // Owned by encodedWriteQueue.
-    // Backlog on FFmpeg's connection, refreshed at most every 50 ms. Owned by encodedWriteQueue.
+    // Backlog on FFmpeg's connection, refreshed at most every 15 ms. Owned by encodedWriteQueue.
     private var monitorsSocketBacklog = false
     private var socketBacklogMs: Double = 0
     private var socketBacklogSampledNs: UInt64 = 0
@@ -182,6 +185,9 @@ public final class RTMPStreamer: @unchecked Sendable {
                 "-map", "0:v:0",
                 "-map", "0:a:0",
                 "-c:v", "copy",
+                // No B-frames. Reuse the accurate capture PTS for both clocks instead of
+                // synthesizing decode times by accumulating rounded frame durations.
+                "-bsf:v", "setts=ts=PTS",
                 "-max_delay", "0",
                 "-max_interleave_delta", "1000",
                 "-muxdelay", "0",
@@ -433,6 +439,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.droppedSinceObservation = false
         self.streamOriginNs = 0
         self.audioClock = LiveAudioClock()
+        self.sendMetrics = LiveSendMetrics()
         self.latestSendDelayMs = nil
         self.liveBitrateKbps = useNativeVT ? profile.videoKbps : nil
         // Schedule this before unlocking: a concurrent producer can now see the new process
@@ -440,6 +447,8 @@ public final class RTMPStreamer: @unchecked Sendable {
         let singleDestination = urls.count == 1
         encodedWriteQueue.async { [weak self] in
             self?.liveTimeline = LiveTimeline()
+            self?.pacer = LivePacer()
+            self?.rateTransition = nil
             self?.monitorsSocketBacklog = singleDestination
             self?.socketBacklogMs = 0
             self?.socketBacklogSampledNs = 0
@@ -692,6 +701,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                     let latencyMs = doneNs >= enqueueNs ? Double(doneNs - enqueueNs) / 1_000_000.0 : 0
                     lock.withLock {
                         if process === owner {
+                            sendMetrics.sentVideo(mediaMs: milliseconds, now: doneNs)
                             // Start both tracks on the first picture. Otherwise a sparse
                             // source can make a low-probe receiver select an audio-only stream.
                             if !hasWrittenFirstVideoPacket {
@@ -749,6 +759,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     /// Writes queued packets in order, skipping anything older than the latency budget.
     private func drainLiveQueue(owner: Process?) {
         while true {
+            guard lock.withLock({ process === owner && !isStopping }) else { return }
             refreshSocketBacklog(owner: owner)
             // Judge each packet by when it will really leave: after the bytes already waiting on the socket.
             let backlogNs = UInt64(socketBacklogMs * 1_000_000)
@@ -761,7 +772,26 @@ public final class RTMPStreamer: @unchecked Sendable {
                     return nil
                 }
                 let now = DispatchTime.now().uptimeNanoseconds
-                let (packet, startedDrop) = liveQueue.next(now: now + backlogNs)
+                var retryNs: UInt64 = 0
+                // Leave waiting packets in the queue. On wake, recheck session identity,
+                // packet age and TCP occupancy before committing either track's timestamp.
+                let (packet, startedDrop) = liveQueue.next(now: now + backlogNs) { candidate in
+                    guard monitorsSocketBacklog, let timestamp = candidate.timestampMs else { return true }
+                    if let transition = rateTransition, candidate.captureNs >= transition.boundaryNs {
+                        let ageMs = Double(now - min(candidate.captureNs, now)) / 1_000_000
+                        pacer.reserveDrainTime(now: now, backlogMs: transition.backlogMs, packetAgeMs: ageMs,
+                                               previousKbps: transition.previous, nextKbps: transition.next)
+                        rateTransition = nil
+                    }
+                    let baseline = min(120, bitrateController?.floorMs ?? 0)
+                    if socketBacklogMs > baseline + 65 {
+                        retryNs = 15_000_000
+                    } else {
+                        var preview = liveTimeline
+                        retryNs = pacer.waitNs(mediaMs: preview.map(timestamp), now: now)
+                    }
+                    return retryNs == 0
+                }
                 if startedDrop {
                     keyframeRequested = true
                     // When the entire queue expires, no successful video write follows to sample
@@ -771,6 +801,16 @@ public final class RTMPStreamer: @unchecked Sendable {
                         pendingBitrateKbps = kbps
                     }
                 }
+                if retryNs > 0 {
+                    if let kbps = bitrateController?.observe(queueAgeMs: socketBacklogMs,
+                                                             droppedSinceLast: false, now: now) {
+                        prepareBitrateChange(kbps, now: now)
+                    }
+                    encodedWriteQueue.asyncAfter(deadline: .now() + .nanoseconds(Int(retryNs))) { [weak self] in
+                        self?.drainLiveQueue(owner: owner)
+                    }
+                    return nil
+                }
                 guard let packet else {
                     liveDrainScheduled = false
                     return nil
@@ -778,6 +818,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                 return (packet, handle)
             }
             guard let (packet, handle) = next else { return }
+            let writeStart = DispatchTime.now().uptimeNanoseconds
             if let timestampMs = packet.timestampMs {
                 // Only this serial queue touches the timeline; gaps left by skipped packets close here.
                 let sentMs = liveTimeline.map(timestampMs)
@@ -785,6 +826,13 @@ public final class RTMPStreamer: @unchecked Sendable {
                     if let base = raw.baseAddress {
                         Self.writePacket(to: handle, video: packet.kind == .video, milliseconds: sentMs,
                                          base: base, count: raw.count, keyframe: packet.isKeyframe)
+                    }
+                }
+                let completed = DispatchTime.now().uptimeNanoseconds
+                pacer.sent(mediaMs: sentMs, now: completed)
+                if packet.kind == .video {
+                    lock.withLock {
+                        if process === owner { sendMetrics.sentVideo(mediaMs: sentMs, now: completed) }
                     }
                 }
             } else {
@@ -802,11 +850,24 @@ public final class RTMPStreamer: @unchecked Sendable {
                 latestSendDelayMs = latestSendDelayMs.map { $0 * 0.8 + delayMs * 0.2 } ?? delayMs
                 let dropped = droppedSinceObservation
                 droppedSinceObservation = false
-                if let change = bitrateController?.observe(queueAgeMs: delayMs, droppedSinceLast: dropped, now: done) {
-                    pendingBitrateKbps = change
+                // Intentional pacing delay is not a fresh congestion signal.
+                let pressureMs = Double(done - writeStart) / 1_000_000 + socketBacklogMs
+                if let change = bitrateController?.observe(queueAgeMs: pressureMs, droppedSinceLast: dropped, now: done) {
+                    prepareBitrateChange(change, now: done)
                 }
             }
         }
+    }
+
+    // The replacement CBR session produces small pictures while it fills its rate
+    // buffer. Let outstanding bytes drain before those pictures can race through.
+    private func prepareBitrateChange(_ kbps: Int, now: UInt64) {
+        let previous = liveBitrateKbps ?? activeBitrateKbps
+        if kbps < previous {
+            let excess = max(0, socketBacklogMs - (bitrateController?.floorMs ?? 0))
+            rateTransition = (now, excess, previous, kbps)
+        }
+        pendingBitrateKbps = kbps
     }
 
     /// Samples FFmpeg's send queue (unsent plus unacknowledged bytes) as milliseconds of stream.
@@ -815,11 +876,16 @@ public final class RTMPStreamer: @unchecked Sendable {
         // must not age packets on the shared feed and interrupt the healthy receivers.
         guard monitorsSocketBacklog else { return }
         let now = DispatchTime.now().uptimeNanoseconds
-        guard now &- socketBacklogSampledNs >= 50_000_000, let owner, owner.isRunning else { return }
+        guard now &- socketBacklogSampledNs >= 15_000_000, let owner, owner.isRunning else { return }
         socketBacklogSampledNs = now
         let kbps = lock.withLock { (liveBitrateKbps ?? activeBitrateKbps) + activeAudioKbps }
-        let bytes = SocketBacklog.queuedBytes(pid: owner.processIdentifier) ?? 0
-        socketBacklogMs = SocketBacklog.milliseconds(bytes: bytes, totalKbps: kbps)
+        let sample = SocketBacklog.queuedBytes(pid: owner.processIdentifier).map {
+            SocketBacklog.milliseconds(bytes: $0, totalKbps: kbps)
+        }
+        socketBacklogMs = sample ?? 0
+        lock.withLock {
+            if process === owner { sendMetrics.observeSocket(sample) }
+        }
     }
 
     public func writeAudioFrame(_ data: Data) {
@@ -1005,12 +1071,15 @@ public final class RTMPStreamer: @unchecked Sendable {
         // Credentials may contain ordinary letters or digits used in FFmpeg's stats and route indices.
         // Read structured values first. Only recognized numeric metrics can reach the studio.
         if var telemetry = Self.parseProgressLine(raw) {
-            lock.withLock {
+            guard lock.withLock({
+                guard process === owner else { return false }
+                sendMetrics.populate(&telemetry, now: DispatchTime.now().uptimeNanoseconds)
                 if telemetry.framesSent > latestFrame {
                     latestFrame = telemetry.framesSent
                     lastProgress = .now()
                 }
-            }
+                return true
+            }) else { return }
             telemetry.droppedFrames = dropped
             telemetry.pipelineLatencyMs = pipelineLatency
             telemetry.sendDelayMs = sendDelay

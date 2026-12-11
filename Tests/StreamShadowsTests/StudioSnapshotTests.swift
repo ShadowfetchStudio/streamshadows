@@ -89,9 +89,24 @@ final class StudioSnapshotTests: XCTestCase {
         try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-dark.png"))
         // A congested uplink: congestion control lowered the bitrate to keep the delay bounded.
+        let multipleDestinations = model.destinations
+        model.destinations = multipleDestinations.map { destination in
+            var updated = destination
+            updated.isEnabled = destination.platform == .youtube
+            return updated
+        }
         model.telemetry.bitrate = "4180 kbps"
         model.telemetry.sendDelayMs = 286
         model.telemetry.liveBitrateKbps = 4200
+        for second in 0..<60 {
+            var stats = model.telemetry
+            let burst = max(0, 1 - abs(Double(second - 42)) / 7)
+            stats.sendPace = 1 + 0.12 * burst
+            stats.socketBacklogMs = 30 + Double(second * 17 % 33) + 230 * burst
+            stats.peakBacklogMs = (stats.socketBacklogMs ?? 0) + 14
+            stats.networkJitterMs = 12
+            model.recordTelemetry(stats, second: second)
+        }
         model.bitrateHistory = [
             6010, 5980, 6040, 5950, 5210, 4620, 4210, 4180, 4230, 4190,
             4170, 4200, 4220, 4180, 4210, 4190, 4200, 4170, 4210, 4180
@@ -108,6 +123,7 @@ final class StudioSnapshotTests: XCTestCase {
         model.streamState = .idle
         try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-output.png"))
+        model.destinations = multipleDestinations
         try await render(model, tab: .destinations, appearance: .light, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-light.png"))
         model.previewDisplay.value = nil
