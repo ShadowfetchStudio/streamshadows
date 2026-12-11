@@ -303,10 +303,26 @@ struct UplinkHistory: Equatable {
     private(set) var latestSecond = 0
     private(set) var peakPace: Double?
     private(set) var peakBacklogMs: Double?
+    private(set) var bitrateReductions = 0
+    private(set) var bitrateIncreases = 0
+    private(set) var lowestBitrateKbps: Int?
+    private var previousBitrateKbps: Int?
     var hasMeasurements: Bool { peakPace != nil || peakBacklogMs != nil }
+
+    mutating func beginConnection() {
+        previousBitrateKbps = nil
+    }
 
     mutating func record(_ stats: StreamTelemetry, second: Int) {
         latestSecond = second
+        if let rate = stats.liveBitrateKbps {
+            if let previous = previousBitrateKbps {
+                if rate < previous { bitrateReductions += 1 }
+                if rate > previous { bitrateIncreases += 1 }
+            }
+            previousBitrateKbps = rate
+            lowestBitrateKbps = min(lowestBitrateKbps ?? rate, rate)
+        }
         samples.removeAll { second - $0.second >= Self.window }
         if let pace = stats.sendPace {
             peakPace = max(peakPace ?? pace, pace)

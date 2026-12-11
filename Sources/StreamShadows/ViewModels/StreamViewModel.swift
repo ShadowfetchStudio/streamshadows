@@ -1011,6 +1011,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     private func launchStreamerProcess() {
+        uplinkHistory.beginConnection()
         failedDestinations.removeAll()
         streamState = .starting
         telemetry = StreamTelemetry()

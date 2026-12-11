@@ -95,6 +95,7 @@ final class StudioSnapshotTests: XCTestCase {
             updated.isEnabled = destination.platform == .youtube
             return updated
         }
+        model.recordTelemetry(model.telemetry, second: 0)
         model.telemetry.bitrate = "4180 kbps"
         model.telemetry.sendDelayMs = 286
         model.telemetry.liveBitrateKbps = 4200
