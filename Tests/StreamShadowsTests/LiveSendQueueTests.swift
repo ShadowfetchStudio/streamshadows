@@ -76,6 +76,47 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertNil(sample(47))
         XCTAssertEqual(sample(48), 3558)
         XCTAssertEqual(sample(58), 3914)
+        XCTAssertNil(sample(68))
+        XCTAssertNil(sample(107))
+        XCTAssertEqual(sample(108), 4109)
+        XCTAssertNil(sample(118))
+        XCTAssertEqual(sample(128), 4520)
+        for second in stride(from: UInt64(138), through: 188, by: 10) {
+            _ = sample(second)
+        }
+        XCTAssertEqual(control.currentKbps, 6000)
+    }
+
+    func testRecurringPressureHoldsBelowTheFailedRateButStillRespondsToDrops() {
+        var control = AdaptiveBitrateController(targetKbps: 6000, budgetMs: 500)
+        func sample(_ timeMs: UInt64, age: Double = 5, dropped: Bool = false) -> Int? {
+            control.observe(queueAgeMs: age, droppedSinceLast: dropped, now: timeMs * ms)
+        }
+        XCTAssertNil(sample(1))
+        XCTAssertNil(sample(10_700, age: 80))
+        XCTAssertEqual(sample(10_770, age: 80), 4500)
+        XCTAssertNil(sample(12_880, age: 80))
+        XCTAssertEqual(sample(12_950, age: 80), 3375)
+        XCTAssertNil(sample(22_950))
+        XCTAssertEqual(sample(32_950), 3713)
+        for time in stride(from: UInt64(42_950), through: 92_950, by: 500) {
+            XCTAssertNil(sample(time))
+        }
+        XCTAssertEqual(sample(93_000, dropped: true), 2599)
+    }
+
+    func testDelayedCongestionAfterIncreaseStillCountsAsAFailedProbe() {
+        var control = AdaptiveBitrateController(targetKbps: 6000, budgetMs: 500)
+        func sample(_ second: UInt64, age: Double = 5) -> Int? {
+            control.observe(queueAgeMs: age, droppedSinceLast: false, now: second * 1000 * ms)
+        }
+        XCTAssertNil(sample(1))
+        XCTAssertEqual(sample(5, age: 300), 4200)
+        XCTAssertEqual(sample(15), 4621)
+        XCTAssertNil(sample(24, age: 42))
+        XCTAssertEqual(sample(29, age: 300), 3234)
+        XCTAssertNil(sample(49))
+        XCTAssertEqual(sample(59), 3558)
     }
 
     func testHandoffPaceUsesRecentMediaAndRetainsQueueSpikes() {

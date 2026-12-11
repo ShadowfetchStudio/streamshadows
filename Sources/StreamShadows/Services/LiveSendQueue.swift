@@ -256,10 +256,12 @@ struct AdaptiveBitrateController {
     private var previousWindowMinMs = Double.infinity
     private var lastReductionNs: UInt64?
     private var recoveryNs = Self.increaseCooldownNs
+    private var recoveryCeilingKbps: Int?
     private var pressureSinceNs: UInt64?
     private var lastPressureNs: UInt64 = 0
     static let decreaseCooldownNs: UInt64 = 1_200_000_000
     static let increaseCooldownNs: UInt64 = 10_000_000_000
+    static let retryCeilingNs: UInt64 = 90_000_000_000
     /// FFmpeg connects and fills its buffers while the stream starts; that backlog is not congestion.
     static let warmUpNs: UInt64 = 3_000_000_000
     static let floorWindowNs: UInt64 = 10_000_000_000
@@ -310,16 +312,16 @@ struct AdaptiveBitrateController {
             calmSinceNs = now
             guard emergency || sustained, currentKbps > minimumKbps, now - lastChangeNs >= Self.decreaseCooldownNs || lastChangeNs == 0 else { return nil }
             pressureSinceNs = nil
-            currentKbps = max(minimumKbps, Int(Double(currentKbps) * (emergency ? 0.7 : 0.75)))
-            // A failed probe needs more evidence of recovery than a single dip.
-            // Otherwise a fluctuating path keeps cycling through the same rates.
             if let lastReductionNs {
-                if lastChangeNs > lastReductionNs, now - lastChangeNs < Self.increaseCooldownNs {
-                    recoveryNs = 3 * Self.increaseCooldownNs
-                } else if now - lastReductionNs < Self.increaseCooldownNs {
-                    recoveryNs = max(recoveryNs, 2 * Self.increaseCooldownNs)
+                let failedProbe = lastChangeNs > lastReductionNs && now - lastChangeNs < 2 * Self.increaseCooldownNs
+                if failedProbe || now - lastReductionNs < Self.increaseCooldownNs {
+                    recoveryNs = max(recoveryNs, (failedProbe ? 3 : 2) * Self.increaseCooldownNs)
+                    recoveryCeilingKbps = failedProbe || !emergency ? currentKbps * 85 / 100 : nil
+                } else {
+                    recoveryCeilingKbps = nil
                 }
             }
+            currentKbps = max(minimumKbps, Int(Double(currentKbps) * (emergency ? 0.7 : 0.75)))
             lastReductionNs = now
             lastChangeNs = now
             return currentKbps
@@ -331,10 +333,17 @@ struct AdaptiveBitrateController {
         guard currentKbps < targetKbps,
               now - calmSinceNs >= recoveryNs,
               now - lastChangeNs >= Self.increaseCooldownNs else { return nil }
-        recoveryNs = Self.increaseCooldownNs
-        // Finish a near-complete recovery without another session change for a tiny step.
         let probe = Int(Double(currentKbps) * 1.10) + 1
-        currentKbps = probe >= targetKbps * 93 / 100 ? targetKbps : probe
+        var next = probe >= targetKbps * 93 / 100 ? targetKbps : probe
+        if let ceiling = recoveryCeilingKbps, let lastReductionNs, next > ceiling {
+            guard now - lastReductionNs >= Self.retryCeilingNs else { return nil }
+            next = min(targetKbps, currentKbps + max(1, currentKbps / 20))
+            recoveryCeilingKbps = nil
+            recoveryNs = 2 * Self.increaseCooldownNs
+        } else {
+            recoveryNs = Self.increaseCooldownNs
+        }
+        currentKbps = next
         lastChangeNs = now
         calmSinceNs = now
         return currentKbps

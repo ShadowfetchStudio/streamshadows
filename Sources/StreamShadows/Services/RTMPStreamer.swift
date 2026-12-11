@@ -798,7 +798,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                     // congestion. Back off on the drop itself so recovery can start during the stall.
                     if let kbps = bitrateController?.observe(queueAgeMs: max(socketBacklogMs, Double(activeLatencyMode.liveSendBudgetMs)),
                                                              droppedSinceLast: true, now: now) {
-                        pendingBitrateKbps = kbps
+                        prepareBitrateChange(kbps, now: now)
                     }
                 }
                 if retryNs > 0 {
