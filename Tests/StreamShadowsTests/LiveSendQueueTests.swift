@@ -306,6 +306,11 @@ final class LiveSendQueueTests: XCTestCase {
     func testSocketBacklogSeesBytesTheReceiverHasNotRead() throws {
         let listener = socket(AF_INET, SOCK_STREAM, 0)
         defer { close(listener) }
+        // Even without a read(), loopback can acknowledge a full receive window.
+        // Bound that window before the handshake and leave ample room for queued writes.
+        var receiveBytes: Int32 = 16 * 1024
+        let optionSize = socklen_t(MemoryLayout<Int32>.size)
+        XCTAssertEqual(setsockopt(listener, SOL_SOCKET, SO_RCVBUF, &receiveBytes, optionSize), 0)
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
@@ -319,15 +324,18 @@ final class LiveSendQueueTests: XCTestCase {
         }
         let client = socket(AF_INET, SOCK_STREAM, 0)
         defer { close(client) }
+        var sendBytes: Int32 = 256 * 1024
+        XCTAssertEqual(setsockopt(client, SOL_SOCKET, SO_SNDBUF, &sendBytes, optionSize), 0)
         let connected = withUnsafePointer(to: &address) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(client, $0, length) == 0 }
         }
-        XCTAssertTrue(connected)
+        guard connected else { return XCTFail("Loopback connection failed with errno \(errno)") }
         let server = Darwin.accept(listener, nil, nil)
         defer { close(server) }
         let idle = SocketBacklog.queuedBytes(pid: getpid()) ?? 0
-        // The receiver never reads, so the bytes stay queued on the sender's side.
-        _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK)
+        guard fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK) == 0 else {
+            return XCTFail("Cannot make the loopback writer nonblocking, errno \(errno)")
+        }
         let chunk = [UInt8](repeating: 7, count: 64 * 1024)
         for _ in 0..<64 { if write(client, chunk, chunk.count) <= 0 { break } }
         let queued = try XCTUnwrap(SocketBacklog.queuedBytes(pid: getpid()))
