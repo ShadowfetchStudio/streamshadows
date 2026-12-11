@@ -78,16 +78,21 @@ struct BroadcastStrip: View {
         let health = viewModel.streamHealth
         let healthInk = health == .poor ? StudioStyle.dangerInk :
             (limited || health == .fair ? StudioStyle.warningInk : StudioStyle.accentInk)
-        VStack(alignment: .leading, spacing: 1) {
-            Text("Connection").font(.caption).foregroundStyle(.secondary)
-            Label(limited ? "Uplink limited" : (measured ? health.label : "Measuring…"),
-                  systemImage: limited ? "arrow.down.right" : "waveform.path.ecg")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(healthInk)
+        let status = connectionStatus(measured: measured, limited: limited, health: health)
+        Button { openInspector(.output) } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Connection").font(.caption).foregroundStyle(.secondary)
+                Label(status, systemImage: limited ? "arrow.down.right" : "waveform.path.ecg")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(healthInk)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .help(limited ? "Encoder target reduced to \(telemetry.liveBitrateKbps ?? 0) kbps while the connection recovers." : health.label)
+        .accessibilityLabel("Open connection diagnostics")
+        .accessibilityValue(status)
+        .help(limited ? "Encoder target reduced to \(telemetry.liveBitrateKbps ?? 0) kbps. Open Output for connection history." : "Open Output for connection diagnostics.")
         separator
         ViewThatFits(in: .horizontal) {
             if !viewModel.bitrateHistory.isEmpty {
@@ -119,6 +124,14 @@ struct BroadcastStrip: View {
         } else {
             metric("Send delay", value: "—").help("Waiting for a capture-to-network measurement.")
         }
+    }
+
+    private func connectionStatus(measured: Bool, limited: Bool, health: StreamHealthLevel) -> String {
+        if !viewModel.failedDestinations.isEmpty { return health.label }
+        if viewModel.telemetry.sendingFast { return "Sending fast" }
+        if limited { return "Uplink limited" }
+        if viewModel.telemetry.queuePressure { return "Queue spike" }
+        return measured ? health.label : "Measuring…"
     }
 
     private func routeButton(_ title: String, value: String, tab: InspectorTab, icon: String) -> some View {

@@ -46,6 +46,83 @@ struct LiveTimeline {
     }
 }
 
+/// A single clock for interleaved audio and video. A blocked write moves the schedule
+/// forward. Repay that delay at 1.04× at most, with 15 ms of scheduling tolerance.
+/// Working from the running deadline prevents each small early wake from adding credit.
+struct LivePacer {
+    private var lastMediaMs: UInt64 = 0
+    private var deadlineNs: UInt64 = 0
+
+    // At the lower rate only the saved bandwidth is free to clear outstanding
+    // bytes. Cap the reserve below the shortest send budget to leave room for
+    // a fresh frame. Existing local queue age already counts towards that cap.
+    mutating func reserveDrainTime(now: UInt64, backlogMs: Double, packetAgeMs: Double,
+                                   previousKbps: Int, nextKbps: Int) {
+        guard previousKbps > nextKbps, deadlineNs > 0 else { return }
+        let savedFraction = Double(previousKbps - nextKbps) / Double(previousKbps)
+        // Keep room for one more congestion event in the 500 ms send budget.
+        let reserveMs = max(0, min(380 - packetAgeMs, 200, backlogMs / savedFraction))
+        deadlineNs = max(deadlineNs, now + UInt64(reserveMs * 1_000_000))
+    }
+
+    private func targetNs(_ mediaMs: UInt64) -> UInt64 {
+        let advance = max(mediaMs, lastMediaMs) - lastMediaMs
+        return deadlineNs + advance * 1_000_000 * 100 / 104
+    }
+
+    func waitNs(mediaMs: UInt64, now: UInt64) -> UInt64 {
+        guard deadlineNs != 0 else { return 0 }
+        let earliest = now + 15_000_000
+        let target = targetNs(mediaMs)
+        return target > earliest ? target - earliest : 0
+    }
+
+    mutating func sent(mediaMs: UInt64, now: UInt64) {
+        deadlineNs = deadlineNs == 0 ? now : max(now, targetNs(mediaMs))
+        lastMediaMs = max(lastMediaMs, mediaMs)
+    }
+}
+
+/// Sample the local muxer handoff on a rolling one-second window. Keep TCP readings
+/// optional because a missing socket measurement is different from an empty queue.
+struct LiveSendMetrics {
+    private var pictures: [(ns: UInt64, ms: UInt64)] = []
+    private var backlog: Double?
+    private var peak: Double?
+    private var jitter: Double?
+
+    mutating func observeSocket(_ milliseconds: Double?) {
+        if let milliseconds {
+            peak = max(peak ?? 0, milliseconds)
+            if let backlog {
+                let variation = abs(milliseconds - backlog)
+                jitter = jitter.map { $0 + (variation - $0) / 16 } ?? variation
+            }
+        } else {
+            jitter = nil
+        }
+        backlog = milliseconds
+    }
+
+    mutating func sentVideo(mediaMs: UInt64, now: UInt64) {
+        pictures.append((now, mediaMs))
+        while pictures.count > 120 || (pictures.count > 1 && now - pictures[1].ns >= 1_000_000_000) {
+            pictures.removeFirst()
+        }
+    }
+
+    mutating func populate(_ stats: inout StreamTelemetry, now: UInt64) {
+        stats.socketBacklogMs = backlog
+        stats.networkJitterMs = jitter
+        stats.peakBacklogMs = peak
+        peak = nil
+        if let first = pictures.first, let last = pictures.last, last.ns - first.ns >= 900_000_000,
+           now - last.ns < 1_000_000_000, last.ms >= first.ms {
+            stats.sendPace = Double(last.ms - first.ms) * 1_000_000 / Double(last.ns - first.ns)
+        }
+    }
+}
+
 /// Age-bounded live send queue.
 ///
 /// A live stream must never send content that is already older than the latency budget: on a congested
@@ -89,7 +166,7 @@ struct LiveSendQueue {
 
     /// Next packet to write. Discards stale content first.
     /// `startedDrop` is `true` when this call began skipping video to the next keyframe.
-    mutating func next(now: UInt64) -> (packet: LiveOutgoingPacket?, startedDrop: Bool) {
+    mutating func next(now: UInt64, ready: (LiveOutgoingPacket) -> Bool = { _ in true }) -> (packet: LiveOutgoingPacket?, startedDrop: Bool) {
         var started = false
         while head < items.count {
             let packet = items[head]
@@ -109,6 +186,7 @@ struct LiveSendQueue {
                 dropUntilKeyframe = true
                 continue
             case .video:
+                guard ready(packet) else { return (nil, started) }
                 if packet.isKeyframe { dropUntilKeyframe = false }
                 return (pop(), started)
             case .audio where stale:
@@ -116,6 +194,7 @@ struct LiveSendQueue {
                 droppedAudioPackets += 1
                 continue
             case .audio:
+                guard ready(packet) else { return (nil, started) }
                 return (pop(), started)
             }
         }
@@ -160,8 +239,8 @@ struct LiveSendQueue {
 
 /// Congestion-driven bitrate controller for the live hardware encoder.
 ///
-/// Backs off quickly when packets wait longer than 30% of the latency budget or have to be dropped, and
-/// climbs back slowly once the uplink has stayed clear, never above the preset's bitrate.
+/// Ignore isolated jitter. Back off early under sustained pressure, use the emergency
+/// step for drops or severe delays, and probe capacity slowly after a calm interval.
 struct AdaptiveBitrateController {
     let targetKbps: Int
     let minimumKbps: Int
@@ -175,7 +254,11 @@ struct AdaptiveBitrateController {
     private var floorWindowStartNs: UInt64 = 0
     private var currentWindowMinMs = Double.infinity
     private var previousWindowMinMs = Double.infinity
-    static let decreaseCooldownNs: UInt64 = 2_000_000_000
+    private var lastReductionNs: UInt64?
+    private var recoveryNs = Self.increaseCooldownNs
+    private var pressureSinceNs: UInt64?
+    private var lastPressureNs: UInt64 = 0
+    static let decreaseCooldownNs: UInt64 = 1_200_000_000
     static let increaseCooldownNs: UInt64 = 10_000_000_000
     /// FFmpeg connects and fills its buffers while the stream starts; that backlog is not congestion.
     static let warmUpNs: UInt64 = 3_000_000_000
@@ -216,21 +299,42 @@ struct AdaptiveBitrateController {
         // Cap the floor so a permanently slow path can still register as pressure.
         let excessMs = queueAgeMs - min(floorMs, budgetMs * 0.3)
         if calmSinceNs == 0 { calmSinceNs = now }
-        if droppedSinceLast || excessMs > budgetMs * 0.3 {
+        let emergency = droppedSinceLast || excessMs > min(180, budgetMs * 0.3)
+        // TCP acknowledgements arrive in groups. Several high samples in a short
+        // interval still signal pressure even if the queue briefly drained between them.
+        if now - lastPressureNs > 180_000_000 { pressureSinceNs = nil }
+        if emergency || excessMs >= 45 {
+            lastPressureNs = now
+            if pressureSinceNs == nil { pressureSinceNs = now }
+            let sustained = now - (pressureSinceNs ?? now) >= 65_000_000
             calmSinceNs = now
-            guard currentKbps > minimumKbps, now - lastChangeNs >= Self.decreaseCooldownNs || lastChangeNs == 0 else { return nil }
-            currentKbps = max(minimumKbps, Int(Double(currentKbps) * 0.7))
+            guard emergency || sustained, currentKbps > minimumKbps, now - lastChangeNs >= Self.decreaseCooldownNs || lastChangeNs == 0 else { return nil }
+            pressureSinceNs = nil
+            currentKbps = max(minimumKbps, Int(Double(currentKbps) * (emergency ? 0.7 : 0.75)))
+            // A failed probe needs more evidence of recovery than a single dip.
+            // Otherwise a fluctuating path keeps cycling through the same rates.
+            if let lastReductionNs {
+                if lastChangeNs > lastReductionNs, now - lastChangeNs < Self.increaseCooldownNs {
+                    recoveryNs = 3 * Self.increaseCooldownNs
+                } else if now - lastReductionNs < Self.increaseCooldownNs {
+                    recoveryNs = max(recoveryNs, 2 * Self.increaseCooldownNs)
+                }
+            }
+            lastReductionNs = now
             lastChangeNs = now
             return currentKbps
         }
-        if excessMs > budgetMs * 0.15 {
+        if excessMs > 30 {
             calmSinceNs = now
             return nil
         }
         guard currentKbps < targetKbps,
-              now - calmSinceNs >= Self.increaseCooldownNs,
+              now - calmSinceNs >= recoveryNs,
               now - lastChangeNs >= Self.increaseCooldownNs else { return nil }
-        currentKbps = min(targetKbps, Int(Double(currentKbps) * 1.15) + 1)
+        recoveryNs = Self.increaseCooldownNs
+        // Finish a near-complete recovery without another session change for a tiny step.
+        let probe = Int(Double(currentKbps) * 1.10) + 1
+        currentKbps = probe >= targetKbps * 93 / 100 ? targetKbps : probe
         lastChangeNs = now
         calmSinceNs = now
         return currentKbps

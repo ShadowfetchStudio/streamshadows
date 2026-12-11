@@ -109,6 +109,8 @@ public final class StreamViewModel: ObservableObject {
     let previewDisplay = DisplayValue<CGImage?>(nil)
     @Published public private(set) var failedDestinations: Set<StreamingPlatform> = []
     @Published public var telemetry = StreamTelemetry()
+    // Updated alongside telemetry, which already publishes one UI refresh.
+    private(set) var uplinkHistory = UplinkHistory()
     @Published public var bitrateHistory: [Double] = []
     @Published public var elapsedTimeText: String = "00:00:00"
 
@@ -991,9 +993,21 @@ public final class StreamViewModel: ObservableObject {
 
         userRequestedStreamStop = false
         reconnectAttempt = 0
+        uplinkHistory = UplinkHistory()
         reconnectTask?.cancel()
         reconnectTask = nil
         launchStreamerProcess()
+    }
+
+    func recordTelemetry(_ stats: StreamTelemetry, second: Int = Int(ProcessInfo.processInfo.systemUptime)) {
+        uplinkHistory.record(stats, second: second)
+        telemetry = stats
+        if let kbps = stats.bitrateKbps {
+            bitrateHistory.append(kbps)
+            if bitrateHistory.count > 32 {
+                bitrateHistory.removeFirst(bitrateHistory.count - 32)
+            }
+        }
     }
 
     private func launchStreamerProcess() {
@@ -1433,13 +1447,7 @@ public final class StreamViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.streamState == .starting || self.streamState.isLive else { return }
                 if case .live(let start) = self.streamState, Date().timeIntervalSince(start) >= 30 { self.reconnectAttempt = 0 }
-                self.telemetry = stats
-                if let kbps = stats.bitrateKbps {
-                    self.bitrateHistory.append(kbps)
-                    if self.bitrateHistory.count > 32 {
-                        self.bitrateHistory.removeFirst(self.bitrateHistory.count - 32)
-                    }
-                }
+                self.recordTelemetry(stats)
                 if self.streamState == .starting && stats.framesSent > 0 {
                     let startTime = Date()
                     self.streamState = .live(startedAt: startTime)

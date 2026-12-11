@@ -22,13 +22,13 @@ Use a trusted FFmpeg executable. During a broadcast, local tools able to inspect
 
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
 
-## Studio 2.6
+## Studio 2.7
 
 The broadcast strip shows send delay and output health while streaming. Open a destination from the studio to check its configuration, including in Focus Preview. Camera-only capture now renders arriving frames between timer ticks. Mixer and scene controls persist individual changes as you work.
 
 Addresses containing login information, queries or fragments are stored in macOS Keychain alongside the separately stored stream keys. Existing addresses migrate on launch after a successful Keychain write. If macOS reports that Keychain is locked, unlock it and reopen the app.
 
-The 2.6.1 patch corrects local recording audio timing after a mixer callback runs late. Each block keeps its original position in the take. [Recording timing and verification](docs/RELEASE-2.6.1-AUDIT.md)
+Single-destination hardware streams now pace audio and video together through Wi-Fi slowdowns. Click **Connection** during a broadcast to inspect the current send pace and the last minute of queue activity.
 
 ## Capturing a game
 
@@ -85,7 +85,11 @@ When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 k
 
 ### If viewers see a growing delay
 
-The header shows **ms send**, the time from capture until StreamShadows hands a frame to the network. It stays low on a healthy connection. If it turns orange, or **Uplink limited** appears with a lower bitrate, your upload can't keep up with the preset. StreamShadows keeps the delay bounded by lowering the bitrate and skipping stale frames. For a cleaner picture, pick a lower preset in **Output**, use Ethernet instead of Wi-Fi, or pause large uploads. Then confirm the YouTube Live Control Room latency setting.
+**Connection** opens **Output → Live connection**. **Send pace** shows seconds of video passed to FFmpeg per second of elapsed time. A reading near 1.00× means real time. **Send delay** includes the time spent waiting for the local handoff. YouTube measures arrivals farther downstream, so its stream health can differ from these local readings.
+
+For a single hardware destination, **TCP queue** estimates how much stream time is waiting for transmission or acknowledgment. **Queue jitter** measures variation in that estimate. Each bar shows the highest queue reading in one second. After stopping, **Last stream** keeps the chart and session peaks until the next manual start or app exit. A dash means a measurement is unavailable.
+
+If YouTube reports that data is arriving faster than real time, check for **Uplink limited**, **Queue spike**, or **Sending fast**. The encoder can reduce bitrate while keeping the selected resolution. On a shared Wi-Fi connection, pause background uploads and compare the graph with YouTube’s warning time. **Output → Stream logs** records bitrate changes.
 
 For a game stream, 720p30 with the Apple hardware encoder is a tested starting point. The **Sending** indicator confirms encoder activity. Check the platform preview for the picture your audience receives. The local latency test measured the time from a generated frame to a decoded frame on the same Mac. Internet delivery and viewer buffering add further delay.
 
@@ -109,7 +113,7 @@ Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`
 
 - macOS 14.0 (Sonoma) or later
 - Xcode 27.1 with Swift 6.4 to reproduce the release build
-- `ffmpeg` installed on your Mac (auto-detected from app bundle, `~/.local/bin/ffmpeg`, `/opt/homebrew/bin/ffmpeg`, `/usr/local/bin/ffmpeg`, `PATH`, or configurable in **Output**)
+- `ffmpeg` with the `setts` filter for hardware streaming (auto-detected from app bundle, `~/.local/bin/ffmpeg`, `/opt/homebrew/bin/ffmpeg`, `/usr/local/bin/ffmpeg`, `PATH`, or configurable in **Output**)
 
 ## Build, Install & Run
 

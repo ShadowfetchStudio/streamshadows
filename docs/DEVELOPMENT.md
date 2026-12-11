@@ -46,6 +46,14 @@ Each run prints median, p95, max and the last 10-second window, and writes a JSO
 
 The extended suite uses synthetic frames and audio, local RTMP receivers, ffprobe and the hardware and software H.264 encoders. Run it serially on an idle Apple silicon Mac. The Actions workflow runs deterministic tests and selected software encoder tests on a hosted macOS runner, then verifies an ad-hoc-signed archive. Capture permissions, physical USB devices, external ingest and Gatekeeper assessment require separate checks. Opt into the repeatable software-encoder soak by setting `STREAMSHADOWS_ENDURANCE_SECONDS` and filtering on `testEnduranceMixedMedia`. Use a test destination for a platform preview. The app’s Sending state confirms encoder activity.
 
+## Hardware pacing and diagnostics
+
+The hardware encoder disables frame reordering. FFmpeg’s `setts=ts=PTS` bitstream filter keeps decode and presentation timestamps equal when copying H.264 into FLV. Without this filter, repeatedly adding the rounded frame duration can accumulate drift at 30 and 60 fps. Use an FFmpeg build with the setts filter.
+
+For one VideoToolbox destination the serial writer tracks a common media deadline. After a blocked write, its schedule allows 4% catch-up and 15 ms of timing tolerance. It leaves deferred packets in the age-bounded queue and rechecks their age and session on wake. TCP backlog is an estimate from socket bytes and the encoder target. Queue jitter smooths the absolute change between successive estimates. Send pace measures recent video timestamp progress at the pipe. Platform receipt and playback have additional timing effects.
+
+Run `./scripts/measure-uplink-latency.sh 1 34 congested h264_videotoolbox 1080p30` to compare two upload dips. Repeat with `STREAMSHADOWS_UPLINK_MODE=balanced` and use the steady profile for a control. The receiver measures video DTS advancement in a rolling one-second window, maximum PTS/DTS difference, delivery counts and decoded delay. `STREAMSHADOWS_UPLINK_VERBOSE=1` adds local pace, queue and bitrate changes to the test log. Run `STREAMSHADOWS_UPLINK_RESTART=1 swift test -c release --filter testPublisherRestartAfterCongestion` for the session reset check.
+
 ## Slow-peer regression
 
 Run `./scripts/measure-uplink-latency.sh 1 30 slowPeer h264_videotoolbox 720p30` to decode a healthy RTMP receiver while a second local receiver falls behind. Compare marker count and p95 decoded delay, alongside telemetry. This exercises multistream isolation. Use the single-destination congested profile to verify shared-queue backoff independently.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.0
+
+Build 25 for Apple silicon, macOS 14 or later.
+
+- Pace single-destination VideoToolbox streams after upload stalls. Keep H.264 decode and presentation times on the same capture clock at 30 and 60 fps.
+- Distinguish repeated queue pressure from brief jitter. Reduce bitrate in smaller steps under moderate pressure and ease it back up after the path clears.
+- Open **Connection** to see local send pace, TCP queue delay, queue jitter, a 60-second chart and session peaks. Review the most recent stream in **Output** after stopping.
+
 ## 2.6.1
 
 Build 24 for Apple silicon, macOS 14 or later.

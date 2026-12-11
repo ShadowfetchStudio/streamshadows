@@ -250,6 +250,15 @@ public struct StreamTelemetry: Equatable, Sendable {
     public var pipelineLatencyMs: Double? = nil
     public var sendDelayMs: Double? = nil
     public var liveBitrateKbps: Int? = nil
+    /// Recent media seconds per second at the local handoff. FFmpeg's speed is a session average.
+    public var sendPace: Double? = nil
+    public var socketBacklogMs: Double? = nil
+    public var networkJitterMs: Double? = nil
+    public var peakBacklogMs: Double? = nil
+
+    static let queueWarningMs = 150.0
+    var sendingFast: Bool { (sendPace ?? 0) > 1.10 }
+    var queuePressure: Bool { (peakBacklogMs ?? socketBacklogMs ?? 0) >= Self.queueWarningMs }
 
     public var bitrateKbps: Double? {
         let lower = bitrate.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,6 +275,7 @@ public struct StreamTelemetry: Equatable, Sendable {
 
     public func healthLevel(targetBitrateKbps: Int, hasFailedDestination: Bool) -> StreamHealthLevel {
         if hasFailedDestination { return .poor }
+        if (sendPace ?? 0) > 1.25 || (peakBacklogMs ?? socketBacklogMs ?? 0) >= 500 { return .poor }
         if let sendDelayMs { if sendDelayMs > 1_000 { return .poor }; if sendDelayMs > 400 { return .fair } }
         if let liveBitrateKbps, targetBitrateKbps > 0, Double(liveBitrateKbps) < Double(targetBitrateKbps) * 0.6 { return .fair }
         if let mult = speedMultiplier { if mult < 0.88 { return .poor }; if mult < 0.96 { return .fair } }
@@ -277,7 +287,37 @@ public struct StreamTelemetry: Equatable, Sendable {
             let dropRatio = Double(droppedFrames) / Double(framesSent)
             if dropRatio > 0.05 { return .poor }; if dropRatio > 0.015 { return .fair }
         }
-        return .excellent
+        return sendingFast || queuePressure ? .fair : .excellent
+    }
+}
+
+/// Retain spikes that disappear between UI refreshes. Gaps in telemetry stay blank.
+struct UplinkHistory: Equatable {
+    struct Sample: Equatable {
+        let second: Int
+        var backlogMs: Double
+    }
+
+    static let window = 60
+    private(set) var samples: [Sample] = []
+    private(set) var latestSecond = 0
+    private(set) var peakPace: Double?
+    private(set) var peakBacklogMs: Double?
+    var hasMeasurements: Bool { peakPace != nil || peakBacklogMs != nil }
+
+    mutating func record(_ stats: StreamTelemetry, second: Int) {
+        latestSecond = second
+        samples.removeAll { second - $0.second >= Self.window }
+        if let pace = stats.sendPace {
+            peakPace = max(peakPace ?? pace, pace)
+        }
+        guard let backlog = stats.peakBacklogMs ?? stats.socketBacklogMs else { return }
+        peakBacklogMs = max(peakBacklogMs ?? backlog, backlog)
+        if let last = samples.last, last.second == second {
+            samples[samples.count - 1].backlogMs = max(last.backlogMs, backlog)
+        } else {
+            samples.append(Sample(second: second, backlogMs: backlog))
+        }
     }
 }
 
