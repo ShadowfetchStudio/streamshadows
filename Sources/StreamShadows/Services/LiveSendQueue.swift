@@ -311,10 +311,14 @@ struct AdaptiveBitrateController {
             guard emergency || sustained, currentKbps > minimumKbps, now - lastChangeNs >= Self.decreaseCooldownNs || lastChangeNs == 0 else { return nil }
             pressureSinceNs = nil
             currentKbps = max(minimumKbps, Int(Double(currentKbps) * (emergency ? 0.7 : 0.75)))
-            // A second reduction before a successful probe suggests a persistent
-            // bottleneck. Give that path a longer clear interval before retrying.
-            if let lastReductionNs, now - lastReductionNs < Self.increaseCooldownNs {
-                recoveryNs = 2 * Self.increaseCooldownNs
+            // A failed probe needs more evidence of recovery than a single dip.
+            // Otherwise a fluctuating path keeps cycling through the same rates.
+            if let lastReductionNs {
+                if lastChangeNs > lastReductionNs, now - lastChangeNs < Self.increaseCooldownNs {
+                    recoveryNs = 3 * Self.increaseCooldownNs
+                } else if now - lastReductionNs < Self.increaseCooldownNs {
+                    recoveryNs = max(recoveryNs, 2 * Self.increaseCooldownNs)
+                }
             }
             lastReductionNs = now
             lastChangeNs = now

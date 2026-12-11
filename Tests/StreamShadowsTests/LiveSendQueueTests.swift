@@ -63,6 +63,21 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertEqual(control.observe(queueAgeMs: 10, droppedSinceLast: false, now: 15_100 * ms), 4951)
     }
 
+    func testFailedProbeNeedsThirtyCalmSecondsBeforeRetrying() {
+        var control = AdaptiveBitrateController(targetKbps: 6000, budgetMs: 500)
+        func sample(_ seconds: UInt64, dropped: Bool = false) -> Int? {
+            control.observe(queueAgeMs: 10, droppedSinceLast: dropped, now: seconds * 1_000 * ms)
+        }
+        XCTAssertNil(sample(1))
+        XCTAssertEqual(sample(5, dropped: true), 4200)
+        XCTAssertEqual(sample(15), 4621)
+        XCTAssertEqual(sample(18, dropped: true), 3234)
+        XCTAssertNil(sample(28))
+        XCTAssertNil(sample(47))
+        XCTAssertEqual(sample(48), 3558)
+        XCTAssertEqual(sample(58), 3914)
+    }
+
     func testHandoffPaceUsesRecentMediaAndRetainsQueueSpikes() {
         var metrics = LiveSendMetrics()
         var stats = StreamTelemetry()

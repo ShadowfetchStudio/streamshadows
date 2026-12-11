@@ -69,8 +69,8 @@ struct UplinkDiagnostics: View {
                 .foregroundStyle(warning ? StudioStyle.warningInk : .primary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(value == "—" ? "Unavailable" : value)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label), \(value == "—" ? "Unavailable" : value)")
     }
 
     private var queueChart: some View {
