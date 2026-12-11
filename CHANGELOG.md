@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.1
+
+Build 26 for Apple silicon, macOS 14 or later.
+
+- Reduce repeated bitrate swings on fluctuating Wi-Fi. Single-destination hardware streams remember recent congestion and try a smaller increase before returning to normal recovery.
+- Apply the same pacing protection to emergency bitrate cuts when queued video expires.
+- Choose **Copy report** in **Live connection** or **Last stream** to copy numeric performance readings, queue spikes and observed bitrate changes. The report excludes destination addresses, keys and logs.
+
+[Wi-Fi recovery measurements and verification](docs/RELEASE-2.7.1-AUDIT.md)
+
 ## 2.7.0
 
 Build 25 for Apple silicon, macOS 14 or later.

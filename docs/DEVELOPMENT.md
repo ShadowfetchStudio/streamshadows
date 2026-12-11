@@ -54,6 +54,12 @@ For one VideoToolbox destination the serial writer tracks a common media deadlin
 
 Run `./scripts/measure-uplink-latency.sh 1 34 congested h264_videotoolbox 1080p30` to compare two upload dips. Repeat with `STREAMSHADOWS_UPLINK_MODE=balanced` and use the steady profile for a control. The receiver measures video DTS advancement in a rolling one-second window, maximum PTS/DTS difference, delivery counts and decoded delay. `STREAMSHADOWS_UPLINK_VERBOSE=1` adds local pace, queue and bitrate changes to the test log. Run `STREAMSHADOWS_UPLINK_RESTART=1 swift test -c release --filter testPublisherRestartAfterCongestion` for the session reset check.
 
+### Repeated congestion
+
+The single-destination hardware controller treats a reduction within 20 seconds of an increase as a failed attempt. It requires 30 calm seconds before another increase. A second reduction within 10 seconds requires at least 20 calm seconds. After a failed attempt or closely spaced cuts ending in moderate pressure, the controller holds increases above 85% of the rate that just failed. It can still reduce bitrate during the hold. After 90 seconds from the reduction, it can try a 5% increase and observe it for 20 seconds. A new publisher session starts with a fresh controller.
+
+Run `STREAMSHADOWS_UPLINK_VERBOSE=1 ./scripts/measure-uplink-latency.sh 1 180 congested h264_videotoolbox 1080p30` to cover twelve dips and the smaller retry. Compare the length of `videoKbpsSteps` minus the initial target, dropped frames, and delay across ten-second windows. Decoder startup can shift the delay for an entire run. The connection report counts changes between telemetry samples and skips the reset to the preset on reconnect.
+
 ## Slow-peer regression
 
 Run `./scripts/measure-uplink-latency.sh 1 30 slowPeer h264_videotoolbox 720p30` to decode a healthy RTMP receiver while a second local receiver falls behind. Compare marker count and p95 decoded delay, alongside telemetry. This exercises multistream isolation. Use the single-destination congested profile to verify shared-queue backoff independently.

@@ -28,7 +28,7 @@ The broadcast strip shows send delay and output health while streaming. Open a d
 
 Addresses containing login information, queries or fragments are stored in macOS Keychain alongside the separately stored stream keys. Existing addresses migrate on launch after a successful Keychain write. If macOS reports that Keychain is locked, unlock it and reopen the app.
 
-Single-destination hardware streams now pace audio and video together through Wi-Fi slowdowns. Click **Connection** during a broadcast to inspect the current send pace and the last minute of queue activity.
+Single-destination hardware streams pace audio and video together through Wi-Fi slowdowns. When congestion keeps returning, the encoder can hold the bitrate below the rate that caused trouble for up to 90 seconds before trying a smaller increase. This can soften fine detail for longer after Wi-Fi recovers.
 
 ## Capturing a game
 
@@ -89,7 +89,9 @@ When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 k
 
 For a single hardware destination, **TCP queue** estimates how much stream time is waiting for transmission or acknowledgment. **Queue jitter** measures variation in that estimate. Each bar shows the highest queue reading in one second. After stopping, **Last stream** keeps the chart and session peaks until the next manual start or app exit. A dash means a measurement is unavailable.
 
-If YouTube reports that data is arriving faster than real time, check for **Uplink limited**, **Queue spike**, or **Sending fast**. The encoder can reduce bitrate while keeping the selected resolution. On a shared Wi-Fi connection, pause background uploads and compare the graph with YouTube’s warning time. **Output → Stream logs** records bitrate changes.
+If YouTube reports that data is arriving faster than real time, choose **Connection → Copy report** while the warning is visible. The down and up arrows count observed reductions and increases in the video target. The report includes the lowest target and how many sampled seconds reached 150 ms of queued data. It copies numeric readings to the clipboard and excludes stream keys, addresses and logs. After stopping, use **Output → Last stream → Copy report**.
+
+Check for **Uplink limited**, **Queue spike**, or **Sending fast**. The encoder can reduce bitrate while keeping the selected resolution. On shared Wi-Fi, pause background uploads and compare the graph with YouTube’s warning time. **Output → Stream logs** records bitrate changes. See the [2.7.1 Wi-Fi test results](docs/RELEASE-2.7.1-AUDIT.md) for the limits of local measurements.
 
 For a game stream, 720p30 with the Apple hardware encoder is a tested starting point. The **Sending** indicator confirms encoder activity. Check the platform preview for the picture your audience receives. The local latency test measured the time from a generated frame to a decoded frame on the same Mac. Internet delivery and viewer buffering add further delay.
 
