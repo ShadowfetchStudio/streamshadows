@@ -22,7 +22,9 @@ Use a trusted FFmpeg executable. During a broadcast, local tools able to inspect
 
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
 
-## Studio 2.7
+## Studio 2.8
+
+StreamShadows 2.8 brings an Apple Pro Studio visual language with neutral color-accurate charcoal Dark Mode and crisp Light Mode, an in-app **Output → Appearance** (`System` / `Light` / `Dark`) switcher, Apple System Blue controls, and broadcast-standard green/amber/red audio peak meters — while preserving the 2.7 hardware Wi-Fi pacing, broadcast strip, and Keychain security architecture.
 
 The broadcast strip shows send delay and output health while streaming. Open a destination from the studio to check its configuration, including in Focus Preview. Camera-only capture now renders arriving frames between timer ticks. Mixer and scene controls persist individual changes as you work.
 

@@ -82,6 +82,7 @@ public final class StreamViewModel: ObservableObject {
     /// Destinations shown in the inspector, in the user's order. Hidden services keep no key.
     @Published public private(set) var visiblePlatforms: [StreamingPlatform] = StreamingPlatform.defaultVisible
     @Published public var qualityPreset: VideoQualityPreset = .p1080_30 { didSet { storePreference(qualityPreset.rawValue, forKey: "qualityPreset"); updateCompositorConfig(); Task { await reconfigureScreenCapture() } } }
+    @Published var studioAppearance: StudioAppearance = .system { didSet { storePreference(studioAppearance.rawValue, forKey: "studioAppearance") } }
     @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox { didSet { storePreference(encoderPreference.rawValue, forKey: "encoderPreference") } }
     @Published public var latencyMode: StreamLatencyMode = .ultraLow { didSet { storePreference(latencyMode.rawValue, forKey: "streamLatencyMode") } }
     @Published public var isFocusPreview: Bool = false
@@ -1659,6 +1660,7 @@ public final class StreamViewModel: ObservableObject {
             scenes = decoded
         }
         loadRaw("qualityPreset", into: &qualityPreset)
+        loadRaw("studioAppearance", into: &studioAppearance)
         loadRaw("encoderPreference", into: &encoderPreference)
         loadRaw("streamLatencyMode", into: &latencyMode)
         loadBool("autoReconnectEnabled", into: &autoReconnectEnabled)

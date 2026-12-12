@@ -590,6 +590,20 @@ struct InspectorSidebar: View {
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("Appearance", icon: "circle.lefthalf.filled")
+                    Picker("Appearance", selection: $viewModel.studioAppearance) {
+                        ForEach(StudioAppearance.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .accessibilityLabel("Studio appearance")
+                }
+            }
+
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         sectionTitle("FFmpeg engine", icon: "cpu")
                         Spacer()

@@ -77,7 +77,7 @@ struct BroadcastStrip: View {
         let measured = telemetry.framesSent > 0
         let health = viewModel.streamHealth
         let healthInk = health == .poor ? StudioStyle.dangerInk :
-            (limited || health == .fair ? StudioStyle.warningInk : StudioStyle.accentInk)
+            (limited || health == .fair ? StudioStyle.warningInk : StudioStyle.healthyInk)
         let status = connectionStatus(measured: measured, limited: limited, health: health)
         Button { openInspector(.output) } label: {
             VStack(alignment: .leading, spacing: 1) {

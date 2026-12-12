@@ -9,6 +9,23 @@ import XCTest
 /// Regenerate the README screenshots with UPDATE_STUDIO_IMAGES=1 swift test --filter StudioSnapshotTests.
 final class StudioSnapshotTests: XCTestCase {
     @MainActor
+    func testStudioAppearancePersistsAcrossLaunches() throws {
+        let suite = "StreamShadowsAppearance-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        XCTAssertEqual(first.studioAppearance, .system)
+        XCTAssertNil(first.studioAppearance.colorScheme)
+        first.studioAppearance = .dark
+        XCTAssertEqual(first.studioAppearance.colorScheme, .dark)
+
+        let second = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        XCTAssertEqual(second.studioAppearance, .dark)
+        second.studioAppearance = .light
+        XCTAssertEqual(second.studioAppearance.colorScheme, .light)
+    }
+
+    @MainActor
     func testEditsFromAdjacentDestinationControlsPreserveEachOther() throws {
         let suite = "StreamShadowsControls-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

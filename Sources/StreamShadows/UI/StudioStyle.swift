@@ -1,19 +1,44 @@
 import SwiftUI
 
-/// Shared colors for the studio chrome. The video monitor stays dark so light
-/// and dark appearances show the same frame against the same surround.
+enum StudioAppearance: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+/// Shared colors for the studio chrome. Neutral pro grays avoid color casts
+/// around the video monitor so light and dark appearances stay color-accurate.
 enum StudioStyle {
-    static let accent = adaptive(light: 0x00675F, dark: 0x48C9B5)
-    static let accentInk = adaptive(light: 0x00594F, dark: 0x78E0CB)
-    static let startButton = adaptive(light: 0x00675F, dark: 0x08796E)
-    static let stopButton = adaptive(light: 0xAF3244, dark: 0xB23748)
-    static let warningInk = adaptive(light: 0x8C4C00, dark: 0xFFC27C)
-    static let dangerInk = adaptive(light: 0xA6213E, dark: 0xFF9CA8)
-    static let canvas = adaptive(light: 0xE9EFF3, dark: 0x101820)
-    static let surface = adaptive(light: 0xFCFDFE, dark: 0x202C36)
-    static let surfaceSubtle = adaptive(light: 0xF1F5F7, dark: 0x17222B)
-    static let border = adaptive(light: 0xCAD4DA, dark: 0x394956)
-    static let monitor = Color(red: 0.042, green: 0.054, blue: 0.061)
+    static let accent = adaptive(light: 0x007AFF, dark: 0x0A84FF)
+    static let accentInk = adaptive(light: 0x0066D6, dark: 0x409CFF)
+    static let startButton = adaptive(light: 0x007AFF, dark: 0x0A84FF)
+    static let stopButton = adaptive(light: 0xD70015, dark: 0xFF3B30)
+    static let healthyInk = adaptive(light: 0x248A3D, dark: 0x30D158)
+    static let warningInk = adaptive(light: 0xB25000, dark: 0xFF9F0A)
+    static let dangerInk = adaptive(light: 0xD70015, dark: 0xFF453A)
+    static let canvas = adaptive(light: 0xF5F5F7, dark: 0x161618)
+    static let surface = adaptive(light: 0xFFFFFF, dark: 0x222225)
+    static let surfaceSubtle = adaptive(light: 0xECECF0, dark: 0x1C1C1F)
+    static let border = adaptive(light: 0xD8D8DE, dark: 0x36363A)
+    static let monitor = Color(red: 0.039, green: 0.039, blue: 0.047)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in

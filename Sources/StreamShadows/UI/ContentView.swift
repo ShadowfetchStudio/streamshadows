@@ -51,18 +51,18 @@ struct ContentView: View {
     private var header: some View {
         HStack(spacing: 12) {
             Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(Color(red: 0.51, green: 0.95, blue: 0.83))
-                .frame(width: 37, height: 37)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
                 .background(
-                    LinearGradient(colors: [Color(red: 0.11, green: 0.25, blue: 0.25), StudioStyle.monitor],
+                    LinearGradient(colors: [StudioStyle.accent, StudioStyle.accentInk],
                                    startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 10)
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                 )
                 .accessibilityHidden(true)
             Text("StreamShadows")
-                .font(.system(size: 22, weight: .semibold))
-                .tracking(-0.6)
+                .font(.system(size: 20, weight: .semibold))
+                .tracking(-0.4)
             statusPill
             if viewModel.streamState.isLive {
                 Text(viewModel.elapsedTimeText)

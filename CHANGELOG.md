@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.8.0
+
+Build 27 for Apple silicon, macOS 14 or later.
+
+- **Apple Pro Studio Visual Redesign:** Replaced the teal-slate palette with color-neutral charcoal Dark Mode (`#161618` / `#222225`) and crisp Apple Light Mode (`#F5F5F7` / `#FFFFFF`), Apple System Blue active controls (`#007AFF` / `#0A84FF`), Apple System Green connection health (`#248A3D` / `#30D158`), and Apple System Red live/stop indicators (`#D70015` / `#FF3B30`).
+- **In-App Appearance Control:** Added a persisted `System` / `Light` / `Dark` appearance switcher under **Output → Appearance** with instant live switching across the studio window.
+- **Broadcast-Standard Audio Meters:** Upgraded `LevelMeterView` to Apple Logic/Final Cut green → amber → red peak segments with crisp rounded geometry.
+- **Refreshed Studio Documentation:** Regenerated all 6 Studio Light, Dark, Output, Uplink-Limited, Compact, and Setup screenshots via `StudioSnapshotTests`.
+
+[2.8.0 audit and verification](docs/RELEASE-2.8.0-AUDIT.md)
+
 ## 2.7.1
 
 Build 26 for Apple silicon, macOS 14 or later.

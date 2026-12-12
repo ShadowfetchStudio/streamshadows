@@ -20,16 +20,16 @@ struct LevelMeterView: View {
                 let threshold = floorDB + Double(index) * -floorDB / Double(count)
                 let color: Color
                 if decibels < threshold {
-                    color = StudioStyle.border.opacity(0.65)
+                    color = StudioStyle.border.opacity(0.55)
                 } else if threshold >= -3 {
-                    color = .red
+                    color = StudioStyle.dangerInk
                 } else if threshold >= -12 {
-                    color = .orange
+                    color = StudioStyle.warningInk
                 } else {
-                    color = StudioStyle.accent
+                    color = StudioStyle.healthyInk
                 }
                 let rect = CGRect(x: CGFloat(index) * pitch, y: 0, width: segmentWidth, height: size.height)
-                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
+                context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(color))
             }
         }
         .frame(height: 8)

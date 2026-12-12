@@ -46,6 +46,7 @@ struct StreamShadowsApp: App {
     var body: some Scene {
         Window("StreamShadows", id: "main") {
             ContentView(viewModel: viewModel)
+                .preferredColorScheme(viewModel.studioAppearance.colorScheme)
                 .frame(minWidth: 900, minHeight: 640)
                 .task { await viewModel.bootstrap() }
                 .onAppear {
