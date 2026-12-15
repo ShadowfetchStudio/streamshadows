@@ -245,6 +245,35 @@ final class PublisherIntegrationTests: XCTestCase {
         print("MEDIA bytes=\(bytes) \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
     }
 
+    // A connection probe consumes FFmpeg's single accept. Observe the fixture's
+    // own listening socket instead of guessing when process startup is complete.
+    private func waitForReceiver(_ process: Process, destination: StreamDestinationConfig) throws {
+        let port = try XCTUnwrap(URLComponents(string: destination.ingestURL)?.port)
+        let deadline = ContinuousClock.now + .seconds(3)
+        let pid = process.processIdentifier
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: 128)
+        while process.isRunning && ContinuousClock.now < deadline {
+            let bytes = fds.withUnsafeMutableBytes {
+                proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
+            }
+            for fd in fds.prefix(max(0, Int(bytes)) / MemoryLayout<proc_fdinfo>.stride)
+                where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+                var info = socket_fdinfo()
+                let size = Int32(MemoryLayout<socket_fdinfo>.size)
+                guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
+                      info.psi.soi_kind == Int32(SOCKINFO_TCP) else { continue }
+                let tcp = info.psi.soi_proto.pri_tcp
+                if tcp.tcpsi_state == TSI_S_LISTEN,
+                   Int(UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport).bigEndian) == port { return }
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        if process.isRunning { kill(pid, SIGKILL) }
+        throw NSError(domain: "PublisherIntegrationTests", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "Local FFmpeg receiver did not start listening for \(destination.platform.displayName)."
+        ])
+    }
+
     private func listen(_ dest: StreamDestinationConfig, to url: URL, ffmpeg: String) throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ffmpeg)
@@ -259,14 +288,19 @@ final class PublisherIntegrationTests: XCTestCase {
         defer { try? handle.close() }
         process.standardError = handle
         try process.run()
+        try waitForReceiver(process, destination: dest)
         return process
     }
 
     private func finishReceiver(_ process: Process, at url: URL) throws {
         let deadline = Date().addingTimeInterval(8)
         while process.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-        XCTAssertFalse(process.isRunning, "Receiver did not observe disconnect: \(url.lastPathComponent)")
         let diagnostic = try String(contentsOf: url.appendingPathExtension("log"), encoding: .utf8)
+        guard !process.isRunning else {
+            throw NSError(domain: "PublisherIntegrationTests", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Receiver did not observe disconnect: \(url.lastPathComponent). \(diagnostic)"
+            ])
+        }
         // FFmpeg's receiver accepts the wrong names and only logs a warning.
         XCTAssertFalse(diagnostic.contains("Unexpected stream"), diagnostic)
         XCTAssertFalse(diagnostic.contains("App field"), diagnostic)
@@ -277,6 +311,7 @@ final class PublisherIntegrationTests: XCTestCase {
                      format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
                      disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false,
                      manualRestart: Bool = false) throws {
+        print("PIPELINE \(preset.rawValue) \(encoder.rawValue) outputs=\(platforms.count)")
         let folder = TestStorage.root.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -294,7 +329,6 @@ final class PublisherIntegrationTests: XCTestCase {
             let process = try listen(dest, to: url, ffmpeg: ffmpeg)
             receivers.append((process, url))
         }
-        Thread.sleep(forTimeInterval: 0.3)
         let streamer = RTMPStreamer()
         let recorder = LocalRecorder()
         let compositor = FrameCompositor()
@@ -448,7 +482,7 @@ final class PublisherIntegrationTests: XCTestCase {
             listener.standardError = log
             try listener.run()
             defer { if listener.isRunning { kill(listener.processIdentifier, SIGKILL) } }
-            Thread.sleep(forTimeInterval: 0.2)
+            try waitForReceiver(listener, destination: dest)
             let proc = Process()
             proc.executableURL = listener.executableURL
             let args = ["-nostdin", "-loglevel", "warning", "-f", "lavfi", "-i", "color=s=32x32",
@@ -1073,7 +1107,6 @@ final class PublisherIntegrationTests: XCTestCase {
         let frame = FrameBufferPool().acquire(byteCount: 1280 * 720 * 4)
         defer { frame.recycle() }
         memset(frame.pointer, 64, frame.byteCount)
-        Thread.sleep(forTimeInterval: 0.3)
         let publisher = RTMPStreamer()
         publisher.onTerminated = { _, error in XCTAssertNil(error) }
         try publisher.start(destinations: destinations, preset: .p720_30, encoder: .softwareX264, customFFmpegPath: ffmpeg)
@@ -1296,7 +1329,6 @@ final class PublisherIntegrationTests: XCTestCase {
         let outputURL = folder.appendingPathComponent("cbr.flv")
         let receiver = try listen(dest, to: outputURL, ffmpeg: ffmpeg)
         defer { if receiver.isRunning { kill(receiver.processIdentifier, SIGKILL) } }
-        Thread.sleep(forTimeInterval: 0.3)
 
         let streamer = RTMPStreamer()
         let compositor = FrameCompositor()
