@@ -1,0 +1,174 @@
+import SwiftUI
+import QuickLook
+
+struct LibraryView: View {
+    @ObservedObject var model: StreamViewModel
+    @State private var items: [RecordingItem] = []
+    @State private var preview: URL?
+    @State private var rename: RecordingItem?
+    @State private var filename = ""
+    @State private var filter = LibraryFilter()
+    @State private var visible: [RecordingItem] = []
+    @State private var totalBytes: Int64 = 0
+    @State private var scanRevision = 0
+    private struct Query: Equatable {
+        let filter: LibraryFilter
+        let revision: Int
+    }
+    @State private var error: String?
+    @State private var refresh = 0
+    @State private var loading = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search names or file types", text: $filter.query)
+                        .textFieldStyle(.plain).accessibilityLabel("Search library")
+                    if !filter.query.isEmpty {
+                        Button { filter.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 9).frame(height: 30)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+                Button(action: model.openRecordingsFolder) { Label("Open Folder", systemImage: "folder") }
+                    .help(model.recordingDirectoryPath)
+                StudioIconButton(title: "Refresh Library", symbol: "arrow.clockwise") { refresh += 1 }
+                    .disabled(loading)
+            }
+            HStack {
+                Picker("Show", selection: $filter.kind) {
+                    ForEach(LibraryFilter.Kind.allCases) { kind in Text(kind.rawValue).tag(kind) }
+                }.pickerStyle(.segmented).labelsHidden()
+                    .help("Replays are identified by their original Replay_StreamShadows_ filename prefix.")
+                Spacer()
+                Picker("Sort by", selection: $filter.order) {
+                    ForEach(LibraryFilter.Order.allCases) { sort in Text(sort.rawValue).tag(sort) }
+                }.labelsHidden().fixedSize().accessibilityLabel("Sort by")
+            }
+            if model.recovering { ProgressView("Recovering a copy…").controlSize(.small) }
+            if let error { Text(error).foregroundStyle(StudioStyle.dangerInk).textSelection(.enabled) }
+            if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else if items.isEmpty {
+                ContentUnavailableView("No Recordings Yet", systemImage: "film.stack",
+                                       description: Text("MP4, MKV and MOV files in your recording folder appear here."))
+            } else if visible.isEmpty {
+                ContentUnavailableView {
+                    Label("No Matching Files", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Try another name or show all recordings.")
+                } actions: {
+                    Button("Clear Filters") { filter = LibraryFilter() }
+                }
+            } else {
+                List(visible) { item in
+                    itemRow(item)
+                }
+                .listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 12))
+                .quickLookPreview($preview)
+            }
+            HStack {
+                Label(model.recordingsFolder.lastPathComponent, systemImage: "folder")
+                    .lineLimit(1).truncationMode(.middle).help(model.recordingDirectoryPath)
+                Spacer()
+                if !loading {
+                    Text("\(visible.count) of \(items.count) files · \(LocalRecorder.formatByteCount(totalBytes))")
+                        .monospacedDigit().fixedSize()
+                }
+            }.font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+        }
+        .task(id: refresh) {
+            loading = true
+            do {
+                let list = try await model.libraryItems()
+                guard !Task.isCancelled else { return }
+                items = list
+                error = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                items = []
+                self.error = error.localizedDescription
+            }
+            scanRevision += 1
+        }
+        .task(id: Query(filter: filter, revision: scanRevision)) {
+            guard scanRevision > 0 else { return }
+            let search = filter, source = items
+            let matches = await Task.detached(priority: .userInitiated) { search.matches(source) }.value
+            guard !Task.isCancelled else { return }
+            visible = matches
+            totalBytes = matches.reduce(0) { sum, item in
+                let (value, overflow) = sum.addingReportingOverflow(item.size)
+                return overflow ? .max : value
+            }
+            loading = false
+        }
+        .onChange(of: model.lastRecordingURL) { refresh += 1 }
+        .onChange(of: model.recordingDirectoryPath) { refresh += 1 }
+        .alert("Rename recording", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }),
+               presenting: rename) { item in
+            TextField("Filename without extension", text: $filename)
+            Button("Rename") {
+                let name = filename
+                Task {
+                    do {
+                        let result = try await Task.detached(priority: .utility) {
+                            try RecordingLibrary.rename(item, to: name)
+                        }.value
+                        if item.url == model.lastRecordingURL { model.lastRecordingURL = result }
+                        refresh += 1
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            if item.isReplay {
+                Text("Keep the Replay_StreamShadows_ prefix to keep this file in the Replays filter.")
+            }
+        }
+    }
+
+    private func itemRow(_ item: RecordingItem) -> some View {
+        HStack(spacing: 10) {
+            let symbol = item.partial ? "exclamationmark.triangle" : item.isReplay ? "gobackward" : "film"
+            let ink = item.partial ? StudioStyle.warningInk : item.isReplay ? StudioStyle.healthyInk : StudioStyle.accentInk
+            Image(systemName: symbol).font(.title3)
+                .foregroundStyle(ink).frame(width: 36, height: 36)
+                .background(ink.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityLabel(item.partial ? "Interrupted" : item.isReplay ? "Replay" : "Recording")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    .help(item.title)
+                Text("\(item.date.formatted(date: .abbreviated, time: .shortened)) · \(LocalRecorder.formatByteCount(item.size))")
+                    .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+            }
+            Spacer(minLength: 4)
+            if item.partial {
+                Button("Recover Copy") {
+                    Task { await model.recoverRecording(item); refresh += 1 }
+                }.disabled(model.recovering || model.detectedFFmpegPath == nil)
+                    .help("Attempt to repair a copy and keep the original file")
+            } else {
+                Button("Preview") { preview = item.url }
+                    .accessibilityLabel("Preview \(item.title)")
+                Menu {
+                    Button("Open") { NSWorkspace.shared.open(item.url) }
+                    Button("Rename…") {
+                        filename = item.url.deletingPathExtension().lastPathComponent
+                        rename = item
+                    }
+                    Button("Copy File Path") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.url.path, forType: .string)
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Options for \(item.title)")
+            }
+            Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
+                Image(systemName: "folder")
+            }.help("Reveal in Finder").accessibilityLabel("Reveal \(item.title) in Finder")
+        }.buttonStyle(.bordered).controlSize(.small).padding(.vertical, 6)
+    }
+}

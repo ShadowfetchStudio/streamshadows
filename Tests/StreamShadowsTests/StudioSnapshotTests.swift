@@ -228,6 +228,26 @@ final class StudioSnapshotTests: XCTestCase {
         model.previewDisplay.value = try XCTUnwrap(mountainLakeFrame(portrait: true).cropping(to: CGRect(x: 438, y: 0, width: 405, height: 720)))
         try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-portrait.png"))
+        let folder = TestStorage.root.appendingPathComponent(UUID().uuidString).appendingPathComponent("StreamShadows")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        for (index, name) in ["Game night.mov", "Replay_StreamShadows_2026-12-07_18-40-00-000.mp4",
+                              "Studio rehearsal.mkv", ".streamshadows-\(UUID()).mp4"].enumerated() {
+            let file = folder.appendingPathComponent(name)
+            FileManager.default.createFile(atPath: file.path, contents: Data())
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.truncate(atOffset: UInt64(4 + index) * 1_000_000)
+            try handle.close()
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_796_687_400 - Double(index * 7200))],
+                                                  ofItemAtPath: file.path)
+        }
+        let previousDirectory = model.recordingDirectoryPath
+        model.recordingDirectoryPath = folder.path
+        model.studioTool = .library
+        try await render(model, tab: .output, appearance: .light, size: StudioTools.size,
+                         to: output.appendingPathComponent("studio-library.png"))
+        model.recordingDirectoryPath = previousDirectory
+
         model.studioTool = .profiles
         try await render(model, tab: .output, appearance: .light, size: StudioTools.size,
                          to: output.appendingPathComponent("studio-profiles.png"))

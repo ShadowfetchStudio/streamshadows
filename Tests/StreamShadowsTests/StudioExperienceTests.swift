@@ -322,6 +322,70 @@ final class StudioExperienceTests: XCTestCase {
         }
     }
 
+    func testLibraryFiltersSortAndKeepInterruptedFilesVisible() {
+        func item(_ name: String, _ size: Int64, _ date: Double, partial: Bool = false) -> RecordingItem {
+            RecordingItem(url: TestStorage.root.appendingPathComponent(name), size: size,
+                          date: Date(timeIntervalSince1970: date), partial: partial)
+        }
+        let replay = item("Replay_StreamShadows_sample.mp4", 300, 3)
+        let interruption = item(".streamshadows-\(UUID()).mov", 60, 0, partial: true)
+        let first = item("Game 10.mkv", 200, 1)
+        let second = item("Game 2.mkv", 20, 2)
+        let items = [first, interruption, second, replay]
+        XCTAssertEqual(LibraryFilter().matches(items), [interruption, replay, second, first])
+        XCTAssertEqual(LibraryFilter(kind: .replays).matches(items), [replay])
+        XCTAssertEqual(LibraryFilter(kind: .interrupted).matches(items), [interruption])
+        XCTAssertEqual(LibraryFilter(query: " MKV ", order: .name).matches(items), [second, first])
+        XCTAssertEqual(LibraryFilter(kind: .takes, order: .largest).matches(items), [first, second])
+        XCTAssertEqual(LibraryFilter(order: .oldest).matches(items), [interruption, first, second, replay])
+        XCTAssertTrue(LibraryFilter(query: "MKV", kind: .replays).matches(items).isEmpty)
+    }
+
+    func testReplayCutKeepsKeyframeBeforeBoundaryAcrossTimestampWrap() {
+        let buffer = ReplayBuffer(seconds: 60)
+        let start = UInt32.max - 10_000
+        for i in 0...16 {
+            buffer.append(.fixture(timestamp: start &+ UInt32(i * 1000)), preamble: Data([1]))
+        }
+        buffer.append(.fixture(timestamp: start &+ 16_855, keyframe: false), preamble: Data([1]))
+        let full = buffer.snapshot()
+        XCTAssertEqual(full.duration, 16)
+        let clip = full.last(seconds: 10)
+        XCTAssertEqual(clip.duration, 10)
+        XCTAssertEqual(clip.groups.first?.start, start &+ 6_000)
+        XCTAssertEqual(clip.groups.last?.start, start &+ 16_000)
+        XCTAssertEqual(full.last(seconds: 30).groups.count, full.groups.count)
+        XCTAssertEqual(full.last(seconds: .max).groups.count, full.groups.count)
+        XCTAssertEqual(buffer.snapshot().duration, full.duration)
+    }
+
+    @MainActor
+    func testAutoStopCanBeCancelledWithoutStoppingTheCurrentRecording() throws {
+        let suite = "Studio-AutoStop-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        defer { model.cancelSchedule() }
+        let now = Date()
+        model.stopCurrentRecording(afterMinutes: 15, now: now)
+        XCTAssertNil(model.schedule)
+        model.recordingState = .paused(accumulated: 5, fileURL: TestStorage.root.appendingPathComponent("fixture.mov"))
+        model.stopCurrentRecording(afterMinutes: 0, now: now)
+        XCTAssertNil(model.schedule)
+        model.stopCurrentRecording(afterMinutes: 15, now: now)
+        let schedule = try XCTUnwrap(model.schedule)
+        XCTAssertTrue(schedule.running)
+        XCTAssertEqual(schedule.end, now.addingTimeInterval(900))
+        XCTAssertEqual(schedule.action(now: now.addingTimeInterval(899)), .wait)
+        XCTAssertEqual(schedule.action(now: schedule.end), .stop)
+        model.stopCurrentRecording(afterMinutes: 5, now: now)
+        XCTAssertEqual(model.schedule, schedule)
+        model.cancelSchedule()
+        XCTAssertNil(model.schedule)
+        XCTAssertTrue(model.recordingState.isPaused)
+        model.recordingState = .idle
+    }
+
     func testLevelReadingsStayFiniteAtFullScaleAndSilenceIsExplicit() {
         XCTAssertEqual(MeterReading(amplitude: 1).label, "0 dB")
         XCTAssertEqual(MeterReading(amplitude: 0.5).label, "-6 dB")

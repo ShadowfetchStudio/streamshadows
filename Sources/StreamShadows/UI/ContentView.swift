@@ -122,17 +122,19 @@ struct ContentView: View {
                     .font(.system(.body, design: .monospaced).weight(.medium))
                     .accessibilityLabel("Stream duration \(viewModel.elapsedTimeText)")
             }
-            if let schedule = viewModel.schedule, !schedule.running {
+            if let schedule = viewModel.schedule {
+                let time = schedule.running ? schedule.end : schedule.start
+                let action = schedule.running ? "Recording stops" : "Recording starts"
                 Button { viewModel.studioTool = .recording } label: {
                     if compact {
                         Image(systemName: "clock.badge.checkmark")
                     } else {
-                        Label(schedule.start.formatted(date: .omitted, time: .shortened), systemImage: "clock.badge.checkmark")
+                        Label(time.formatted(date: .omitted, time: .shortened), systemImage: schedule.running ? "timer" : "clock.badge.checkmark")
                             .labelStyle(.titleAndIcon).font(.callout.monospacedDigit()).fixedSize()
                     }
                 }
-                .help("Recording scheduled for \(schedule.start.formatted())")
-                .accessibilityLabel("Scheduled recording starts \(schedule.start.formatted())")
+                .help("\(action) at \(time.formatted())")
+                .accessibilityLabel("\(action) at \(time.formatted())")
             }
 
             Divider().frame(height: 22)
@@ -212,7 +214,8 @@ struct ContentView: View {
                     .monospacedDigit().font(.caption).fixedSize()
             }
             .disabled(waiting || viewModel.replaySaving)
-            .help("Save the last \(buffered) seconds of replay (⌘⇧S)")
+            .contextMenu { ReplayClipMenu(model: viewModel, buffered: buffered) }
+            .help("Save the last \(buffered) seconds of replay (⌘⇧S). Right-click for a shorter clip.")
             .accessibilityLabel("Save replay, \(buffered) seconds buffered")
         }
     }

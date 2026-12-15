@@ -7,7 +7,49 @@ struct RecordingItem: Identifiable, Sendable, Hashable {
     let partial: Bool
     var id: URL { url }
     var title: String { partial ? "Interrupted \(url.pathExtension.uppercased())" : url.lastPathComponent }
+    var isReplay: Bool {
+        !partial && url.lastPathComponent.hasPrefix("Replay_StreamShadows_") && url.pathExtension.lowercased() == "mp4"
+    }
     var fingerprint: String { "\(url.lastPathComponent):\(size):\(date.timeIntervalSince1970)" }
+}
+
+struct LibraryFilter: Equatable, Sendable {
+    enum Kind: String, CaseIterable, Identifiable {
+        case all = "All", takes = "Recordings", replays = "Replays", interrupted = "Interrupted"
+        var id: Self { self }
+    }
+
+    enum Order: String, CaseIterable, Identifiable {
+        case newest = "Newest First", oldest = "Oldest First", name = "Name", largest = "Largest First"
+        var id: Self { self }
+    }
+
+    var query = ""
+    var kind: Kind = .all
+    var order: Order = .newest
+
+    func matches(_ items: [RecordingItem]) -> [RecordingItem] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return items.filter { item in
+            guard search.isEmpty || item.title.localizedStandardContains(search) else { return false }
+            return switch kind {
+            case .all: true
+            case .takes: !item.partial && !item.isReplay
+            case .replays: item.isReplay
+            case .interrupted: item.partial
+            }
+        }.sorted { lhs, rhs in
+            // Keep interrupted files grouped at the top. Use stable tie breaks
+            // for items of equal size or with identical Finder timestamps.
+            if lhs.partial != rhs.partial { return lhs.partial }
+            switch order {
+            case .oldest where lhs.date != rhs.date: return lhs.date < rhs.date
+            case .newest where lhs.date != rhs.date: return lhs.date > rhs.date
+            case .largest where lhs.size != rhs.size: return lhs.size > rhs.size
+            default: return lhs.url.lastPathComponent.localizedStandardCompare(rhs.url.lastPathComponent) == .orderedAscending
+            }
+        }
+    }
 }
 
 enum RecordingLibrary {

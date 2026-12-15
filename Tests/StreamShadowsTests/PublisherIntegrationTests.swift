@@ -97,6 +97,51 @@ final class PublisherIntegrationTests: XCTestCase {
         return (result.streams, max(videoEnd, audioEnd) - first)
     }
 
+    func testShortReplaySavesCompleteKeyframesWhileBufferContinues() throws {
+        let binary = try executable("ffmpeg")
+        let output = TestStorage.root.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: output) }
+        let encoder = RTMPStreamer()
+        let buffer = ReplayBuffer(seconds: 30)
+        let compositor = FrameCompositor()
+        let mixer = AudioMixer()
+        var video = CompositorConfig()
+        video.mode = .slate
+        video.slateBackground = .aurora
+        video.width = 1280
+        video.height = 720
+        video.isStreaming = true
+        video.isPreviewPaused = true
+        compositor.updateConfig(video)
+        var audio = AudioMixerSettings()
+        audio.isStreaming = true
+        mixer.updateSettings(audio)
+        compositor.onEncodedVideoFrame = { encoder.writeVideoFrame($0) }
+        mixer.onTimestampedPCMFrame = { encoder.writeAudioFrame($0, captureTimeNs: $1) }
+        try encoder.startReplay(preset: .p720_30, encoder: .softwareX264, customFFmpegPath: binary) {
+            buffer.append($0, preamble: $1)
+        }
+        defer { compositor.stop(); mixer.stop(); encoder.stopAndWait() }
+        compositor.start()
+        mixer.start()
+        let deadline = Date().addingTimeInterval(22)
+        while buffer.snapshot().duration < 14 && Date() < deadline { Thread.sleep(forTimeInterval: 0.10) }
+        let full = buffer.snapshot()
+        let highlight = full.last(seconds: 10)
+        XCTAssertTrue((10...12).contains(highlight.duration))
+        XCTAssertLessThan(highlight.groups.count, full.groups.count)
+        XCTAssertTrue(highlight.groups.allSatisfy { $0.packets.first?.isKeyframe == true })
+        let url = try highlight.save(in: output, binary: binary)
+        let media = try probeMedia(url, live: false)
+        XCTAssertTrue((9.9...12.5).contains(media.seconds))
+        XCTAssertTrue(media.tracks.contains { $0.codec_name == "aac" })
+        XCTAssertTrue(media.tracks.contains { $0.codec_name == "h264" })
+        try MediaCommand.run(binary, ["-v", "error", "-xerror", "-i", url.path,
+                                      "-map", "0:v", "-map", "0:a", "-f", "null", "-"])
+        XCTAssertGreaterThanOrEqual(buffer.snapshot().duration, full.duration)
+        XCTAssertGreaterThan(buffer.snapshot().duration, highlight.duration)
+    }
+
     private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false,
                          continuousAudio: Bool = false, submittedSamples: Int? = nil) throws {
         let (tracks, seconds) = try probeMedia(url, live: live)

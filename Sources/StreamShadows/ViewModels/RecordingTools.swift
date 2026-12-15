@@ -55,9 +55,16 @@ extension StreamViewModel {
         replayBuffer?.snapshot().duration ?? 0
     }
 
-    func saveReplay() {
-        guard !shuttingDown, !replaySaving, !replayStopping, let clip = replayBuffer?.snapshot(),
+    func saveReplay() { saveReplay(last: nil) }
+
+    func saveReplay(last seconds: Int?) {
+        guard !shuttingDown, !replaySaving, !replayStopping, let buffer = replayBuffer?.snapshot(),
               let binary = detectedFFmpegPath else { return }
+        let clip = seconds.map { buffer.last(seconds: $0) } ?? buffer
+        guard clip.duration >= 1 else {
+            statusBanner = ReplayBuffer.ReplayError.warmingUp.localizedDescription
+            return
+        }
         let folder = recordingsFolder
         let id = UUID()
         replaySaveURL = ReplayBuffer.Clip.stagingURL(in: folder, id: id)
@@ -129,6 +136,17 @@ extension StreamViewModel {
             return
         }
         schedule = RecordingSchedule(start: start, end: end)
+        startScheduleTimer()
+    }
+
+    func stopCurrentRecording(afterMinutes minutes: Int, now: Date = .now) {
+        guard !shuttingDown, schedule == nil, recordingState.isRecording || recordingState.isPaused,
+              (1...1440).contains(minutes) else { return }
+        schedule = RecordingSchedule(start: now, end: now.addingTimeInterval(TimeInterval(minutes * 60)), running: true)
+        startScheduleTimer()
+    }
+
+    private func startScheduleTimer() {
         updateSleepAssertion()
         scheduleTask = Task { [weak self] in
             while !Task.isCancelled, self?.schedule != nil {

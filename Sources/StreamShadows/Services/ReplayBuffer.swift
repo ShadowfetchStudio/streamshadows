@@ -20,6 +20,18 @@ final class ReplayBuffer: @unchecked Sendable {
             return elapsed <= UInt32(Int32.max) ? Int(elapsed / 1000) : 0
         }
 
+        /// Keep complete GOPs. Start on the last keyframe at or before the
+        /// requested cut so neither decoder needs missing reference frames.
+        func last(seconds: Int) -> Clip {
+            guard seconds > 0, seconds < duration, let end = groups.last?.packets.last?.timestamp else { return self }
+            let target = UInt32(seconds * 1000)
+            guard let index = groups.lastIndex(where: {
+                let elapsed = end &- $0.start
+                return elapsed >= target && elapsed <= UInt32(Int32.max)
+            }) else { return self }
+            return Clip(groups: Array(groups[index...]))
+        }
+
         func save(in directory: URL, binary: String, id: UUID = UUID()) throws -> URL {
             guard let first = groups.first, duration >= 1 else { throw ReplayError.warmingUp }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
