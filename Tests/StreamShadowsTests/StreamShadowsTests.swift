@@ -405,7 +405,16 @@ final class StreamShadowsTests: XCTestCase {
             ingestURL: "rtmp://user:topsecret@live.twitch.tv/app/",
             streamKey: "key123"
         )
-        XCTAssertTrue(plain.hasValidIngestURL)
+        XCTAssertFalse(plain.hasValidIngestURL)
+        XCTAssertNil(plain.fullRTMPURL)
+        XCTAssertThrowsError(try PublishingEndpoint(plain))
+        XCTAssertTrue(StreamDestinationConfig.setupIssue(in: [plain])?.contains("Remove the login") == true)
+        for url in ["rtmps://user@host.invalid/live", "rtmps://:pass@host.invalid/live", "rtmp://a%40b:p%40ss@host.invalid/live"] {
+            var draft = plain
+            draft.ingestURL = url
+            XCTAssertFalse(draft.isReadyToStream)
+            XCTAssertThrowsError(try PublishingEndpoint(draft))
+        }
         XCTAssertFalse(plain.isEncryptedIngestURL)
         XCTAssertTrue(plain.urlSecretsToRedact.contains("topsecret"))
         let redacted = RTMPStreamer.redactSecrets(

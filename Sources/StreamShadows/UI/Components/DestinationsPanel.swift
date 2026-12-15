@@ -406,13 +406,12 @@ struct DestinationsPanel: View {
             .focused($focused, equals: .server(platform))
             .accessibilityLabel("\(platform.displayName) server URL")
             .disabled(isLocked)
-            if URLComponents(string: dest.ingestURL.trimmingCharacters(in: .whitespacesAndNewlines))?.user != nil {
-                Label("The server login will be visible in FFmpeg’s process arguments. Use a separate stream key if available.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(StudioStyle.warningInk)
+            if dest.hasEmbeddedLogin {
+                Label("Remove the login from the server URL. Use a separate stream key to keep credentials out of process arguments.",
+                      systemImage: "exclamationmark.circle.fill")
+                    .font(.caption).foregroundStyle(StudioStyle.dangerInk)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if problem == .invalidServer || problem == .missingServer {
+            } else if problem == .invalidServer || problem == .missingServer {
                 Label(platform.requiresAssignedServer
                       ? "\(platform.displayName) assigns your server. Paste the rtmp:// or rtmps:// URL it shows."
                       : "Check the server URL and port. Use rtmp:// or rtmps://.",

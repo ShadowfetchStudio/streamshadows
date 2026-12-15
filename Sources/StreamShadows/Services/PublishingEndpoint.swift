@@ -9,8 +9,6 @@ struct PublishingEndpoint: Sendable {
     let application: Field
     let tcURL: Field
     let key: Field
-    private let login: String
-    var usesLogin: Bool { !login.isEmpty }
 
     struct Field: Sendable {
         let bytes: Data
@@ -27,18 +25,13 @@ struct PublishingEndpoint: Sendable {
         let base = destination.ingestURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = destination.streamKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard destination.fullRTMPURL != nil, var url = URLComponents(string: base),
-              let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, let host = url.host, !host.isEmpty,
               let port = UInt16(exactly: url.port ?? (destination.isEncryptedIngestURL ? 443 : 1935)),
               port > 0 else { throw RTMPStreamerError.noValidDestinations }
         self.host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         self.port = port
         encrypted = destination.isEncryptedIngestURL
 
-        // Custom servers can use a separate, explicit username/password challenge.
-        // FFmpeg handles that challenge. Platform keys are never used here.
-        login = url.percentEncodedUser.map { user in
-            user + (url.percentEncodedPassword.map { ":" + $0 } ?? "") + "@"
-        } ?? ""
         let path = url.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let app = (path.isEmpty ? "live" : path) + (url.percentEncodedQuery.map { "?" + $0 } ?? "")
         url.user = nil
@@ -62,7 +55,7 @@ struct PublishingEndpoint: Sendable {
         var result = Array(arguments.dropLast())
         if let i = result.firstIndex(of: "-tls_verify") { result.removeSubrange(i...i + 1) }
         result += ["-rtmp_app", application.marker, "-rtmp_tcurl", tcURL.marker, "-rtmp_playpath", key.marker,
-                   "rtmp://\(login)127.0.0.1:\(port)/live/stream"]
+                   "rtmp://127.0.0.1:\(port)/live/stream"]
         return result
     }
 }

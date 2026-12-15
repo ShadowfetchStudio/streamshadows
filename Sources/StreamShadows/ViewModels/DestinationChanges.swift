@@ -4,6 +4,8 @@ import AppKit
 @MainActor
 final class DestinationChanges {
     fileprivate var pendingKeyWrites: Set<StreamingPlatform> = []
+    // A previous process may have written a custom address before saving its marker.
+    fileprivate var unresolvedServers: Set<StreamingPlatform> = []
     fileprivate var pendingServers: Set<StreamingPlatform> = []
     fileprivate var destinationSaveTasks: [StreamingPlatform: Task<Void, Never>] = [:]
 }
@@ -75,6 +77,7 @@ extension StreamViewModel {
                 return
             }
         }
+        credentials.unresolvedServers.remove(platform)
         credentials.pendingServers.remove(platform)
         defaults.removeObject(forKey: "dest_pending_key_\(platform.rawValue)")
         defaults.removeObject(forKey: "dest_pending_server_\(platform.rawValue)")
@@ -98,7 +101,7 @@ extension StreamViewModel {
               let destination = destinations.first(where: { $0.platform == platform }) else { return }
         let key = "dest_url_\(platform.rawValue)"
         let protect = destination.needsProtectedServerStorage
-        if protect || defaults.string(forKey: key) == Self.protectedServerMarker {
+        if protect || credentials.unresolvedServers.contains(platform) || defaults.string(forKey: key) == Self.protectedServerMarker {
             let status = serverKeychain.saveStreamKey(protect ? destination.ingestURL : "", for: platform)
             guard status == errSecSuccess || (!protect && status == errSecItemNotFound) else {
                 statusBanner = "Could not update the \(platform.displayName) server in Keychain. Unlock Keychain and try again."
@@ -107,6 +110,7 @@ extension StreamViewModel {
         }
         defaults.set(protect ? Self.protectedServerMarker : destination.ingestURL, forKey: key)
         defaults.removeObject(forKey: "dest_pending_server_\(platform.rawValue)")
+        credentials.unresolvedServers.remove(platform)
         credentials.pendingServers.remove(platform)
     }
 
@@ -137,6 +141,7 @@ extension StreamViewModel {
         destinations = StreamingPlatform.allCases.map { platform in
             let storedURL = defaults.string(forKey: "dest_url_\(platform.rawValue)")
             let serverIncomplete = defaults.bool(forKey: "dest_pending_server_\(platform.rawValue)")
+            if serverIncomplete { credentials.unresolvedServers.insert(platform) }
             let keyIncomplete = defaults.bool(forKey: "dest_pending_key_\(platform.rawValue)")
             let serverURL = serverIncomplete ? "" : (storedURL == Self.protectedServerMarker ? serverKeychain.loadStreamKey(for: platform) : storedURL)
             if serverIncomplete || keyIncomplete {

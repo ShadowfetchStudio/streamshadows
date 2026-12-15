@@ -51,9 +51,14 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
 
     private var trimmedIngestURL: String { ingestURL.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    var hasEmbeddedLogin: Bool {
+        guard let url = URLComponents(string: trimmedIngestURL) else { return false }
+        return url.user != nil || url.password != nil
+    }
+
     public var hasValidIngestURL: Bool {
         let base = trimmedIngestURL
-        guard !base.isEmpty,
+        guard !base.isEmpty, !hasEmbeddedLogin,
               base.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
               base.rangeOfCharacter(from: .controlCharacters) == nil,
               let url = URL(string: base),
@@ -98,6 +103,7 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
         let enabled = destinations.filter(\.isEnabled)
         if enabled.isEmpty { return "Enable a platform in Destinations." }
         for d in enabled {
+            if d.hasEmbeddedLogin { return "Remove the login from the \(d.platform.displayName) server URL and use a separate stream key." }
             if !d.hasValidIngestURL { return "Paste the RTMP or RTMPS server URL for \(d.platform.displayName) in Destinations." }
             if d.fullRTMPURL == nil { return "Add the stream key for \(d.platform.displayName), or turn that destination off." }
         }

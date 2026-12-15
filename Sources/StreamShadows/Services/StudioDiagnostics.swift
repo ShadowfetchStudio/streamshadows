@@ -125,13 +125,9 @@ extension StreamViewModel {
                 continue
             }
             do {
-                let endpoint = try PublishingEndpoint(dest)
+                _ = try PublishingEndpoint(dest)
                 rows.append(.init(dest.platform.displayName, dest.isEncryptedIngestURL ? .pass : .caution,
                                   dest.isEncryptedIngestURL ? "RTMPS address and key configured." : "Unencrypted RTMP. Prefer RTMPS where available.", .destinations, platform: dest.platform))
-                if endpoint.usesLogin {
-                    rows.append(.init(dest.platform.displayName + " login", .caution,
-                                      "A login in the server address is visible in FFmpeg process arguments. Prefer a separate stream key.", .destinations, platform: dest.platform))
-                }
             } catch {
                 rows.append(.init(dest.platform.displayName, .blocked, error.localizedDescription, .destinations, platform: dest.platform))
             }

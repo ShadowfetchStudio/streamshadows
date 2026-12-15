@@ -1,6 +1,6 @@
 # Design decisions (observed in code and docs)
 
-- **FFmpeg never receives secrets.** Keys, server paths and queries are replaced by equal-length placeholders and swapped in by `RTMPCommandFilter` on a loopback proxy that only accepts the FFmpeg child's socket. Login user info in custom URLs is the documented exception (README).
+- **FFmpeg never receives secrets.** Keys, server paths and queries are replaced by equal-length placeholders and swapped in by `RTMPCommandFilter` on a loopback proxy that only accepts the FFmpeg child's socket. As of 3.5, reject login fields in server URLs at validation and at endpoint construction. Support for login-only servers would require a separate protected authentication channel. Preserve stored addresses for editing.
 - **Keychain over preferences for anything credential-like**, written after a 400 ms debounce and flushed before streaming and at quit. A failed Keychain write keeps the old value and shows a banner instead of losing data.
 - **Staging-then-move for every media file** (`.streamshadows-<UUID>.<ext>` beside the destination), so a replaced file is never truncated and an interrupted take stays recoverable. Since 34dc5e6, a replay staging file is deleted when the muxer fails, because the replay is still in memory and the fragment is not recoverable.
 - **Latest-frame mailbox and age-bounded queues** instead of FIFO buffering, so congestion drops stale media instead of adding latency.

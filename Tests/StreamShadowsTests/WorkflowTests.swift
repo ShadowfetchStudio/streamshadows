@@ -250,6 +250,22 @@ final class WorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testResetAfterInterruptedServerSaveClearsUnmarkedKeychainEntry() throws {
+        let suite = "ResetServer-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "dest_pending_server_youtube")
+        let servers = TestKeys()
+        _ = servers.saveStreamKey("rtmps://fixture.invalid/live", for: .youtube)
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: servers)
+        XCTAssertEqual(vm.destinations.first { $0.platform == .youtube }?.ingestURL, "")
+        vm.resetIngestURL(for: .youtube)
+        vm.flushPendingDestinationSaves()
+        XCTAssertEqual(servers.loadStreamKey(for: .youtube), "")
+        XCTAssertFalse(defaults.bool(forKey: "dest_pending_server_youtube"))
+    }
+
+    @MainActor
     func testInterruptedDestinationEditNeverRestoresAMixedPair() throws {
         for failServer in [true, false] {
             let suite = "DestinationEdit-\(UUID())"
