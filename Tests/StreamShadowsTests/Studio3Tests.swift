@@ -288,13 +288,24 @@ final class Studio3Tests: XCTestCase {
         let directory = try folder()
         let current = directory.appendingPathComponent("StreamShadows.app")
         try FileManager.default.copyItem(at: URL(fileURLWithPath: previous), to: current)
-        let staged = try StagedUpdate.extract(Data(contentsOf: URL(fileURLWithPath: archive)), for: current, version: "3.0.0")
+        func version(_ plist: URL) throws -> String {
+            let contents = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)
+            let info = try XCTUnwrap(contents as? [String: Any])
+            return try XCTUnwrap(info["CFBundleShortVersionString"] as? String)
+        }
+        let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let old = try version(current.appendingPathComponent("Contents/Info.plist"))
+        let next = try version(repository.appendingPathComponent("Resources/Info.plist"))
+        try StagedUpdate.validate(current, version: old)
+        let staged = try StagedUpdate.extract(Data(contentsOf: URL(fileURLWithPath: archive)), for: current, version: next)
         defer { staged.discard() }
-        try staged.install(over: current, installed: "2.8.0")
-        try StagedUpdate.validate(current, version: "3.0.0")
+        try staged.install(over: current, installed: old)
+        try StagedUpdate.validate(current, version: next)
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        let backup = try XCTUnwrap(files.first { $0.lastPathComponent.hasPrefix(".StreamShadows-2.8.0-") })
-        try StagedUpdate.validate(backup, version: "2.8.0")
+        let backup = try XCTUnwrap(files.first { $0.lastPathComponent.hasPrefix(".StreamShadows-\(old)-") })
+        try StagedUpdate.validate(backup, version: old)
+        try StagedUpdate.validate(URL(fileURLWithPath: previous), version: old)
     }
 
     /// Explicitly opt into checking the public download, including its checksum,

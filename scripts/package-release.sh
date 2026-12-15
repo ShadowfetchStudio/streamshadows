@@ -2,7 +2,9 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-app="dist/StreamShadows.app"
+dist="${STREAMSHADOWS_DIST_DIR:-$PWD/dist}"
+dist="$(cd "$dist" && pwd)"
+app="$dist/StreamShadows.app"
 version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
 build="$(plutil -extract CFBundleVersion raw Resources/Info.plist)"
 allow_adhoc=false
@@ -35,7 +37,7 @@ if [[ "$allow_adhoc" == false ]]; then
 fi
 
 archive="StreamShadows-$version-mac-arm64.zip"
-stage="$(mktemp -d "$PWD/dist/.package.XXXXXXXX")"
+stage="$(mktemp -d "$dist/.package.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 # The app's signature is embedded. Omit machine-specific metadata and AppleDouble entries.
 ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$stage/$archive"
@@ -43,7 +45,7 @@ ditto -x -k "$stage/$archive" "$stage/unpacked"
 codesign --verify --deep --strict "$stage/unpacked/StreamShadows.app"
 cmp "$app/Contents/MacOS/StreamShadows" "$stage/unpacked/StreamShadows.app/Contents/MacOS/StreamShadows"
 (cd "$stage" && shasum -a 256 "$archive" > "$archive.sha256")
-mv -f "$stage/$archive" "dist/$archive"
-mv -f "$stage/$archive.sha256" "dist/$archive.sha256"
-echo "Packaged dist/$archive (build $build)"
-cat "dist/$archive.sha256"
+mv -f "$stage/$archive" "$dist/$archive"
+mv -f "$stage/$archive.sha256" "$dist/$archive.sha256"
+echo "Packaged $dist/$archive (build $build)"
+cat "$dist/$archive.sha256"

@@ -17,13 +17,15 @@ fi
 
 swift build -c "$config" "$@"
 bin_dir="$(swift build -c "$config" "$@" --show-bin-path)"
-mkdir -p dist
-stage="$(mktemp -d "$PWD/dist/.build-app.XXXXXXXX")"
+dist="${STREAMSHADOWS_DIST_DIR:-$PWD/dist}"
+mkdir -p "$dist"
+dist="$(cd "$dist" && pwd)"
+stage="$(mktemp -d "$dist/.build-app.XXXXXXXX")"
 app="$stage/StreamShadows.app"
 previous="$stage/previous.app"
 cleanup() {
-    if [[ -d "$previous" && ! -e dist/StreamShadows.app ]]; then
-        mv "$previous" dist/StreamShadows.app || return 1
+    if [[ -d "$previous" && ! -e "$dist/StreamShadows.app" ]]; then
+        mv "$previous" "$dist/StreamShadows.app" || return 1
     fi
     rm -rf "$stage"
 }
@@ -52,6 +54,6 @@ fi
 codesign "${sign_options[@]}" --entitlements Resources/StreamShadows.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
-if [[ -e dist/StreamShadows.app ]]; then mv dist/StreamShadows.app "$previous"; fi
-mv "$app" dist/StreamShadows.app
-echo "Built $PWD/dist/StreamShadows.app"
+if [[ -e "$dist/StreamShadows.app" ]]; then mv "$dist/StreamShadows.app" "$previous"; fi
+mv "$app" "$dist/StreamShadows.app"
+echo "Built $dist/StreamShadows.app"

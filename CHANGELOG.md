@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.1.0
+
+Build 29 for Apple silicon and macOS 14 or later.
+
+- Search scenes, tools, settings and streaming services with ⌘K. The redesigned studio gives the preview more room, keeps stop controls visible at compact sizes and remembers the inspector and mixer layout.
+- Try a muted slate without sharing a device. Review preflight issues from the status strip and optionally require a review before every manual stream start. Connection details hide automatically.
+- Compose with title-safe, thirds and vertical guides. Save a clean PNG from the preview, drag the camera to a corner and right-click to change its shape or size.
+- Drag text and images, duplicate layers, undo and redo edits, and choose from four title treatments and four slate backgrounds. Reorder scenes and update profiles without losing saved shortcuts.
+- Save shorter highlights from a running replay buffer, set an automatic stop for a recording, and search, filter and sort recordings and recoverable files.
+- Switch between portrait and landscape presets, see peak levels in dB and use the compact mixer while recording or streaming.
+
+[Release verification](docs/RELEASE-3.1.0-AUDIT.md)
+
 ## 3.0.0
 
 Build 28 for Apple silicon and macOS 14 or later.
