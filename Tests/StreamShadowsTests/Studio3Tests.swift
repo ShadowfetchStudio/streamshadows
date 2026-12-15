@@ -83,21 +83,69 @@ final class Studio3Tests: XCTestCase {
         }
     }
 
-    func testFFmpegKeyUsesAnonymousPipeAndNoArgumentsOrDisk() throws {
+    func testFFmpegArgumentsHideKeyAndServerQuery() throws {
         let endpoint = try PublishingEndpoint(StreamDestinationConfig(platform: .youtube, isEnabled: true,
             ingestURL: "rtmps://server.invalid:443/live2/?token=private", streamKey: "my-key?param=a=b"))
-        let process = Process()
-        try endpoint.configure(process, arguments: ["-f", "flv", "oldtarget"])
-        let arguments = try XCTUnwrap(process.arguments)
+        let arguments = endpoint.localArguments(["-tls_verify", "1", "-f", "flv", "oldtarget"], port: 27180)
         XCTAssertFalse(arguments.joined().contains("my-key"))
         XCTAssertFalse(arguments.joined().contains("private"))
-        XCTAssertEqual(arguments.last, "rtmps://server.invalid:443/live/stream")
-        let handle = try XCTUnwrap(process.standardOutput as? FileHandle)
-        let text = String(decoding: try XCTUnwrap(handle.readToEnd()), as: UTF8.self)
-        XCTAssertTrue(text.contains("rtmp_playpath=my-key?param=a=b\n"))
-        XCTAssertTrue(text.contains("rtmp_app=live2?token=private\n"))
+        XCTAssertFalse(arguments.joined().contains("server.invalid"))
+        XCTAssertFalse(arguments.contains("-tls_verify"))
+        XCTAssertEqual(arguments.last, "rtmp://127.0.0.1:27180/live/stream")
+        XCTAssertTrue(endpoint.encrypted)
+        XCTAssertEqual(endpoint.port, 443)
+        XCTAssertEqual(endpoint.host, "server.invalid")
+        XCTAssertEqual(endpoint.key.bytes, Data("my-key?param=a=b".utf8))
+        XCTAssertEqual(endpoint.application.bytes, Data("live2?token=private".utf8))
+        XCTAssertEqual(endpoint.tcURL.bytes, Data("rtmps://server.invalid:443/live2?token=private".utf8))
         XCTAssertThrowsError(try PublishingEndpoint(StreamDestinationConfig(platform: .youtube, isEnabled: true,
             streamKey: "x\nrtmp_app=other")))
+    }
+
+    func testRTMPCommandsSurviveFragmentationAndLeaveMatchingMediaBytesAlone() throws {
+        let secret = String(repeating: "long-test-key-✨", count: 160)
+        let dest = StreamDestinationConfig(platform: .custom, isEnabled: true,
+                                           ingestURL: "rtmps://example.invalid:443/app?test=a", streamKey: secret)
+        let endpoint = try PublishingEndpoint(dest)
+        func string(_ value: String) -> Data {
+            let bytes = Data(value.utf8)
+            return Data([2, UInt8(bytes.count / 256), UInt8(bytes.count % 256)]) + bytes
+        }
+        func wire(_ bytes: Data, type: UInt8 = 20) -> Data {
+            var result = Data([3, 0, 0, 0, 0, UInt8(bytes.count / 256), UInt8(bytes.count % 256), type, 1, 0, 0, 0])
+            for start in stride(from: 0, to: bytes.count, by: 128) {
+                if start != 0 { result.append(0xC3) }
+                result.append(bytes[start..<min(start + 128, bytes.count)])
+            }
+            return result
+        }
+        func command(_ name: String, with key: String) -> Data {
+            wire(string(name) + Data(count: 9) + Data([5]) + string(key))
+        }
+        let handshake = Data(count: 3073)
+        let media = wire(Data(endpoint.key.marker.utf8), type: 9)
+        var input = handshake, expected = handshake
+        for name in ["releaseStream", "FCPublish", "publish", "FCUnpublish"] {
+            if name == "FCUnpublish" {
+                input.append(media)
+                expected.append(media)
+            }
+            input.append(command(name, with: endpoint.key.marker))
+            expected.append(command(name, with: secret))
+        }
+        for size in [1, 7, 128, 4096, input.count] {
+            var filter = RTMPCommandFilter(endpoint)
+            var bytes = Data()
+            for start in stride(from: 0, to: input.count, by: size) {
+                bytes.append(try filter.feed(input[start..<min(start + size, input.count)]))
+            }
+            XCTAssertTrue(filter.published)
+            XCTAssertEqual(bytes, expected)
+        }
+        var invalid = RTMPCommandFilter(endpoint)
+        XCTAssertThrowsError(try invalid.feed(handshake + command("publish", with: "wrong")))
+        var beforeCredentials = RTMPCommandFilter(endpoint)
+        XCTAssertThrowsError(try beforeCredentials.feed(handshake + media))
     }
 
     func testReplayRetainsOnlyRecentDecodableGroupsAndCanSaveWhileArmed() throws {

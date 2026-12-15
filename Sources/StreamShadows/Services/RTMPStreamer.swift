@@ -45,6 +45,7 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var watchdog: DispatchSourceTimer?
     private var platforms: [StreamingPlatform] = []
     private var destinationHub: DestinationHub?
+    private var publishingConnection: PublishingConnection?
     var onRouteChange: (@Sendable (StreamingPlatform, RouteState) -> Void)?
 
     func setDestination(_ platform: StreamingPlatform, enabled: Bool) {
@@ -421,8 +422,10 @@ public final class RTMPStreamer: @unchecked Sendable {
         proc.standardOutput = FileHandle.nullDevice
         var hub: DestinationHub?
         let reader: FLVReader?
+        let connection: PublishingConnection?
         if let replay {
             reader = FLVReader(process: proc, receive: replay)
+            connection = nil
         } else if activeDestinations.count > 1 {
             let routes = try DestinationHub(destinations: activeDestinations, binary: ffmpegPath, profile: profile,
                                             latency: latencyMode, reconnect: autoReconnect) { [weak self, weak proc] platform, state in
@@ -431,16 +434,18 @@ public final class RTMPStreamer: @unchecked Sendable {
                 if state == .disconnected { self.onDestinationFailure?(platform) }
             }
             hub = routes
+            connection = nil
             reader = FLVReader(process: proc) { packet, header in routes.receive(packet, preamble: header) }
         } else {
             reader = nil
-            try PublishingEndpoint(activeDestinations[0]).configure(proc, arguments: args)
+            connection = try PublishingConnection(endpoint: PublishingEndpoint(activeDestinations[0]), process: proc, arguments: args)
         }
         let routes = hub
 
         lock.lock()
         self.process = proc
         self.destinationHub = routes
+        self.publishingConnection = connection
         self.stdinHandle = useNativeVT ? stdinPipe.fileHandleForWriting : nil
         self.isStopping = false
         self.secretsToRedact = secrets
@@ -506,12 +511,13 @@ public final class RTMPStreamer: @unchecked Sendable {
             diagnostics.finish()
             reader?.finish()
             routes?.finish()
+            connection?.finish()
             guard let self else { return }
             let code = terminatedProc.terminationStatus
             let (wasStopping, detail): (Bool, String?) = self.lock.withLock {
                 let stopping = self.isStopping
                 self.isStopping = true
-                return (stopping, self.lastErrorLine)
+                return (stopping, connection?.errorMessage ?? self.lastErrorLine)
             }
 
             self.cleanupInput()
@@ -912,16 +918,18 @@ public final class RTMPStreamer: @unchecked Sendable {
         pendingBitrateKbps = kbps
     }
 
-    /// Samples FFmpeg's send queue (unsent plus unacknowledged bytes) as milliseconds of stream.
+    /// Samples the outgoing socket send queue (unsent plus unacknowledged bytes) as milliseconds of stream.
     private func refreshSocketBacklog(owner: Process?) {
-        // Tee destinations already have independent dropping FIFOs. The slowest TCP socket
+        // Multistream destinations already have independent queues. The slowest TCP socket
         // must not age packets on the shared feed and interrupt the healthy receivers.
         guard monitorsSocketBacklog else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         guard now &- socketBacklogSampledNs >= 15_000_000, let owner, owner.isRunning else { return }
         socketBacklogSampledNs = now
-        let kbps = lock.withLock { (liveBitrateKbps ?? activeBitrateKbps) + activeAudioKbps }
-        let sample = SocketBacklog.queuedBytes(pid: owner.processIdentifier).map {
+        let (kbps, connection) = lock.withLock {
+            ((liveBitrateKbps ?? activeBitrateKbps) + activeAudioKbps, publishingConnection)
+        }
+        let sample = connection?.queuedBytes().map {
             SocketBacklog.milliseconds(bytes: $0, totalKbps: kbps)
         }
         socketBacklogMs = sample ?? 0
@@ -1072,6 +1080,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         liveDrainScheduled = false
         process = nil
         destinationHub = nil
+        publishingConnection = nil
         watchdog?.cancel()
         watchdog = nil
         lock.unlock()

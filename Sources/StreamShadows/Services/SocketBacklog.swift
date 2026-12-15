@@ -2,7 +2,7 @@ import Darwin
 
 /// Reads how much of the stream is still waiting on the publisher's connection.
 ///
-/// FFmpeg owns the RTMP socket, so a slow uplink fills the kernel's send queue (and the network path,
+/// A slow uplink fills the kernel's send queue (and the network path,
 /// whose bytes stay unacknowledged) without StreamShadows seeing any delay of its own. That hidden backlog
 /// later drains at link speed and reaches the ingest server as several seconds of media in one second,
 /// which YouTube rejects as "sending data faster than realtime". The send queue's byte count covers both
@@ -10,7 +10,7 @@ import Darwin
 enum SocketBacklog {
     /// Largest send-queue byte count over the process's established TCP connections, or `nil` when it
     /// cannot be read (the process exited, or it has not connected yet).
-    static func queuedBytes(pid: pid_t) -> Int? {
+    static func queuedBytes(pid: pid_t, localPort: UInt16? = nil, remotePort: UInt16? = nil) -> Int? {
         guard pid > 0 else { return nil }
         let stride = MemoryLayout<proc_fdinfo>.stride
         let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
@@ -27,6 +27,9 @@ enum SocketBacklog {
             guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
                   info.psi.soi_kind == Int32(SOCKINFO_TCP),
                   info.psi.soi_proto.pri_tcp.tcpsi_state == TSI_S_ESTABLISHED else { continue }
+            let tcp = info.psi.soi_proto.pri_tcp.tcpsi_ini
+            if let localPort, UInt16(truncatingIfNeeded: tcp.insi_lport).bigEndian != localPort { continue }
+            if let remotePort, UInt16(truncatingIfNeeded: tcp.insi_fport).bigEndian != remotePort { continue }
             largest = max(largest ?? 0, Int(info.psi.soi_snd.sbi_cc))
         }
         return largest

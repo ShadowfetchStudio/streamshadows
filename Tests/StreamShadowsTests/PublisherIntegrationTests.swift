@@ -130,10 +130,14 @@ final class PublisherIntegrationTests: XCTestCase {
         process.executableURL = URL(fileURLWithPath: ffmpeg)
         // Capture the RTMP-delivered FLV intact. Selecting tracks from a short probe can discard
         // a video track whose first picture arrives after the initial audio packets.
-        process.arguments = ["-nostdin", "-loglevel", "error", "-rw_timeout", "3000000", "-listen", "1",
+        process.arguments = ["-nostdin", "-loglevel", "warning", "-rw_timeout", "3000000", "-listen", "1",
                              "-f", "data", "-raw_packet_size", "1024", "-i", try XCTUnwrap(dest.fullRTMPURL),
                              "-map", "0:0", "-c", "copy", "-f", "data", "-flush_packets", "1", url.path]
-        process.standardError = FileHandle.nullDevice
+        let log = url.appendingPathExtension("log")
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: log)
+        defer { try? handle.close() }
+        process.standardError = handle
         try process.run()
         return process
     }
@@ -142,6 +146,10 @@ final class PublisherIntegrationTests: XCTestCase {
         let deadline = Date().addingTimeInterval(8)
         while process.isRunning && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertFalse(process.isRunning, "Receiver did not observe disconnect: \(url.lastPathComponent)")
+        let diagnostic = try String(contentsOf: url.appendingPathExtension("log"), encoding: .utf8)
+        // FFmpeg's receiver accepts the wrong names and only logs a warning.
+        XCTAssertFalse(diagnostic.contains("Unexpected stream"), diagnostic)
+        XCTAssertFalse(diagnostic.contains("App field"), diagnostic)
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "No media received at \(url.lastPathComponent)")
     }
 
@@ -158,8 +166,8 @@ final class PublisherIntegrationTests: XCTestCase {
         defer { for (process, _) in receivers where process.isRunning { kill(process.processIdentifier, SIGKILL) } }
         var destinations: [StreamDestinationConfig] = []
         for platform in platforms {
-            let base = "rtmp://127.0.0.1:\(try port())/live"
-            let dest = StreamDestinationConfig(platform: platform, isEnabled: true, ingestURL: base, streamKey: "local-test")
+            let base = "rtmp://127.0.0.1:\(try port())/live2"
+            let dest = StreamDestinationConfig(platform: platform, isEnabled: true, ingestURL: base, streamKey: "local-test?token=abc")
             destinations.append(dest)
             if platform == offline { continue }
             let url = folder.appendingPathComponent("\(platform.rawValue).flv")
@@ -297,6 +305,52 @@ final class PublisherIntegrationTests: XCTestCase {
             let latency = try XCTUnwrap(firstPacket)
             print("LOCAL first media bytes=\(latency)s \(preset.rawValue) \(encoder.rawValue) drops=\(streamer.droppedVideoFrames)")
             XCTAssertLessThan(latency, 3)
+        }
+    }
+
+    func testProtectedPublishingDeliversExactKeysAndServerQueries() throws {
+        let binary = try executable("ffmpeg")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-protocol-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (index, key) in ["K", "special%=|?name=α&value=1", String(repeating: "abc-", count: 30)].enumerated() {
+            let base = "rtmp://127.0.0.1:\(try port())"
+            let app = "studio/subpath?token=example-\(index)"
+            let dest = StreamDestinationConfig(platform: .custom, isEnabled: true, ingestURL: base + "/" + app, streamKey: key)
+            let url = folder.appendingPathComponent("wire-\(index).flv")
+            // FFmpeg in listen mode takes the expected stream name from the URL
+            // and accepts a separate application name, including its query.
+            let listener = Process(), log = Pipe()
+            listener.executableURL = URL(fileURLWithPath: binary)
+            listener.arguments = ["-nostdin", "-loglevel", "warning", "-rw_timeout", "3000000", "-listen", "1",
+                                  "-rtmp_app", app, "-f", "data", "-i", base + "/live/" + key,
+                                  "-map", "0", "-c", "copy", "-f", "data", url.path]
+            listener.standardError = log
+            try listener.run()
+            defer { if listener.isRunning { kill(listener.processIdentifier, SIGKILL) } }
+            Thread.sleep(forTimeInterval: 0.2)
+            let proc = Process()
+            proc.executableURL = listener.executableURL
+            let args = ["-nostdin", "-loglevel", "warning", "-f", "lavfi", "-i", "color=s=32x32",
+                        "-t", "0.5", "-c:v", "libx264", "-flvflags", "no_duration_filesize", "-f", "flv", "unused"]
+            let connection = try PublishingConnection(endpoint: PublishingEndpoint(dest), process: proc, arguments: args)
+            let arguments = try XCTUnwrap(proc.arguments)
+            XCTAssertFalse(arguments.contains(key))
+            XCTAssertFalse(arguments.joined().contains("token=example"))
+            try proc.run()
+            let deadline = Date().addingTimeInterval(5)
+            while proc.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+            if proc.isRunning { kill(proc.processIdentifier, SIGKILL); XCTFail("Publisher stalled") }
+            proc.waitUntilExit()
+            connection.finish()
+            XCTAssertEqual(proc.terminationStatus, 0, connection.errorMessage ?? "Publisher failed")
+            while listener.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+            if listener.isRunning { kill(listener.processIdentifier, SIGKILL); XCTFail("Receiver stalled") }
+            listener.waitUntilExit()
+            let diagnostic = String(decoding: log.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            XCTAssertFalse(diagnostic.contains("Unexpected stream"), diagnostic)
+            XCTAssertFalse(diagnostic.contains("App field"), diagnostic)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), diagnostic)
         }
     }
 

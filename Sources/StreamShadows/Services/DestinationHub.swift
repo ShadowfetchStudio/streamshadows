@@ -80,7 +80,7 @@ private final class OutputRoute: @unchecked Sendable {
                     "-i", "pipe:0", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-max_interleave_delta", "50000"]
         if destination.isEncryptedIngestURL { args += ["-tls_verify", "1"] }
         args += ["-tcp_nodelay", "1", "-send_buffer_size", String(buffer), "-rw_timeout", "10000000",
-                 "-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", endpoint.target]
+                 "-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", "rtmp://localhost/live/stream"]
         self.args = args
     }
 
@@ -186,7 +186,7 @@ private final class RouteWriter: @unchecked Sendable {
         process.executableURL = URL(fileURLWithPath: binary)
         process.environment = RTMPStreamer.encoderEnvironment(ProcessInfo.processInfo.environment)
         process.standardInput = input
-        try endpoint.configure(process, arguments: args)
+        let connection = try PublishingConnection(endpoint: endpoint, process: process, arguments: args)
         let stderr = Pipe()
         process.standardError = stderr
         let diagnostics = EncoderDiagnostics(handle: stderr.fileHandleForReading) { line in
@@ -195,6 +195,7 @@ private final class RouteWriter: @unchecked Sendable {
         completion.enter()
         process.terminationHandler = { _ in
             diagnostics.finish()
+            connection.finish()
             ended()
             completion.leave()
         }
