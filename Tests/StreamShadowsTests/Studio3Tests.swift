@@ -1,5 +1,6 @@
 import XCTest
 import Security
+import CryptoKit
 @testable import StreamShadows
 
 final class Studio3Tests: XCTestCase {
@@ -145,6 +146,42 @@ final class Studio3Tests: XCTestCase {
         timings.record(elapsedNs: 2_000_000)
         XCTAssertEqual(timings.averageMs, 4)
         XCTAssertEqual(timings.peakMs, 6)
+    }
+
+    func testReleaseValidationRejectsDowngradesAndChangedBytes() throws {
+        let bytes = Data("sample".utf8)
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let asset = AppRelease.Asset(name: "StreamShadows-3.10.0-mac-arm64.zip", size: bytes.count, digest: "sha256:" + hash)
+        let release = AppRelease(tag_name: "v3.10.0", prerelease: false, draft: false, assets: [asset])
+        XCTAssertTrue(release.isNewer(than: "3.9.1"))
+        XCTAssertFalse(release.isNewer(than: "3.10.0"))
+        XCTAssertFalse(release.isNewer(than: "4.0.0"))
+        XCTAssertNil(AppRelease.components("3.0.0-beta"))
+        XCTAssertNil(AppRelease.components("3.0.0/../../"))
+        let checksum = Data("\(hash)  \(asset.name)\n".utf8)
+        try release.verify(bytes, checksum: checksum)
+        XCTAssertThrowsError(try release.verify(Data("tamper".utf8), checksum: checksum))
+        XCTAssertThrowsError(try release.verify(bytes, checksum: bytes))
+        let unsigned = try folder().appendingPathComponent("StreamShadows.app")
+        try FileManager.default.createDirectory(at: unsigned, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try StagedUpdate.validate(unsigned, version: "3.10.0"))
+    }
+
+    func testUpgradeFixtureReplacesOnlyTestCopyAndKeepsPreviousBundle() throws {
+        guard let previous = ProcessInfo.processInfo.environment["STREAMSHADOWS_TEST_OLD_APP"],
+              let archive = ProcessInfo.processInfo.environment["STREAMSHADOWS_TEST_NEW_ZIP"] else {
+            throw XCTSkip("Requires two signed release fixtures.")
+        }
+        let directory = try folder()
+        let current = directory.appendingPathComponent("StreamShadows.app")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: previous), to: current)
+        let staged = StagedUpdate(folder: try folder(), version: "3.0.0")
+        try MediaCommand.run("/usr/bin/ditto", ["-x", "-k", archive, staged.folder.path])
+        try staged.install(over: current, installed: "2.8.0")
+        try StagedUpdate.validate(current, version: "3.0.0")
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let backup = try XCTUnwrap(files.first { $0.lastPathComponent.hasPrefix(".StreamShadows-2.8.0-") })
+        try StagedUpdate.validate(backup, version: "2.8.0")
     }
 
     func testStorageReservesRoomForFinalization() {

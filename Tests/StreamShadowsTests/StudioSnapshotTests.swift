@@ -51,8 +51,6 @@ final class StudioSnapshotTests: XCTestCase {
 
     @MainActor
     func testGenerateStudioScreenshots() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["UPDATE_STUDIO_IMAGES"] == "1",
-                          "Opt in to updating the documentation images.")
         let suite = "StreamShadowsSnapshots-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -86,7 +84,9 @@ final class StudioSnapshotTests: XCTestCase {
         model.previewDisplay.value = try mountainLakeFrame()
         let output = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/images")
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        if ProcessInfo.processInfo.environment["UPDATE_STUDIO_IMAGES"] == "1" {
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        }
 
         model.streamState = .live(startedAt: Date(timeIntervalSince1970: 0))
         model.activeSceneID = "gameplay"
@@ -144,6 +144,19 @@ final class StudioSnapshotTests: XCTestCase {
         model.destinations = multipleDestinations
         try await render(model, tab: .destinations, appearance: .light, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-light.png"))
+        model.streamState = .live(startedAt: Date(timeIntervalSince1970: 0))
+        model.routeChanged(.youtube, state: .sending)
+        model.routeChanged(.kick, state: .disconnected)
+        try await render(model, tab: .destinations, appearance: .dark, size: CGSize(width: 1220, height: 780),
+                         to: output.appendingPathComponent("studio-disconnected.png"))
+        model.streamState = .idle
+        model.statusBanner = nil
+        for tool in [StudioTool.preflight, .scenes, .performance, .shortcuts] {
+            model.studioTool = tool
+            try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 765, height: 555),
+                             to: output.appendingPathComponent("studio-\(tool.rawValue.lowercased()).png"))
+        }
+        model.studioTool = nil
         model.previewDisplay.value = nil
         model.meterDisplay.value = AudioLevels()
         model.captured.hasScreenFrame = false
@@ -164,7 +177,10 @@ final class StudioSnapshotTests: XCTestCase {
                         size: CGSize, to url: URL) async throws {
         _ = NSApplication.shared
         let bounds = CGRect(origin: .zero, size: size)
-        let content = ContentView(viewModel: model, inspectorTab: tab)
+        let root = model.studioTool == nil
+            ? AnyView(ContentView(viewModel: model, inspectorTab: tab))
+            : AnyView(StudioTools(model: model))
+        let content = root
             .frame(width: size.width, height: size.height)
             .environment(\.colorScheme, appearance)
             .environment(\.controlActiveState, .key)
@@ -184,12 +200,50 @@ final class StudioSnapshotTests: XCTestCase {
         let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: bounds))
         hosting.cacheDisplay(in: bounds, to: bitmap)
         let image = try XCTUnwrap(bitmap.cgImage)
+        if ProcessInfo.processInfo.environment["UPDATE_STUDIO_IMAGES"] != "1" {
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil), url.lastPathComponent)
+            let expected = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            try compare(image, with: expected, size: size, title: url.lastPathComponent)
+            return
+        }
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
         let filters = IMAGEIO_PNG_FILTER_NONE | IMAGEIO_PNG_FILTER_SUB | IMAGEIO_PNG_FILTER_UP
             | IMAGEIO_PNG_FILTER_AVG | IMAGEIO_PNG_FILTER_PAETH
         let settings = [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: filters]]
         CGImageDestinationAddImage(destination, image, settings as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination), "Could not save \(url.lastPathComponent)")
+    }
+
+    // Normalize backing scale and compare local contrast as well as whole-window
+    // drift. Subsampling tolerates font antialiasing and minor OS glyph changes.
+    private func compare(_ actual: CGImage, with expected: CGImage, size: CGSize, title: String) throws {
+        let width = Int(size.width / 3), height = Int(size.height / 3)
+        func rgb(_ image: CGImage) throws -> [UInt8] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return Array(UnsafeBufferPointer(start: try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self),
+                                             count: width * height * 4))
+        }
+        let a = try rgb(actual), b = try rgb(expected)
+        var changed = 0, worst = 0.0
+        for row in 0..<4 {
+            for column in 0..<4 {
+                var local = 0, total = 0
+                for y in (row * height / 4)..<((row + 1) * height / 4) {
+                    for x in (column * width / 4)..<((column + 1) * width / 4) {
+                        let i = (y * width + x) * 4
+                        if (0..<3).contains(where: { abs(Int(a[i+$0]) - Int(b[i+$0])) > 36 }) { local += 1 }
+                        total += 1
+                    }
+                }
+                changed += local
+                worst = max(worst, Double(local) / Double(total))
+            }
+        }
+        XCTAssertLessThan(Double(changed) / Double(width * height), 0.022, "\(title) changed substantially")
+        XCTAssertLessThan(worst, 0.13, "\(title) has a changed region")
     }
 
     private struct SampleKeys: StreamKeyStorage {

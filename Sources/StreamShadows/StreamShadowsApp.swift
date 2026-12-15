@@ -89,6 +89,12 @@ struct StreamShadowsApp: App {
         .defaultSize(width: 1220, height: 780)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    viewModel.studioTool = .updates
+                    Task { await viewModel.updater.check() }
+                }
+            }
             CommandMenu("Studio") {
                 ForEach(StudioTool.allCases) { tool in
                     Button(tool.rawValue + "…") { viewModel.studioTool = tool }

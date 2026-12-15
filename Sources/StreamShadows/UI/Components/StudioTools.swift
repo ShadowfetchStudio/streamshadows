@@ -4,7 +4,7 @@ import QuickLook
 enum StudioTool: String, CaseIterable, Identifiable {
     case preflight = "Preflight", performance = "Performance"
     case scenes = "Scenes", profiles = "Profiles", shortcuts = "Shortcuts"
-    case library = "Library", recording = "Recording"
+    case library = "Library", recording = "Recording", updates = "Updates"
     var id: Self { self }
     var icon: String {
         switch self {
@@ -13,6 +13,7 @@ enum StudioTool: String, CaseIterable, Identifiable {
         case .scenes: "square.stack.3d.up"
         case .profiles: "person.crop.rectangle.stack"
         case .shortcuts: "keyboard"
+        case .updates: "arrow.down.circle"
         case .library: "film.stack"
         case .recording: "record.circle"
         }
@@ -60,6 +61,7 @@ struct StudioTools: View {
                 case .profiles: ProfileEditor(model: model)
                 case .shortcuts: ShortcutSettings(model: model)
                 case .scenes: SceneEditor(model: model)
+                case .updates: UpdateSettings(updater: model.updater)
                 case .library: LibraryView(model: model)
                 case .recording: RecordingToolsView(model: model)
                 case nil: EmptyView()

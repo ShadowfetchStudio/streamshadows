@@ -147,7 +147,8 @@ final class PublisherIntegrationTests: XCTestCase {
 
     func runPipeline(_ platforms: [StreamingPlatform], preset: VideoQualityPreset, encoder: VideoEncoderPreference,
                      format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
-                     disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false) throws {
+                     disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false,
+                     manualRestart: Bool = false) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -243,7 +244,8 @@ final class PublisherIntegrationTests: XCTestCase {
         while Date().timeIntervalSince(start) < seconds {
             if let disconnect, !disconnected, Date().timeIntervalSince(start) >= 2,
                let (peer, _) = receivers.first(where: { $0.1.deletingPathExtension().lastPathComponent == disconnect.rawValue }) {
-                kill(peer.processIdentifier, SIGKILL)
+                if manualRestart { streamer.setDestination(disconnect, enabled: false) }
+                else { kill(peer.processIdentifier, SIGKILL) }
                 disconnected = true
             }
             if restoreDestination, replacementURL == nil, offline != nil || disconnected,
@@ -253,6 +255,7 @@ final class PublisherIntegrationTests: XCTestCase {
                 let process = try listen(dest, to: url, ffmpeg: ffmpeg)
                 receivers.append((process, url))
                 replacementURL = url
+                if manualRestart { streamer.setDestination(dest.platform, enabled: true) }
             }
             compositor.updateScreenFrame(patterns[tick % patterns.count])
             compositor.updateCameraFrame(patterns[(tick + 3) % patterns.count])
@@ -988,6 +991,11 @@ final class PublisherIntegrationTests: XCTestCase {
     func testSoftwareMultistreamReportsPermanentOutageAndKeepsHealthyReceiver() throws {
         try runPipeline([.youtube, .x], preset: .p720_30, encoder: .softwareX264,
                         format: .mp4, seconds: 8, offline: .x)
+    }
+
+    func testIndependentDestinationStopAndRetryLeavesPeerAndRecordingRunning() throws {
+        try runPipeline([.youtube, .x], preset: .vertical720, encoder: .softwareX264,
+                        format: .mov, seconds: 9, disconnect: .x, restoreDestination: true, manualRestart: true)
     }
 
     func testTransientMultistreamDisconnectRecovers() throws {

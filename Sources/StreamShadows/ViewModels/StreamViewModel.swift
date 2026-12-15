@@ -138,6 +138,19 @@ public final class StreamViewModel: ObservableObject {
         !routes.isEmpty && !routes.values.contains(.sending)
     }
 
+    func routeChanged(_ platform: StreamingPlatform, state: RouteState) {
+        guard streamState == .starting || streamState.isLive else { return }
+        routes[platform] = state
+        if state == .disconnected {
+            failedDestinations.insert(platform)
+            statusBanner = "\(platform.displayName) disconnected. Retry it in Destinations."
+        } else {
+            failedDestinations.remove(platform)
+            if statusBanner == "\(platform.displayName) disconnected. Retry it in Destinations." { statusBanner = nil }
+        }
+        appendLog("\(platform.displayName) · \(state.title)")
+    }
+
     func setRoute(_ platform: StreamingPlatform, enabled: Bool) {
         guard streamState.isLive || streamState == .starting, routes[platform] != nil else { return }
         streamer.setDestination(platform, enabled: enabled)
@@ -153,7 +166,7 @@ public final class StreamViewModel: ObservableObject {
     public var streamHealth: StreamHealthLevel {
         telemetry.healthLevel(
             targetBitrateKbps: publishingProfile.videoKbps,
-            hasFailedDestination: !failedDestinations.isEmpty
+            hasFailedDestination: !failedDestinations.isEmpty || (streamState.isActive && isWaitingForRoutes)
         )
     }
     @Published public var logs: [String] = []
@@ -177,6 +190,7 @@ public final class StreamViewModel: ObservableObject {
     private let keychain: any StreamKeyStorage
     private let sleepPreventer = SleepPreventer()
     let defaults: UserDefaults
+    let updater: ReleaseUpdater
 
     private var uptimeTimer: Timer?
     private var recordingTimer: Timer?
@@ -215,6 +229,7 @@ public final class StreamViewModel: ObservableObject {
          serverKeychain: any StreamKeyStorage = KeychainStore(service: "com.shadowfetch.streamshadows.ingest")) {
         self.serverKeychain = serverKeychain
         self.defaults = defaults
+        updater = ReleaseUpdater(defaults: defaults)
         self.keychain = keychain
         loadPreferences()
         restoringPreferences = false
@@ -307,6 +322,7 @@ public final class StreamViewModel: ObservableObject {
 
         updateDiscoveredDisplays(CaptureManager.listConnectedDisplays())
         Task { await findInterruptedRecordings() }
+        Task { await updater.check(onLaunch: true) }
 
         spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
@@ -443,6 +459,7 @@ public final class StreamViewModel: ObservableObject {
         await replaySaveTask?.value
         await recoveryTask?.value
         await captureManager.stopAll()
+        await updater.finishOnQuit()
         sleepPreventer.endPreventingSleep()
     }
 
@@ -1543,19 +1560,7 @@ public final class StreamViewModel: ObservableObject {
             }
         }
         streamer.onRouteChange = { [weak self] platform, state in
-            Task { @MainActor in
-                guard let self, self.streamState == .starting || self.streamState.isLive else { return }
-                self.routes[platform] = state
-                if state != .disconnected { self.failedDestinations.remove(platform) }
-                self.appendLog("\(platform.displayName) · \(state.title)")
-            }
-        }
-        streamer.onDestinationFailure = { [weak self] platform in
-            Task { @MainActor in
-                guard let self, self.streamState == .starting || self.streamState.isLive else { return }
-                self.failedDestinations.insert(platform)
-                self.statusBanner = "\(platform.displayName) disconnected. Retry it in Destinations."
-            }
+            Task { @MainActor in self?.routeChanged(platform, state: state) }
         }
         streamer.onLogLine = { [weak self] line in
             Task { @MainActor in
