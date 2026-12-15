@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Stop Active Broadcast / Recording?"
-            alert.informativeText = "Quitting stops active outputs, cancels schedules and waits for recordings to finish saving."
+            alert.informativeText = "Quitting ends the broadcast, stops the replay buffer, cancels schedules and any recovery in progress, and waits for recordings to finish saving. Originals are never changed."
             alert.addButton(withTitle: "Stop & Quit")
             alert.addButton(withTitle: "Cancel")
 
