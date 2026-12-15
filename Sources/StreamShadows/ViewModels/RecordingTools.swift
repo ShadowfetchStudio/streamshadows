@@ -15,6 +15,57 @@ struct RecordingSchedule: Equatable {
 }
 
 extension StreamViewModel {
+    func toggleReplay() {
+        guard !shuttingDown, !replayStopping else { return }
+        if replayActive {
+            replayStopping = true
+            replayEncoder.stop()
+        } else {
+            if let issue = captureSetupIssue { statusBanner = issue; return }
+            let buffer = ReplayBuffer(seconds: replaySeconds)
+            replayEncoder.onTerminated = { [weak self] _, error in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.replayBuffer = nil
+                    self.replayStopping = false
+                    self.replayActive = false
+                    if error != nil { self.statusBanner = "Replay stopped unexpectedly. Check the encoder and available resources." }
+                    self.refreshOutputState()
+                }
+            }
+            do {
+                try replayEncoder.startReplay(preset: qualityPreset, encoder: encoderPreference,
+                                              customFFmpegPath: customFFmpegPath) { packet, header in
+                    buffer.append(packet, preamble: header)
+                }
+                replayBuffer = buffer
+                replayActive = true
+                refreshOutputState()
+            } catch { statusBanner = error.localizedDescription }
+        }
+    }
+
+    func refreshOutputState() {
+        updateCompositorConfig()
+        pushAudioMixerSettings()
+        updateSleepAssertion()
+    }
+
+    func saveReplay() {
+        guard !shuttingDown, !replaySaving, !replayStopping, let clip = replayBuffer?.snapshot(),
+              let binary = detectedFFmpegPath else { return }
+        let folder = recordingsFolder
+        replaySaving = true
+        replaySaveTask = Task {
+            defer { replaySaving = false; replaySaveTask = nil; updateSleepAssertion() }
+            do {
+                let url = try await Task.detached(priority: .utility) { try clip.save(in: folder, binary: binary) }.value
+                lastRecordingURL = url
+                statusBanner = "Saved \(clip.duration) seconds of replay to \(url.lastPathComponent)."
+            } catch { statusBanner = error.localizedDescription }
+        }
+    }
+
     var recordingsFolder: URL { URL(fileURLWithPath: recordingDirectoryPath, isDirectory: true) }
 
     func libraryItems() async throws -> [RecordingItem] {

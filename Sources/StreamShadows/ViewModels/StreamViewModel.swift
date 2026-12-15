@@ -73,6 +73,16 @@ public final class StreamViewModel: ObservableObject {
     @Published public var micMonitoringEnabled: Bool = false { didSet { pushAudioMixerSettings() } }
 
     // MARK: - Scene Presets
+    @Published var profiles: [StudioProfile] = [] {
+        didSet { if let data = try? JSONEncoder().encode(profiles) { storePreference(data, forKey: "profiles") } }
+    }
+    @Published var shortcutConflicts: [String] = []
+    @Published var shortcutsEnabled = false {
+        didSet {
+            storePreference(shortcutsEnabled, forKey: "shortcutsEnabled")
+            if isBootstrapped { shortcutConflicts = GlobalShortcuts.shared.configure(self, enabled: shortcutsEnabled) }
+        }
+    }
     let layerRenderer = LayerRenderer()
     @Published var layers: [StudioLayer] = [] { didSet { layerRenderer.update(layers) } }
     @Published var fillScreen = false { didSet { storePreference(fillScreen, forKey: "fillScreen"); updateCompositorConfig() } }
@@ -156,6 +166,13 @@ public final class StreamViewModel: ObservableObject {
     private let audioMixer = AudioMixer()
     private let streamer = RTMPStreamer()
     let recorder = LocalRecorder()
+    let replayEncoder = RTMPStreamer()
+    var replayBuffer: ReplayBuffer?
+    var replaySaveTask: Task<Void, Never>?
+    @Published var replayActive = false
+    @Published var replayStopping = false
+    @Published var replaySaving = false
+    @Published var replaySeconds = 60 { didSet { storePreference(replaySeconds, forKey: "replaySeconds") } }
     private let keychain: any StreamKeyStorage
     private let sleepPreventer = SleepPreventer()
     let defaults: UserDefaults
@@ -269,11 +286,11 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public var isEncodingActive: Bool {
-        streamState.isActive || recordingState.isActive
+        streamState.isActive || recordingState.isActive || replayActive || replayStopping || replaySaving
     }
 
     private var isPipelineProducingFrames: Bool {
-        streamState == .starting || streamState.isLive || recordingState.isRecording
+        streamState == .starting || streamState.isLive || recordingState.isRecording || replayActive
     }
 
     // MARK: - Lifecycle
@@ -281,6 +298,7 @@ public final class StreamViewModel: ObservableObject {
     public func bootstrap() async {
         guard !isBootstrapped else { return }
         isBootstrapped = true
+        if shortcutsEnabled { shortcutConflicts = GlobalShortcuts.shared.configure(self, enabled: true) }
 
         updateDiscoveredDisplays(CaptureManager.listConnectedDisplays())
         Task { await findInterruptedRecordings() }
@@ -385,6 +403,7 @@ public final class StreamViewModel: ObservableObject {
 
     func shutdown() async {
         shuttingDown = true
+        if shortcutsEnabled { _ = GlobalShortcuts.shared.configure(self, enabled: false) }
         layerRenderer.update([])
         cancelSchedule()
         userRequestedStreamStop = true
@@ -409,10 +428,14 @@ public final class StreamViewModel: ObservableObject {
         streamer.stop()
         compositor.stop()
         audioMixer.stop()
+        let replay = replayEncoder
+        let replayStopped = Task.detached { replay.stopAndWait(timeout: 4) }
         let stream = streamer
         let stopped = Task.detached { stream.stopAndWait(timeout: 4) }
         await recorder.finish()
         await stopped.value
+        await replayStopped.value
+        await replaySaveTask?.value
         await recoveryTask?.value
         await captureManager.stopAll()
         sleepPreventer.endPreventingSleep()
@@ -1474,13 +1497,18 @@ public final class StreamViewModel: ObservableObject {
                 self?.previewDisplay.value = preview.take()
             }
         }
-        compositor.onEncodedVideoFrame = { [weak streamer, weak recorder] frameBuffer in
+        compositor.onEncodedVideoFrame = { [weak streamer, weak recorder, weak replayEncoder] frameBuffer in
+            if let replayEncoder {
+                frameBuffer.retain()
+                replayEncoder.writeVideoFrame(frameBuffer)
+            }
             frameBuffer.retain()
             streamer?.writeVideoFrame(frameBuffer)
             recorder?.writeVideoFrame(frameBuffer)
         }
 
-        audioMixer.onTimestampedPCMFrame = { [weak streamer] pcmData, captureTimeNs in
+        audioMixer.onTimestampedPCMFrame = { [weak streamer, weak replayEncoder] pcmData, captureTimeNs in
+            replayEncoder?.writeAudioFrame(pcmData, captureTimeNs: captureTimeNs)
             streamer?.writeAudioFrame(pcmData, captureTimeNs: captureTimeNs)
         }
         audioMixer.onRecordingFrame = { [weak recorder] data, time, stems in
@@ -1586,7 +1614,7 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
-    private func updateCompositorConfig() {
+    func updateCompositorConfig() {
         var cfg = CompositorConfig()
         cfg.mode = sourceMode
         cfg.performanceMode = performanceMode
@@ -1603,7 +1631,7 @@ public final class StreamViewModel: ObservableObject {
         compositor.updateConfig(cfg)
     }
 
-    private func pushAudioMixerSettings() {
+    func pushAudioMixerSettings() {
         var s = AudioMixerSettings()
         s.systemAudioEnabled = systemAudioEnabled && sourceMode.usesScreen
         s.systemAudioMuted = systemAudioMuted
@@ -1745,6 +1773,11 @@ public final class StreamViewModel: ObservableObject {
         loadBool("autoReconnectEnabled", into: &autoReconnectEnabled)
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
         if let warning = defaults.object(forKey: "lowStorageGB") as? Int { lowStorageGB = min(100, max(1, warning)) }
+        shortcutsEnabled = defaults.bool(forKey: "shortcutsEnabled")
+        if let data = defaults.data(forKey: "profiles"),
+           let decoded = try? JSONDecoder().decode([StudioProfile].self, from: data) { profiles = decoded }
+        let replay = defaults.integer(forKey: "replaySeconds")
+        if [30, 60, 90, 120].contains(replay) { replaySeconds = replay }
         performanceMode = defaults.bool(forKey: "performanceMode")
         fillScreen = defaults.bool(forKey: "fillScreen")
         separateAudio = defaults.bool(forKey: "separateAudio")

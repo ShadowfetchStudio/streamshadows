@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             styleMask: [.titled], backing: .buffered, defer: false)
         panel.title = "StreamShadows"
         panel.contentView = NSHostingView(rootView: FinalizingView(model: vm))
-        if vm.recordingState.isActive || vm.recovering {
+        if vm.recordingState.isActive || vm.recovering || vm.replaySaving {
             panel.center()
             panel.makeKeyAndOrderFront(nil)
         }
@@ -95,6 +95,12 @@ struct StreamShadowsApp: App {
                 }
             }
             CommandMenu("Broadcast") {
+                Button(viewModel.replayActive ? "Stop Replay Buffer" : "Start Replay Buffer", action: viewModel.toggleReplay)
+                    .disabled(viewModel.replayStopping)
+                Button("Save Replay", action: viewModel.saveReplay)
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(!viewModel.replayActive || viewModel.replaySaving)
+                Divider()
                 Button(viewModel.recordingState.isActive ? "Stop Recording" : "Start Recording…") {
                     viewModel.toggleRecording()
                 }
@@ -151,7 +157,7 @@ struct StreamShadowsApp: App {
 
                 Divider()
 
-                ForEach(Array(viewModel.scenes.prefix(3).enumerated()), id: \.element.id) { index, scene in
+                ForEach(Array(viewModel.scenes.prefix(9).enumerated()), id: \.element.id) { index, scene in
                     Button("Scene: \(scene.name)") {
                         viewModel.applyScene(scene)
                     }
@@ -173,6 +179,8 @@ struct StreamShadowsApp: App {
             Label("SENDING", systemImage: "dot.radiowaves.left.and.right")
         } else if viewModel.recordingState.isRecording {
             Label("REC", systemImage: "record.circle.fill")
+        } else if viewModel.replayActive {
+            Label("REPLAY", systemImage: "gobackward")
         } else if viewModel.recordingState.isPaused {
             Label("PAUSED", systemImage: "pause.circle.fill")
         } else {
@@ -183,6 +191,10 @@ struct StreamShadowsApp: App {
     @ViewBuilder
     private var menuBarContent: some View {
         ShowMainWindowButton()
+        if viewModel.replayActive {
+            Button("Save Replay", action: viewModel.saveReplay).disabled(viewModel.replaySaving)
+            Button("Stop Replay Buffer", action: viewModel.toggleReplay)
+        }
 
         Divider()
 

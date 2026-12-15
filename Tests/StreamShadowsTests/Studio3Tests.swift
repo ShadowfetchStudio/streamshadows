@@ -99,6 +99,41 @@ final class Studio3Tests: XCTestCase {
             streamKey: "x\nrtmp_app=other")))
     }
 
+    func testReplayRetainsOnlyRecentDecodableGroupsAndCanSaveWhileArmed() throws {
+        let encoder = RTMPStreamer()
+        let binary = try XCTUnwrap(RTMPStreamer.detectFFmpegPath())
+        let output = try folder()
+        let buffer = ReplayBuffer(seconds: 2)
+        let compositor = FrameCompositor()
+        let mixer = AudioMixer()
+        var video = CompositorConfig()
+        video.isStreaming = true
+        video.isPreviewPaused = true
+        video.mode = .slate
+        video.width = 720
+        video.height = 1280
+        compositor.updateConfig(video)
+        var audio = AudioMixerSettings()
+        audio.isStreaming = true
+        mixer.updateSettings(audio)
+        compositor.onEncodedVideoFrame = { encoder.writeVideoFrame($0) }
+        mixer.onTimestampedPCMFrame = { encoder.writeAudioFrame($0, captureTimeNs: $1) }
+        try encoder.startReplay(preset: .vertical720, encoder: .softwareX264, customFFmpegPath: binary) {
+            buffer.append($0, preamble: $1)
+        }
+        defer { compositor.stop(); mixer.stop(); encoder.stopAndWait() }
+        compositor.start()
+        mixer.start()
+        Thread.sleep(forTimeInterval: 4.75)
+        let snapshot = buffer.snapshot()
+        XCTAssertGreaterThan(snapshot.groups.first?.start ?? 0, 1000)
+        XCTAssertTrue(snapshot.groups.allSatisfy { $0.packets.first?.isKeyframe == true })
+        XCTAssertTrue((2...3).contains(snapshot.duration))
+        let file = try snapshot.save(in: output, binary: binary)
+        try MediaCommand.run(binary, ["-v", "error", "-xerror", "-i", file.path, "-map", "0:v", "-map", "0:a", "-f", "null", "-"])
+        XCTAssertFalse(buffer.snapshot().groups.isEmpty)
+    }
+
     func testStorageReservesRoomForFinalization() {
         let gb: Int64 = 1_000_000_000
         func estimate(_ free: Int64) -> StorageEstimate {

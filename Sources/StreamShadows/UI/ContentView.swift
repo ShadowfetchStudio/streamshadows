@@ -214,6 +214,11 @@ struct ContentView: View {
                         .truncationMode(.middle)
                         .accessibilityAddTraits(.isHeader)
                 }
+                if viewModel.replayActive {
+                    Button(action: viewModel.saveReplay) { Image(systemName: "gobackward") }
+                        .buttonStyle(.borderless).disabled(viewModel.replaySaving)
+                        .accessibilityLabel("Save replay").help("Save replay (⌘⇧S)")
+                }
                 if viewModel.recordingState.isRecording {
                     monitorBadge("REC", color: StudioStyle.dangerInk)
                 } else if viewModel.recordingState.isPaused {

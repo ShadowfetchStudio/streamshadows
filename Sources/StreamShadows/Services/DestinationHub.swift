@@ -77,7 +77,7 @@ private final class OutputRoute: @unchecked Sendable {
         let buffer = RTMPStreamer.sendBufferBytes(profile: profile, latencyMode: latency)
         var args = ["-nostdin", "-hide_banner", "-loglevel", "warning", "-stats", "-stats_period", "0.5",
                     "-f", "flv", "-analyzeduration", "100000", "-probesize", "32768", "-fpsprobesize", "0",
-                    "-i", "pipe:0", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy"]
+                    "-i", "pipe:0", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-max_interleave_delta", "50000"]
         if destination.isEncryptedIngestURL { args += ["-tls_verify", "1"] }
         args += ["-tcp_nodelay", "1", "-send_buffer_size", String(buffer), "-rw_timeout", "10000000",
                  "-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", endpoint.target]

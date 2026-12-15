@@ -2,12 +2,14 @@ import SwiftUI
 import QuickLook
 
 enum StudioTool: String, CaseIterable, Identifiable {
-    case scenes = "Scenes"
+    case scenes = "Scenes", profiles = "Profiles", shortcuts = "Shortcuts"
     case library = "Library", recording = "Recording"
     var id: Self { self }
     var icon: String {
         switch self {
         case .scenes: "square.stack.3d.up"
+        case .profiles: "person.crop.rectangle.stack"
+        case .shortcuts: "keyboard"
         case .library: "film.stack"
         case .recording: "record.circle"
         }
@@ -50,6 +52,8 @@ struct StudioTools: View {
                     }.foregroundStyle(.secondary)
                 }
                 switch model.studioTool {
+                case .profiles: ProfileEditor(model: model)
+                case .shortcuts: ShortcutSettings(model: model)
                 case .scenes: SceneEditor(model: model)
                 case .library: LibraryView(model: model)
                 case .recording: RecordingToolsView(model: model)
@@ -63,6 +67,61 @@ struct StudioTools: View {
         .frame(width: 765, height: 555)
         .background(StudioStyle.canvas)
         .tint(StudioStyle.accent)
+    }
+}
+
+private struct ProfileEditor: View {
+    @ObservedObject var model: StreamViewModel
+    @State private var name = ""
+    @State private var removal: StudioProfile?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Save your output, audio levels, enabled platforms and current scene selection. Profiles share your existing server addresses and Keychain entries.")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                TextField("New profile name", text: $name).textFieldStyle(.roundedBorder)
+                Button("Save Current Settings") { model.saveProfile(named: name); name = "" }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if model.isEncodingActive {
+                Text("Stop streaming, recording and replay before applying a profile.").foregroundStyle(.secondary)
+            }
+            List(model.profiles) { profile in
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(profile.name).font(.headline)
+                        Text("\(profile.quality.resolution) · \(profile.quality.fps) fps · \(profile.encoder.rawValue)")
+                        Text(profile.platforms.isEmpty ? "Recording only" : profile.platforms.map(\.displayName).joined(separator: ", "))
+                            .foregroundStyle(.secondary)
+                    }.font(.caption).padding(.vertical, 5)
+                    Spacer()
+                    Button("Apply") { model.applyProfile(profile) }.disabled(model.isEncodingActive)
+                    Button { removal = profile } label: { Image(systemName: "trash") }.accessibilityLabel("Remove profile")
+                }.buttonStyle(.bordered)
+            }.listStyle(.inset)
+        }
+        .confirmationDialog("Remove profile?", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+                            presenting: removal) { profile in
+            Button("Remove \(profile.name)", role: .destructive) { model.profiles.removeAll { $0.id == profile.id } }
+        }
+    }
+}
+
+private struct ShortcutSettings: View {
+    @ObservedObject var model: StreamViewModel
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Enable global shortcuts", isOn: $model.shortcutsEnabled)
+                Text("These combinations work in other apps and games. The live shortcut starts or stops a broadcast immediately.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(model.shortcutConflicts, id: \.self) { Text("Unavailable · " + $0).foregroundStyle(.orange) }
+            }
+            Section("Hold ⌘ Command + ⌥ Option + ⇧ Shift") {
+                ForEach(GlobalShortcuts.bindings.prefix(5), id: \.0) { binding in Text(binding.1) }
+                Text("1–9 · Switch scenes in order")
+            }
+        }.formStyle(.grouped)
     }
 }
 
@@ -139,6 +198,19 @@ private struct RecordingToolsView: View {
     @State private var end = Date.now.addingTimeInterval(3900)
     var body: some View {
         Form {
+            Section("Instant replay") {
+                Picker("Length", selection: $model.replaySeconds) {
+                    ForEach([30, 60, 90, 120], id: \.self) { Text("\($0) seconds").tag($0) }
+                }.disabled(model.replayActive)
+                HStack {
+                    Button(model.replayActive ? "Stop Buffer" : "Start Buffer", action: model.toggleReplay)
+                        .disabled(model.replayStopping || (!model.replayActive && model.detectedFFmpegPath == nil))
+                    Button(model.replaySaving ? "Saving…" : "Save Replay", action: model.saveReplay)
+                        .disabled(!model.replayActive || model.replaySaving || model.replayStopping)
+                }
+                Text("Keeps recent mixed video and audio in memory with a separate encoder. Save a clip as MP4 in your recording folder with ⌘⇧S.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Storage") {
                 Stepper("Warn below \(model.lowStorageGB) GB", value: $model.lowStorageGB, in: 1...100)
                 Text("Recording stops automatically before space runs out. Streaming continues.")

@@ -71,8 +71,14 @@ final class FLVReader: @unchecked Sendable {
             var parser = FLVParser()
             defer { try? input.close() }
             do {
-                while let data = try input.read(upToCount: 65536), !data.isEmpty {
-                    try parser.feed(data, accept: receive)
+                // Read whatever the pipe has now. Waiting to fill a large
+                // FileHandle request can outlast the RTMP peer's timeout on a quiet scene.
+                var bytes = [UInt8](repeating: 0, count: 65536)
+                while true {
+                    let count = Darwin.read(input.fileDescriptor, &bytes, bytes.count)
+                    if count < 0 && errno == EINTR { continue }
+                    guard count > 0 else { break }
+                    try parser.feed(Data(bytes.prefix(count)), accept: receive)
                 }
             } catch {
                 // Closing the reader breaks the producer pipe and reports the error via its termination handler.
