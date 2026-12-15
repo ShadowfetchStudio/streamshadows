@@ -101,6 +101,15 @@ public final class StreamViewModel: ObservableObject {
     @Published public var recordingElapsedText: String = "00:00:00"
     @Published public var recordingFileSizeText: String = ""
     @Published public var lastRecordingURL: URL?
+    @Published var studioTool: StudioTool?
+    @Published var lowStorageGB = 5 { didSet { storePreference(lowStorageGB, forKey: "lowStorageGB") } }
+    @Published var recordingCapacity = ""
+    @Published var schedule: RecordingSchedule?
+    @Published var recovering = false
+    @Published var shuttingDown = false
+    var scheduleTask: Task<Void, Never>?
+    var recoveryTask: Task<Void, Never>?
+    private var warnedAboutSpace = false
 
     // MARK: - Live State
     @Published public var streamState: StreamState = .idle
@@ -130,10 +139,10 @@ public final class StreamViewModel: ObservableObject {
     private let compositor = FrameCompositor()
     private let audioMixer = AudioMixer()
     private let streamer = RTMPStreamer()
-    private let recorder = LocalRecorder()
+    let recorder = LocalRecorder()
     private let keychain: any StreamKeyStorage
     private let sleepPreventer = SleepPreventer()
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     private var uptimeTimer: Timer?
     private var recordingTimer: Timer?
@@ -254,6 +263,7 @@ public final class StreamViewModel: ObservableObject {
         isBootstrapped = true
 
         updateDiscoveredDisplays(CaptureManager.listConnectedDisplays())
+        Task { await findInterruptedRecordings() }
 
         spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
@@ -352,8 +362,10 @@ public final class StreamViewModel: ObservableObject {
         updateCompositorConfig()
     }
 
-    /// Synchronously flushes pending Keychain saves and gracefully finalizes active recordings before app termination.
-    public func shutdownSynchronously() {
+    func shutdown() async {
+        shuttingDown = true
+        cancelSchedule()
+        userRequestedStreamStop = true
         countdownTask?.cancel()
         reconnectTask?.cancel()
         flushPendingDestinationSaves()
@@ -371,18 +383,17 @@ public final class StreamViewModel: ObservableObject {
         uptimeTimer = nil
         recordingTimer?.invalidate()
         recordingTimer = nil
-        sleepPreventer.endPreventingSleep()
-        streamer.stopAndWait(timeout: 2)
-        if recordingState.isActive {
-            recorder.stopAndWait(timeout: 3.0)
-        } else {
-            recorder.stop()
-        }
+        recorder.stop()
+        streamer.stop()
         compositor.stop()
         audioMixer.stop()
-        Task {
-            await captureManager.stopAll()
-        }
+        let stream = streamer
+        let stopped = Task.detached { stream.stopAndWait(timeout: 4) }
+        await recorder.finish()
+        await stopped.value
+        await recoveryTask?.value
+        await captureManager.stopAll()
+        sleepPreventer.endPreventingSleep()
     }
 
     // MARK: - Banner Dismissal
@@ -979,7 +990,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public func startStream() {
-        guard !streamState.isActive else { return }
+        guard !shuttingDown, !streamState.isActive else { return }
         flushPendingDestinationSaves()
 
         guard detectedFFmpegPath != nil else {
@@ -1104,7 +1115,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public func startRecording() {
-        guard !recordingState.isActive else { return }
+        guard !shuttingDown, !recordingState.isActive else { return }
 
         guard detectedFFmpegPath != nil else {
             recordingState = .error(LocalRecorderError.ffmpegNotFound.localizedDescription)
@@ -1175,12 +1186,14 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
-    private func beginRecordingImmediately(to destination: RecordingDestination) {
+    func beginRecordingImmediately(to destination: RecordingDestination) {
         if let issue = captureSetupIssue {
             recordingState = .error(issue)
             return
         }
         recordingElapsedText = "00:00:00"
+        warnedAboutSpace = false
+        recordingCapacity = ""
         recordingFileSizeText = "0 MB"
         recordingAccumulatedSeconds = 0
 
@@ -1363,8 +1376,8 @@ public final class StreamViewModel: ObservableObject {
         return nil
     }
 
-    private func updateSleepAssertion() {
-        if streamState.isActive || recordingState.isActive {
+    func updateSleepAssertion() {
+        if isEncodingActive || schedule != nil {
             sleepPreventer.beginPreventingSleep()
         } else {
             sleepPreventer.endPreventingSleep()
@@ -1505,6 +1518,8 @@ public final class StreamViewModel: ObservableObject {
                 self.recordingTimer?.invalidate()
                 self.recordingTimer = nil
                 self.recordingFileSizeText = ""
+                self.recordingCapacity = ""
+                if self.schedule?.running == true { self.cancelSchedule() }
 
                 if let errorMessage {
                     self.recordingState = .error(errorMessage)
@@ -1582,13 +1597,27 @@ public final class StreamViewModel: ObservableObject {
                 // Leave the UI responsive and allow at most one outstanding query.
                 guard !self.readingRecordingFileSize, let url = self.recorder.inProgressURL else { return }
                 self.readingRecordingFileSize = true
-                let size = await Task.detached(priority: .utility) {
-                    try? LocalRecorder.recordingFileSize(at: url)
+                let (size, free) = await Task.detached(priority: .utility) {
+                    (try? LocalRecorder.recordingFileSize(at: url),
+                     LocalRecorder.availableDiskSpaceBytes(for: url.deletingLastPathComponent()))
                 }.value
                 self.readingRecordingFileSize = false
-                if let size, self.recorder.inProgressURL == url,
-                   self.recordingState.isRecording || self.recordingState.isPaused {
-                    self.recordingFileSizeText = LocalRecorder.formatByteCount(size)
+                guard self.recorder.inProgressURL == url,
+                      self.recordingState.isRecording || self.recordingState.isPaused else { return }
+                if let size { self.recordingFileSizeText = LocalRecorder.formatByteCount(size) }
+                guard let free else { self.recordingCapacity = "Capacity unavailable"; return }
+                let kbps = self.qualityPreset.recordingVideoBitrateKbps(highQuality: self.highQualityRecording) + 320
+                let estimate = StorageEstimate(free: free, written: size ?? 0, elapsed: total,
+                                               nominalKbps: kbps, warningGB: self.lowStorageGB)
+                self.recordingCapacity = "\(LocalRecorder.formatByteCount(free)) free · ~\(Self.formatDuration(estimate.remainingSeconds)) left"
+                if estimate.level == .stop {
+                    self.stopRecording()
+                    self.statusBanner = "Recording stopped to reserve space for saving the file. Check the recording volume."
+                } else if estimate.level == .warning && !self.warnedAboutSpace {
+                    self.warnedAboutSpace = true
+                    self.statusBanner = "Low recording space. \(self.recordingCapacity)"
+                } else if estimate.level == .normal {
+                    self.warnedAboutSpace = false
                 }
             }
         }
@@ -1665,6 +1694,7 @@ public final class StreamViewModel: ObservableObject {
         loadRaw("streamLatencyMode", into: &latencyMode)
         loadBool("autoReconnectEnabled", into: &autoReconnectEnabled)
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
+        if let warning = defaults.object(forKey: "lowStorageGB") as? Int { lowStorageGB = min(100, max(1, warning)) }
         highQualityRecording = defaults.bool(forKey: "highQualityRecording")
         loadRaw("recordingFormat", into: &recordingFormat)
         if let savedDir = defaults.string(forKey: "recordingDirectoryPath"), !savedDir.isEmpty {

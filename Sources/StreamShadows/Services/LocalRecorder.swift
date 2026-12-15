@@ -165,13 +165,12 @@ public final class LocalRecorder: @unchecked Sendable {
 
     public static func availableDiskSpaceBytes(for directory: URL) -> Int64? {
         let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        if let available = values?.volumeAvailableCapacityForImportantUsage, available > 0 {
-            return available
-        }
         // Some volumes cannot report purgeable capacity. Check actual free space.
         var info = statvfs()
         guard statvfs(directory.path, &info) == 0 else { return values?.volumeAvailableCapacityForImportantUsage }
-        return Int64(info.f_bavail) * Int64(info.f_frsize)
+        let physical = Int64(info.f_bavail) * Int64(info.f_frsize)
+        let reported = values?.volumeAvailableCapacityForImportantUsage ?? 0
+        return reported > 0 ? min(physical, reported) : physical
     }
 
     /// URL resource values cache metadata across copies of the same URL. Ask the
@@ -501,29 +500,27 @@ public final class LocalRecorder: @unchecked Sendable {
     }
 
     private func requestStop() -> Process? {
-        let (proc, shouldStop) = lifecycle.withLock {
+        let proc = lifecycle.withLock {
             lock.withLock {
-                let shouldStop = !isStopping
                 isStopping = true
                 isPaused = false
                 closeInputLocked()
-                return (process, shouldStop)
+                return process
             }
         }
 
-        if shouldStop, let proc, proc.isRunning {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4.0) {
-                if proc.isRunning {
-                    proc.terminate()
-                }
-            }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 6.0) {
-                if proc.isRunning {
-                    kill(proc.processIdentifier, SIGKILL)
-                }
-            }
-        }
         return proc
+    }
+
+    func finish() async {
+        _ = requestStop()
+        await withCheckedContinuation { done in
+            finalization.notify(queue: .global(qos: .utility)) { done.resume() }
+        }
+    }
+
+    func forceStop() {
+        if let proc = requestStop(), proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
     }
 
     /// Keep the app alive until the child exits and recording finalization has finished.

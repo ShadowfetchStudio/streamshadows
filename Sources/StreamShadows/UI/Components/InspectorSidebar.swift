@@ -529,6 +529,13 @@ struct InspectorSidebar: View {
                         }
                     }
 
+                    HStack {
+                        Button("Library") { viewModel.studioTool = .library }
+                        Button("Recording Tools…") { viewModel.studioTool = .recording }
+                    }
+                    if !viewModel.recordingCapacity.isEmpty {
+                        Text(viewModel.recordingCapacity).font(.caption.monospacedDigit())
+                    }
                     Picker("Format", selection: $viewModel.recordingFormat) {
                         ForEach(RecordingFormat.allCases) { fmt in
                             Text(fmt.title).tag(fmt)

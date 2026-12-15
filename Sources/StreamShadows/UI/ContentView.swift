@@ -45,6 +45,10 @@ struct ContentView: View {
             }
         }
         .background(StudioStyle.canvas)
+        .disabled(viewModel.shuttingDown)
+        .sheet(isPresented: Binding(get: { viewModel.studioTool != nil }, set: { if !$0 { viewModel.studioTool = nil } })) {
+            StudioTools(model: viewModel)
+        }
         .tint(StudioStyle.accent)
     }
 
@@ -63,6 +67,9 @@ struct ContentView: View {
             Text("StreamShadows")
                 .font(.system(size: 20, weight: .semibold))
                 .tracking(-0.4)
+            Button { viewModel.studioTool = .library } label: {
+                Image(systemName: "slider.horizontal.3").accessibilityLabel("Studio tools")
+            }.help("Studio tools and recording library")
             statusPill
             if viewModel.streamState.isLive {
                 Text(viewModel.elapsedTimeText)
@@ -140,6 +147,7 @@ struct ContentView: View {
         }
         .font(.caption.monospacedDigit())
         .accessibilityElement(children: .combine)
+        .help(viewModel.recordingCapacity)
     }
 
     private var recordButtonTitle: String {

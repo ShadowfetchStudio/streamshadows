@@ -19,11 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let vm = viewModel else { return .terminateNow }
 
-        if vm.isEncodingActive {
+        if vm.shuttingDown { return .terminateLater }
+        if vm.isEncodingActive || vm.schedule != nil || vm.recovering {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Stop Active Broadcast / Recording?"
-            alert.informativeText = "StreamShadows is currently streaming or recording. Quitting now will stop the broadcast and finalize your recording."
+            alert.informativeText = "Quitting stops active outputs, cancels schedules and waits for recordings to finish saving."
             alert.addButton(withTitle: "Stop & Quit")
             alert.addButton(withTitle: "Cancel")
 
@@ -33,8 +34,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        vm.shutdownSynchronously()
-        return .terminateNow
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 390, height: 150),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = "StreamShadows"
+        panel.contentView = NSHostingView(rootView: FinalizingView(model: vm))
+        if vm.recordingState.isActive || vm.recovering {
+            panel.center()
+            panel.makeKeyAndOrderFront(nil)
+        }
+        Task { @MainActor in
+            await vm.shutdown()
+            panel.orderOut(nil)
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
+private struct FinalizingView: View {
+    @ObservedObject var model: StreamViewModel
+    @State private var allowForce = false
+    @State private var confirm = false
+    var body: some View {
+        VStack(spacing: 12) {
+            ProgressView().controlSize(.small)
+            Text("Finalizing recording…").font(.headline)
+            Text("Keep the recording drive connected.").foregroundStyle(.secondary)
+            if allowForce && model.recordingState.isActive {
+                Button("Force Stop…", role: .destructive) { confirm = true }
+                    .confirmationDialog("Force stopping may leave an incomplete recording.", isPresented: $confirm) {
+                        Button("Force Stop", role: .destructive) { model.recorder.forceStop() }
+                    }
+            }
+        }.frame(width: 390, height: 150)
+        .task { try? await Task.sleep(for: .seconds(15)); allowForce = true }
     }
 }
 
@@ -56,6 +89,11 @@ struct StreamShadowsApp: App {
         .defaultSize(width: 1220, height: 780)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandMenu("Studio") {
+                ForEach(StudioTool.allCases) { tool in
+                    Button(tool.rawValue + "…") { viewModel.studioTool = tool }
+                }
+            }
             CommandMenu("Broadcast") {
                 Button(viewModel.recordingState.isActive ? "Stop Recording" : "Start Recording…") {
                     viewModel.toggleRecording()
