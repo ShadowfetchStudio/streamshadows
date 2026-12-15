@@ -210,7 +210,7 @@ final class StudioSnapshotTests: XCTestCase {
         model.streamState = .idle
         model.statusBanner = nil
         model.studioTool = .recording
-        try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 765, height: 555),
+        try await render(model, tab: .output, appearance: .dark, size: StudioTools.size,
                          to: output.appendingPathComponent("studio-recording.png"))
         model.schedule = nil
         model.replayActive = false
@@ -229,15 +229,15 @@ final class StudioSnapshotTests: XCTestCase {
         try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-portrait.png"))
         model.studioTool = .profiles
-        try await render(model, tab: .output, appearance: .light, size: CGSize(width: 765, height: 555),
+        try await render(model, tab: .output, appearance: .light, size: StudioTools.size,
                          to: output.appendingPathComponent("studio-profiles.png"))
         model.previewDisplay.value = try mountainLakeFrame()
         model.destinations = multipleDestinations
         model.qualityPreset = .p1080_60
         model.fillScreen = false
-        for tool in [StudioTool.preflight, .scenes, .performance, .shortcuts] {
+        for tool in [StudioTool.preflight, .performance, .shortcuts] {
             model.studioTool = tool
-            try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 765, height: 555),
+            try await render(model, tab: .sources, appearance: .dark, size: StudioTools.size,
                              to: output.appendingPathComponent("studio-\(tool.rawValue.lowercased()).png"))
         }
         model.studioTool = nil
@@ -254,6 +254,25 @@ final class StudioSnapshotTests: XCTestCase {
         model.destinations = StreamingPlatform.allCases.map { StreamDestinationConfig(platform: $0) }
         try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-setup.png"))
+
+        // Exercise the actual compositor on a synthetic title card, without device
+        // discovery, Keychain reads, a broadcast or a recording.
+        model.tryPracticeSlate()
+        model.layers.insert(StudioLayer(kind: .text, content: "GAME NIGHT", width: 0.21, x: 0.5, y: 0.31, textStyle: .blue), at: 0)
+        for _ in 0..<100 where model.layers.contains(where: { model.layerRenderer.imageSize(for: $0.id) == nil }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        model.startMediaPipeline()
+        for _ in 0..<100 where model.previewDisplay.value == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotNil(model.previewDisplay.value)
+        try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
+                         to: output.appendingPathComponent("studio-slate.png"))
+        model.studioTool = .scenes
+        try await render(model, tab: .sources, appearance: .dark, size: StudioTools.size,
+                         to: output.appendingPathComponent("studio-scenes.png"))
+        await model.shutdown()
     }
 
     @MainActor

@@ -13,6 +13,12 @@ struct StudioLayer: Codable, Identifiable, Equatable, Sendable {
     var y: Double = 0.92
     var opacity: Double = 1
     var visible = true
+    var textStyle: TitleStyle?
+
+    enum TitleStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+        case classic, title, paper, blue
+        var id: Self { self }
+    }
 
     var title: String {
         switch kind {
@@ -23,11 +29,27 @@ struct StudioLayer: Codable, Identifiable, Equatable, Sendable {
     }
 
     func rect(in canvas: CGRect, image: CGImage) -> CGRect {
-        let ratio = CGFloat(image.height) / CGFloat(image.width)
+        let top = previewRect(in: canvas, imageSize: CGSize(width: image.width, height: image.height))
+        return CGRect(x: top.minX, y: canvas.maxY - (top.maxY - canvas.minY), width: top.width, height: top.height)
+    }
+
+    /// One source of truth for top-left editor geometry and bottom-left compositor coordinates.
+    func previewRect(in canvas: CGRect, imageSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, !canvas.isEmpty else { return .zero }
+        let ratio = imageSize.height / imageSize.width
         let w = min(canvas.width * min(max(width, 0.01), 1), canvas.height / ratio)
         let h = w * ratio
-        return CGRect(x: (canvas.width - w) * min(1, max(0, x)),
-                      y: (canvas.height - h) * (1 - min(1, max(0, y))), width: w, height: h)
+        return CGRect(x: canvas.minX + (canvas.width - w) * min(1, max(0, x)),
+                      y: canvas.minY + (canvas.height - h) * min(1, max(0, y)), width: w, height: h)
+    }
+
+    mutating func move(from origin: CGPoint, by delta: CGSize, in canvas: CGSize, rendered: CGSize) {
+        func moved(_ initial: CGFloat, _ translation: CGFloat, _ range: CGFloat) -> Double {
+            guard range > 0.001 else { return initial }
+            return min(1, max(0, initial + translation / range))
+        }
+        x = moved(origin.x, delta.width, canvas.width - rendered.width)
+        y = moved(origin.y, delta.height, canvas.height - rendered.height)
     }
 
     func staticImage() -> CGImage? {
@@ -42,17 +64,27 @@ struct StudioLayer: Codable, Identifiable, Equatable, Sendable {
         case .text:
             guard !content.isEmpty else { return nil }
             let text = NSAttributedString(string: String(content.prefix(120)), attributes: [
-                .font: NSFont.systemFont(ofSize: 92, weight: .bold), .foregroundColor: NSColor.white
+                .font: NSFont.systemFont(ofSize: 92, weight: .bold),
+                .foregroundColor: textStyle == .paper ? NSColor.black : NSColor.white
             ])
             let line = CTLineCreateWithAttributedString(text)
             let w = Int(ceil(CTLineGetTypographicBounds(line, nil, nil, nil))) + 88
             guard let ctx = CGContext(data: nil, width: w, height: 158, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return nil }
-            ctx.setFillColor(red: 0.04, green: 0.06, blue: 0.1, alpha: 0.84)
-            ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: 158),
-                               cornerWidth: 24, cornerHeight: 24, transform: nil))
-            ctx.fillPath()
+            switch textStyle ?? .classic {
+            case .classic: ctx.setFillColor(red: 0.04, green: 0.06, blue: 0.1, alpha: 0.84)
+            case .blue: ctx.setFillColor(red: 0.02, green: 0.30, blue: 0.78, alpha: 0.97)
+            case .paper: ctx.setFillColor(gray: 1, alpha: 0.94)
+            case .title:
+                ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 12,
+                              color: CGColor(gray: 0, alpha: 0.75))
+            }
+            if textStyle != .title {
+                ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: 158),
+                                   cornerWidth: 24, cornerHeight: 24, transform: nil))
+                ctx.fillPath()
+            }
             ctx.textPosition = CGPoint(x: 44, y: 46)
             CTLineDraw(line, ctx)
             return ctx.makeImage()
@@ -77,15 +109,29 @@ final class LayerRenderer {
     var output: (([RenderLayer]) -> Void)?
     var onError: ((String) -> Void)?
 
+    func imageSize(for id: UUID) -> CGSize? {
+        images[id].map { CGSize(width: $0.width, height: $0.height) }
+    }
+
     func update(_ newLayers: [StudioLayer]) {
         let previous = layers
         layers = newLayers.filter(\.visible)
-        for old in previous where !layers.contains(where: { $0.id == old.id && $0.content == old.content }) {
+        var refresh = Set<UUID>()
+        for old in previous {
+            let replacement = layers.first(where: { $0.id == old.id })
+            if let replacement, replacement.content == old.content, replacement.kind == old.kind,
+               replacement.textStyle == old.textStyle { continue }
             browsers.removeValue(forKey: old.id)?.stop()
-            images[old.id] = nil
             imports.removeValue(forKey: old.id)?.cancel()
+            if replacement?.kind == .text, old.kind == .text {
+                // Keep the previous title visible until the new glyphs are ready.
+                refresh.insert(old.id)
+            } else {
+                images[old.id] = nil
+            }
         }
-        for layer in layers where images[layer.id] == nil && browsers[layer.id] == nil && imports[layer.id] == nil {
+        for layer in layers where (images[layer.id] == nil || refresh.contains(layer.id)) &&
+            browsers[layer.id] == nil && imports[layer.id] == nil {
             let id = layer.id
             if layer.kind == .browser {
                 guard let url = BrowserSource.address(store.load(account: id.uuidString)) else {

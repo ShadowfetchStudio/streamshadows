@@ -388,7 +388,7 @@ struct ContentView: View {
 
     private var sourceMenu: some View {
         Menu {
-            Picker("Mode", selection: $viewModel.sourceMode) {
+            Picker("Mode", selection: Binding(get: { viewModel.sourceMode }, set: viewModel.chooseMode)) {
                 ForEach(StreamSourceMode.allCases) { mode in Label(mode.title, systemImage: mode.symbolName).tag(mode) }
             }.pickerStyle(.inline)
             Divider()
@@ -542,7 +542,7 @@ private struct PreviewPicture: View {
 
 // Hardware-composited CALayer preview surface: avoids SwiftUI Image diffing & re-upload overhead
 // on every live frame while maintaining crisp aspect-fit scaling.
-private struct PreviewLayerView: NSViewRepresentable {
+struct PreviewLayerView: NSViewRepresentable {
     let image: CGImage
     let accessibilityLabel: String
 

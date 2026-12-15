@@ -24,36 +24,44 @@ struct StudioTools: View {
     @ObservedObject var model: StreamViewModel
     @Environment(\.dismiss) private var dismiss
 
+    static let size = CGSize(width: 846, height: 578)
+
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("STUDIO").font(.caption.bold()).foregroundStyle(.secondary).tracking(1.3)
-                    .padding(.horizontal, 10).padding(.bottom, 10)
-                ForEach(StudioTool.allCases) { tool in
-                    Button { model.studioTool = tool } label: {
-                        Label(tool.rawValue, systemImage: tool.icon)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(9)
-                            .background(model.studioTool == tool ? StudioStyle.accent.opacity(0.18) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 7))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(model.studioTool == tool ? .isSelected : [])
-                }
+            VStack(alignment: .leading, spacing: 18) {
+                section("Broadcast", tools: [.preflight, .performance])
+                section("Production", tools: [.scenes, .profiles, .recording, .library])
+                section("Settings", tools: [.shortcuts, .updates])
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).padding(.leading, 8)
+                HStack {
+                    Image(systemName: "circle.lefthalf.filled")
+                    Picker("Appearance", selection: $model.studioAppearance) {
+                        ForEach(StudioAppearance.allCases) { option in Text(option.title).tag(option) }
+                    }
+                    .labelsHidden().accessibilityLabel("Studio appearance")
+                }.padding(.horizontal, 8)
             }
-            .padding(14).frame(width: 172).background(StudioStyle.surface)
+            .padding(.horizontal, 12).padding(.vertical, 20)
+            .frame(width: 182).background(StudioStyle.surface)
             Divider()
-            VStack(alignment: .leading, spacing: 16) {
-                Text(model.studioTool?.rawValue ?? "Studio").font(.title2.bold())
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(model.studioTool?.rawValue ?? "Studio").font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.cancelAction).buttonStyle(.borderedProminent)
+                }
                 if let message = model.statusBanner {
                     HStack {
-                        Text(message).font(.callout).lineLimit(3).help(message)
+                        Image(systemName: "info.circle.fill").foregroundStyle(StudioStyle.accentInk)
+                        Text(message).font(.callout).lineLimit(2).help(message)
                         Spacer()
                         Button(action: model.dismissStatusBanner) { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).accessibilityLabel("Dismiss")
-                    }.foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .background(StudioStyle.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
                 }
                 switch model.studioTool {
                 case .preflight: PreflightView(model: model)
@@ -69,11 +77,35 @@ struct StudioTools: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(22)
+            .padding(20)
         }
-        .frame(width: 765, height: 555)
+        .frame(width: Self.size.width, height: Self.size.height)
         .background(StudioStyle.canvas)
         .tint(StudioStyle.accent)
+    }
+
+    private func section(_ heading: String, tools: [StudioTool]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(heading).font(.callout.weight(.semibold)).foregroundStyle(StudioStyle.secondaryInk)
+                .padding(.horizontal, 10).padding(.bottom, 3)
+            ForEach(tools) { tool in
+                let selected = model.studioTool == tool
+                Button { model.studioTool = tool } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: tool.icon).frame(width: 20)
+                            .foregroundStyle(selected ? Color.white : StudioStyle.accentInk)
+                        Text(tool.rawValue).font(.body.weight(selected ? .semibold : .regular))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .background(selected ? StudioStyle.startButton : .clear, in: RoundedRectangle(cornerRadius: 9))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
     }
 }
 

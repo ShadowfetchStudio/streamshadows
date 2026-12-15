@@ -95,6 +95,9 @@ public final class StreamViewModel: ObservableObject {
             removeUnusedWidgetAddresses(from: oldValue)
         }
     }
+    @Published var slateBackground: SlateBackground = .midnight {
+        didSet { updateCompositorConfig() }
+    }
     @Published var fillScreen = false { didSet { storePreference(fillScreen, forKey: "fillScreen"); updateCompositorConfig() } }
     @Published var performanceMode = false { didSet { storePreference(performanceMode, forKey: "performanceMode"); updateCompositorConfig() } }
     @Published public var scenes: [ScenePreset] = ScenePreset.defaults
@@ -272,6 +275,7 @@ public final class StreamViewModel: ObservableObject {
         if let id = defaults.string(forKey: "activeSceneID"), let scene = scenes.first(where: { $0.id == id }) {
             activeSceneID = id
             layers = scene.layers ?? []
+            slateBackground = scene.slateBackground ?? .midnight
         }
         if sourceMode == .slate { micAudioMuted = true; systemAudioMuted = true }
     }
@@ -1131,6 +1135,7 @@ public final class StreamViewModel: ObservableObject {
         cfg.mode = sourceMode
         cfg.performanceMode = performanceMode
         cfg.fillScreen = fillScreen
+        cfg.slateBackground = slateBackground
         cfg.pipPosition = pipPosition
         cfg.pipSize = pipSize
         cfg.pipShape = pipShape

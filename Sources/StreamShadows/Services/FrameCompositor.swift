@@ -17,6 +17,7 @@ public struct CompositorConfig: Sendable, Equatable {
     public var isPreviewPaused: Bool = false
     var performanceMode = false
     var fillScreen = false
+    var slateBackground: SlateBackground = .midnight
     fileprivate var previewScale: CGFloat { min(1, (performanceMode ? 640 : 960) / CGFloat(max(width, height))) }
 
     fileprivate var renderFPS: Int? { isStreaming ? max(1, fps) : (isPreviewPaused ? nil : performanceMode ? 12 : 24) }
@@ -403,7 +404,12 @@ public final class FrameCompositor: @unchecked Sendable {
             .cropped(to: canvasRect)
 
         switch cfg.mode {
-        case .slate: break
+        case .slate:
+            if let image = cfg.slateBackground.image {
+                composite = CIImage(cgImage: image).transformed(by: CGAffineTransform(
+                    scaleX: canvasRect.width / CGFloat(image.width), y: canvasRect.height / CGFloat(image.height)
+                )).cropped(to: canvasRect)
+            }
         case .screenOnly:
             if let screenImage {
                 composite = Self.fittedImage(screenImage, into: canvasRect, fill: cfg.fillScreen).composited(over: composite)
@@ -524,6 +530,9 @@ public final class FrameCompositor: @unchecked Sendable {
         context.scaleBy(x: CGFloat(width) / canvas.width, y: CGFloat(height) / canvas.height)
         context.setFillColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1)
         context.fill(canvas)
+        if config.mode == .slate, let image = config.slateBackground.image {
+            context.draw(image, in: canvas)
+        }
         if config.mode.usesScreen, let screen {
             drawBGRA(screen, contentRect: contentRect, in: canvas, fill: config.fillScreen, mirror: false, context: context)
         }

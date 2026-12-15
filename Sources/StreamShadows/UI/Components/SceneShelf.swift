@@ -61,23 +61,27 @@ struct SceneShelf: View {
         let active = model.activeSceneID == scene.id
         let edited = active && model.hasSceneEdits
         let key = index < 9 ? " (⌘\(index + 1))" : ""
-        return Button { model.applyScene(scene) } label: {
+        return Button {
+            if active && edited { model.studioTool = .scenes }
+            else { model.applyScene(scene) }
+        } label: {
             HStack(spacing: 6) {
                 Image(systemName: scene.symbolName)
                     .font(.system(size: 13, weight: .medium))
                 Text(scene.name).font(.callout.weight(active ? .semibold : .medium))
-                    .lineLimit(1).truncationMode(.tail)
+                    .lineLimit(1).minimumScaleFactor(0.94).truncationMode(.tail)
                 if active {
                     Image(systemName: edited ? "pencil" : "checkmark")
                         .font(.system(size: 11, weight: .bold))
                 }
             }
-            .padding(.horizontal, 9).frame(maxWidth: 156, minHeight: 32)
+            .padding(.horizontal, 8).frame(maxWidth: active ? 145 : 156, minHeight: 32)
             .foregroundStyle(active ? Color.white : Color.primary)
             .background(active ? StudioStyle.startButton : Color.primary.opacity(0.06), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .layoutPriority(active ? 1 : 0)
         .contextMenu {
             Button("Edit Scenes and Layers…") { model.studioTool = .scenes }
             Button("Save Current Layout to “\(scene.name)”") { model.saveCurrentLayoutToScene(scene.id) }
@@ -88,6 +92,6 @@ struct SceneShelf: View {
         }
         .accessibilityLabel("Scene \(scene.name)" + (edited ? ", unsaved changes" : ""))
         .accessibilityAddTraits(active ? .isSelected : [])
-        .help(edited ? "Restore saved layout for \(scene.name)\(key)" : "Switch to \(scene.name)\(key)")
+        .help(edited ? "Edit changes to \(scene.name)" : "Switch to \(scene.name)\(key)")
     }
 }

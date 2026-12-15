@@ -93,7 +93,7 @@ struct InspectorSidebar: View {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
                     ForEach(StreamSourceMode.allCases) { mode in
                         let selected = viewModel.sourceMode == mode
-                        Button { if !selected { viewModel.sourceMode = mode } } label: {
+                        Button { viewModel.chooseMode(mode) } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: mode.symbolName).frame(width: 18)
                                 Text(mode.title).lineLimit(1)

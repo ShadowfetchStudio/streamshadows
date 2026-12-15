@@ -355,6 +355,7 @@ public struct ScenePreset: Identifiable, Codable, Equatable, Sendable {
     public var micAudioMuted: Bool
     var layers: [StudioLayer]?
     var fillScreen: Bool?
+    var slateBackground: SlateBackground?
 
     public static let defaults: [ScenePreset] = [
         ScenePreset(id: "gameplay", name: "Gameplay", symbolName: "gamecontroller.fill", sourceMode: .screenOnly,
@@ -374,7 +375,8 @@ public struct ScenePreset: Identifiable, Codable, Equatable, Sendable {
         ScenePreset(id: id, name: name, symbolName: icon, sourceMode: .slate,
                     screenTargetMode: .display, pipPosition: .bottomRight, pipSize: .medium, pipShape: .rounded,
                     mirrorCamera: true, systemAudioMuted: true, micAudioMuted: true,
-                    layers: [StudioLayer(kind: .text, content: name, width: 0.64, x: 0.5, y: 0.5)])
+                    layers: [StudioLayer(kind: .text, content: name, width: 0.64, x: 0.5, y: 0.5, textStyle: .title)],
+                    slateBackground: id == "break" ? .dusk : .aurora)
     }
 }
 

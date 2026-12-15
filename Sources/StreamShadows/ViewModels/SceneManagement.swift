@@ -68,6 +68,7 @@ extension StreamViewModel {
     var hasSceneEdits: Bool {
         guard let saved = currentScene else { return !layers.isEmpty }
         return (saved.layers ?? []) != layers || (saved.fillScreen ?? false) != fillScreen
+            || (sourceMode == .slate && (saved.slateBackground ?? .midnight) != slateBackground)
             || saved.sourceMode != sourceMode || (sourceMode.usesScreen && saved.screenTargetMode != screenTargetMode)
             || saved.pipPosition != pipPosition || saved.pipSize != pipSize || saved.pipShape != pipShape
             || saved.mirrorCamera != mirrorCamera || saved.systemAudioMuted != systemAudioMuted
@@ -102,7 +103,8 @@ extension StreamViewModel {
                                sourceMode: source.sourceMode, screenTargetMode: source.screenTargetMode,
                                pipPosition: source.pipPosition, pipSize: source.pipSize, pipShape: source.pipShape,
                                mirrorCamera: source.mirrorCamera, systemAudioMuted: source.systemAudioMuted,
-                               micAudioMuted: source.micAudioMuted, layers: source.layers, fillScreen: source.fillScreen)
+                               micAudioMuted: source.micAudioMuted, layers: source.layers, fillScreen: source.fillScreen,
+                               slateBackground: source.slateBackground)
         scenes.insert(copy, at: index + 1)
         persistScenes()
         statusBanner = "Duplicated the saved layout as “\(name)”."
@@ -115,6 +117,15 @@ extension StreamViewModel {
         if activeSceneID == id { activeSceneID = nil }
         for i in profiles.indices where profiles[i].sceneID == id { profiles[i].sceneID = nil }
         persistScenes()
+    }
+
+    func chooseMode(_ mode: StreamSourceMode) {
+        guard mode != sourceMode else { return }
+        if mode == .slate, !isEncodingActive, currentScene == nil, layers.isEmpty {
+            tryPracticeSlate()
+        } else {
+            sourceMode = mode
+        }
     }
 
     /// First-run practice must not load private media, a previously saved browser widget
@@ -138,6 +149,7 @@ extension StreamViewModel {
         if scene.sourceMode == .slate { sourceMode = .slate }
         activeSceneID = scene.id
         layers = scene.layers ?? []
+        slateBackground = scene.slateBackground ?? .midnight
         fillScreen = scene.fillScreen ?? false
         if scene.sourceMode != .slate { sourceMode = scene.sourceMode }
         if scene.sourceMode.usesScreen && screenTargetMode != scene.screenTargetMode {
@@ -160,6 +172,7 @@ extension StreamViewModel {
     public func saveCurrentLayoutToScene(_ sceneID: String) {
         guard let idx = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
         scenes[idx].layers = layers
+        scenes[idx].slateBackground = slateBackground
         scenes[idx].fillScreen = fillScreen
         scenes[idx].sourceMode = sourceMode
         scenes[idx].screenTargetMode = screenTargetMode

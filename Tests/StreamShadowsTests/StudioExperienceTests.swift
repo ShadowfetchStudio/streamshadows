@@ -232,6 +232,96 @@ final class StudioExperienceTests: XCTestCase {
         XCTAssertFalse(model.isEncodingActive)
     }
 
+    func testDraggingLayerUsesActualArtworkBoundsAndStaysOnCanvas() throws {
+        var layer = StudioLayer(kind: .text, content: "Title", width: 0.32, x: 0.34, y: 0.65)
+        let image = try XCTUnwrap(layer.staticImage())
+        let artwork = CGSize(width: image.width, height: image.height)
+        for size in [CGSize(width: 640, height: 360), CGSize(width: 180, height: 320)] {
+            let canvas = CGRect(origin: CGPoint(x: 8, y: 11), size: size)
+            let before = layer.previewRect(in: canvas, imageSize: artwork)
+            let encoded = layer.rect(in: canvas, image: image)
+            XCTAssertEqual(encoded.minY - canvas.minY, canvas.maxY - before.maxY, accuracy: 0.001)
+            XCTAssertEqual(before.minX, encoded.minX, accuracy: 0.001)
+            let start = CGPoint(x: layer.x, y: layer.y)
+            layer.move(from: start, by: CGSize(width: 4, height: -8), in: size, rendered: before.size)
+            let after = layer.previewRect(in: canvas, imageSize: artwork)
+            XCTAssertEqual(after.minX - before.minX, 4, accuracy: 0.001)
+            XCTAssertEqual(after.minY - before.minY, -8, accuracy: 0.001)
+            layer.move(from: start, by: CGSize(width: 4000, height: -4000), in: size, rendered: before.size)
+            XCTAssertEqual(layer.x, 1)
+            XCTAssertEqual(layer.y, 0)
+            layer.move(from: start, by: CGSize(width: 4, height: -8), in: size, rendered: size)
+            XCTAssertEqual(layer.x, start.x)
+            XCTAssertEqual(layer.y, start.y)
+        }
+    }
+
+    @MainActor
+    func testTitleEditsRenderAtomicallyAndLegacyStyleSurvivesRelaunch() async throws {
+        let suite = "Studio-Title-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        let index = try XCTUnwrap(model.scenes.firstIndex { $0.id == "starting" })
+        model.scenes[index].slateBackground = nil
+        model.scenes[index].layers?[0].textStyle = nil
+        model.persistScenes()
+        model.applyScene(at: index)
+        XCTAssertEqual(model.slateBackground, .midnight)
+        let id = try XCTUnwrap(model.layers.first?.id)
+        for _ in 0..<100 where model.layerRenderer.imageSize(for: id) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let original = try XCTUnwrap(model.layerRenderer.imageSize(for: id))
+        model.layers[0].content = "An updated broadcast title"
+        XCTAssertEqual(model.layerRenderer.imageSize(for: id), original)
+        model.layers[0].textStyle = .blue
+        model.slateBackground = .ember
+        XCTAssertTrue(model.hasSceneEdits)
+        for _ in 0..<100 where model.layerRenderer.imageSize(for: id) == original {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(model.layerRenderer.imageSize(for: id)).width, original.width)
+        model.saveCurrentLayoutToScene("starting")
+        let reloaded = studio(defaults)
+        XCTAssertEqual(reloaded.layers.first?.textStyle, .blue)
+        XCTAssertEqual(reloaded.slateBackground, .ember)
+        XCTAssertFalse(reloaded.hasSceneEdits)
+        model.layers[0].visible = false
+        XCTAssertNil(model.layerRenderer.imageSize(for: id))
+    }
+
+    func testGradientSlatesReachBothCompositorsInBothOrientations() throws {
+        XCTAssertNil(SlateBackground.midnight.image)
+        for background in [SlateBackground.aurora, .dusk, .ember] {
+            XCTAssertNotNil(background.image)
+            for compositor in [FrameCompositor(metalDevice: nil), FrameCompositor()] {
+                for portrait in [false, true] {
+                    let frameReady = DispatchSemaphore(value: 0)
+                    var config = CompositorConfig()
+                    config.mode = .slate
+                    config.slateBackground = background
+                    config.width = portrait ? 180 : 320
+                    config.height = portrait ? 320 : 180
+                    config.isStreaming = true
+                    compositor.updateConfig(config)
+                    compositor.onEncodedVideoFrame = { buffer in
+                        defer { buffer.recycle() }
+                        guard buffer.byteCount == 180 * 320 * 4 else { return }
+                        let bytes = buffer.pointer.assumingMemoryBound(to: UInt8.self)
+                        let variation = (0..<3).reduce(0) { result, index in
+                            result + abs(Int(bytes[index]) - Int(bytes[buffer.byteCount - 4 + index]))
+                        }
+                        if variation > 40 { frameReady.signal() }
+                    }
+                    compositor.start()
+                    XCTAssertEqual(frameReady.wait(timeout: .now() + 2), .success, background.title)
+                    compositor.stop()
+                }
+            }
+        }
+    }
+
     func testLevelReadingsStayFiniteAtFullScaleAndSilenceIsExplicit() {
         XCTAssertEqual(MeterReading(amplitude: 1).label, "0 dB")
         XCTAssertEqual(MeterReading(amplitude: 0.5).label, "-6 dB")
