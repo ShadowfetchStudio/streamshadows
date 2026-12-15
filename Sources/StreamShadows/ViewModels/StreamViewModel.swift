@@ -73,6 +73,10 @@ public final class StreamViewModel: ObservableObject {
     @Published public var micMonitoringEnabled: Bool = false { didSet { pushAudioMixerSettings() } }
 
     // MARK: - Scene Presets
+    let layerRenderer = LayerRenderer()
+    @Published var layers: [StudioLayer] = [] { didSet { layerRenderer.update(layers) } }
+    @Published var fillScreen = false { didSet { storePreference(fillScreen, forKey: "fillScreen"); updateCompositorConfig() } }
+    @Published var performanceMode = false { didSet { storePreference(performanceMode, forKey: "performanceMode"); updateCompositorConfig() } }
     @Published public var scenes: [ScenePreset] = ScenePreset.defaults
     @Published public var activeSceneID: String?
     @Published public var masterMuted: Bool = false { didSet { pushAudioMixerSettings() } }
@@ -188,6 +192,9 @@ public final class StreamViewModel: ObservableObject {
         restoringPreferences = false
         refreshFFmpegDetection()
         wireCallbacks()
+        layerRenderer.output = { [weak compositor] in compositor?.setLayers($0) }
+        layerRenderer.onError = { [weak self] in self?.statusBanner = $0 }
+        if sourceMode == .slate { micAudioMuted = true; systemAudioMuted = true }
     }
 
     // MARK: - Computed Helpers
@@ -211,6 +218,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public var captureSetupIssue: String? {
+        if sourceMode == .slate { return nil }
         if sourceMode == .cameraOnly {
             guard hasCameraPermission else { return "Grant Camera access in Sources to use Camera Only." }
             guard let selectedCameraID else { return "Connect a camera and select it in Sources." }
@@ -344,6 +352,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     public var activeSourceSummary: String {
+        if sourceMode == .slate { return scenes.first(where: { $0.id == activeSceneID })?.name ?? "Slate" }
         if sourceMode == .cameraOnly {
             return cameras.first(where: { $0.id == selectedCameraID })?.name ?? "Camera"
         }
@@ -366,6 +375,7 @@ public final class StreamViewModel: ObservableObject {
 
     func shutdown() async {
         shuttingDown = true
+        layerRenderer.update([])
         cancelSchedule()
         userRequestedStreamStop = true
         countdownTask?.cancel()
@@ -752,6 +762,15 @@ public final class StreamViewModel: ObservableObject {
         updatingScreenCapture = false
     }
 
+    private var captureSize: (width: Int, height: Int) {
+        let display = displays.first { $0.id == selectedDisplayID }
+        let vertical = screenTargetMode == .display
+            ? (display?.width ?? 1) < (display?.height ?? 1)
+            : (selectedWindow?.width ?? 1) < (selectedWindow?.height ?? 1)
+        return vertical == qualityPreset.portrait ? (qualityPreset.width, qualityPreset.height)
+                                                   : (qualityPreset.height, qualityPreset.width)
+    }
+
     private func applyScreenSelection(forceRestart: Bool = false) async {
         if sourceMode.usesScreen {
             do {
@@ -766,8 +785,8 @@ public final class StreamViewModel: ObservableObject {
                     if forceRestart || captured.displayID != displayID { captured.hasScreenFrame = false }
                     try await captureManager.startScreenCapture(
                         displayID: displayID,
-                        width: qualityPreset.width,
-                        height: qualityPreset.height,
+                        width: captureSize.width,
+                        height: captureSize.height,
                         fps: qualityPreset.fps,
                         excludeSelf: excludeSelfFromCapture,
                         forceRestart: forceRestart
@@ -784,8 +803,8 @@ public final class StreamViewModel: ObservableObject {
                     if forceRestart || !window.identifies(captured.window) { captured.hasScreenFrame = false }
                     try await captureManager.startWindowCapture(
                         window: window,
-                        width: qualityPreset.width,
-                        height: qualityPreset.height,
+                        width: captureSize.width,
+                        height: captureSize.height,
                         fps: qualityPreset.fps,
                         forceRestart: forceRestart
                     )
@@ -1331,6 +1350,8 @@ public final class StreamViewModel: ObservableObject {
 
     public func applyScene(_ scene: ScenePreset) {
         activeSceneID = scene.id
+        layers = scene.layers ?? []
+        fillScreen = scene.fillScreen ?? false
         sourceMode = scene.sourceMode
         if scene.sourceMode.usesScreen && screenTargetMode != scene.screenTargetMode {
             screenTargetMode = scene.screenTargetMode
@@ -1351,6 +1372,8 @@ public final class StreamViewModel: ObservableObject {
 
     public func saveCurrentLayoutToScene(_ sceneID: String) {
         guard let idx = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
+        scenes[idx].layers = layers
+        scenes[idx].fillScreen = fillScreen
         scenes[idx].sourceMode = sourceMode
         scenes[idx].screenTargetMode = screenTargetMode
         scenes[idx].pipPosition = pipPosition
@@ -1360,7 +1383,7 @@ public final class StreamViewModel: ObservableObject {
         scenes[idx].systemAudioMuted = systemAudioMuted
         scenes[idx].micAudioMuted = micAudioMuted
         activeSceneID = sceneID
-        if let data = try? JSONEncoder().encode(scenes) { defaults.set(data, forKey: "scenePresets") }
+        persistScenes()
         statusBanner = "Saved current layout to “\(scenes[idx].name)”."
     }
 
@@ -1547,6 +1570,8 @@ public final class StreamViewModel: ObservableObject {
     private func updateCompositorConfig() {
         var cfg = CompositorConfig()
         cfg.mode = sourceMode
+        cfg.performanceMode = performanceMode
+        cfg.fillScreen = fillScreen
         cfg.pipPosition = pipPosition
         cfg.pipSize = pipSize
         cfg.pipShape = pipShape
@@ -1701,6 +1726,8 @@ public final class StreamViewModel: ObservableObject {
         loadBool("autoReconnectEnabled", into: &autoReconnectEnabled)
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
         if let warning = defaults.object(forKey: "lowStorageGB") as? Int { lowStorageGB = min(100, max(1, warning)) }
+        performanceMode = defaults.bool(forKey: "performanceMode")
+        fillScreen = defaults.bool(forKey: "fillScreen")
         separateAudio = defaults.bool(forKey: "separateAudio")
         highQualityRecording = defaults.bool(forKey: "highQualityRecording")
         loadRaw("recordingFormat", into: &recordingFormat)

@@ -2,12 +2,12 @@ import Foundation
 import CoreGraphics
 
 public enum StreamSourceMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case screenOnly = "screen_only", cameraOnly = "camera_only", screenWithCameraPiP = "screen_with_camera"
+    case screenOnly = "screen_only", cameraOnly = "camera_only", screenWithCameraPiP = "screen_with_camera", slate = "slate"
     public var id: String { rawValue }
-    public var title: String { switch self { case .screenOnly: "Screen Only"; case .cameraOnly: "Camera Only"; case .screenWithCameraPiP: "Screen + Cam" } }
-    public var symbolName: String { switch self { case .screenOnly: "display"; case .cameraOnly: "video"; case .screenWithCameraPiP: "pip.enter" } }
-    public var usesScreen: Bool { self != .cameraOnly }
-    public var usesCamera: Bool { self != .screenOnly }
+    public var title: String { switch self { case .slate: "Slate"; case .screenOnly: "Screen Only"; case .cameraOnly: "Camera Only"; case .screenWithCameraPiP: "Screen + Cam" } }
+    public var symbolName: String { switch self { case .slate: "rectangle.on.rectangle"; case .screenOnly: "display"; case .cameraOnly: "video"; case .screenWithCameraPiP: "pip.enter" } }
+    public var usesScreen: Bool { self != .cameraOnly && self != .slate }
+    public var usesCamera: Bool { self != .screenOnly && self != .slate }
 }
 
 public enum ScreenCaptureTargetMode: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -111,9 +111,13 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
 
 public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     case p720_30 = "720p30", p720_60 = "720p60", p1080_30 = "1080p30", p1080_60 = "1080p60", p1440_30 = "1440p30", p1440_60 = "1440p60"
+    case vertical720 = "720×1280", vertical1080 = "1080×1920", vertical1080_60 = "1080×1920 60"
     public var id: String { rawValue }
+    var portrait: Bool { height > width }
+    var resolution: String { portrait ? "\(width)×\(height)" : "\(height)p" }
     public var title: String {
         switch self {
+        case .vertical720, .vertical1080, .vertical1080_60: "\(resolution) • \(fps) fps • Vertical"
         case .p720_30: "720p • 30 fps (3,000 kbps)"
         case .p720_60: "720p • 60 fps (4,500 kbps)"
         case .p1080_30: "1080p • 30 fps (6,000 kbps)"
@@ -122,23 +126,23 @@ public enum VideoQualityPreset: String, CaseIterable, Identifiable, Codable, Sen
         case .p1440_60: "1440p • 60 fps (12,000 kbps)"
         }
     }
-    public var width: Int { switch self { case .p720_30, .p720_60: 1280; case .p1080_30, .p1080_60: 1920; case .p1440_30, .p1440_60: 2560 } }
-    public var height: Int { switch self { case .p720_30, .p720_60: 720; case .p1080_30, .p1080_60: 1080; case .p1440_30, .p1440_60: 1440 } }
-    public var fps: Int { switch self { case .p720_30, .p1080_30, .p1440_30: 30; case .p720_60, .p1080_60, .p1440_60: 60 } }
+    public var width: Int { switch self { case .p720_30, .p720_60: 1280; case .p1080_30, .p1080_60: 1920; case .p1440_30, .p1440_60: 2560; case .vertical720: 720; case .vertical1080, .vertical1080_60: 1080 } }
+    public var height: Int { switch self { case .p720_30, .p720_60: 720; case .p1080_30, .p1080_60: 1080; case .p1440_30, .p1440_60: 1440; case .vertical720: 1280; case .vertical1080, .vertical1080_60: 1920 } }
+    public var fps: Int { switch self { case .p720_30, .p1080_30, .p1440_30, .vertical720, .vertical1080: 30; case .vertical1080_60, .p720_60, .p1080_60, .p1440_60: 60 } }
     public var videoBitrateKbps: Int {
-        switch self { case .p720_30: 3000; case .p720_60: 4500; case .p1080_30, .p1080_60: 6000; case .p1440_30: 8000; case .p1440_60: 12000 }
+        switch self { case .p720_30, .vertical720: 3000; case .p720_60: 4500; case .p1080_30, .p1080_60, .vertical1080, .vertical1080_60: 6000; case .p1440_30: 8000; case .p1440_60: 12000 }
     }
-    public var audioBitrateKbps: Int { self == .p720_30 ? 128 : 160 }
+    public var audioBitrateKbps: Int { self == .p720_30 || self == .vertical720 ? 128 : 160 }
 
     public func recordingVideoBitrateKbps(highQuality: Bool) -> Int {
         if highQuality {
             switch self {
-            case .p720_30: return 12_000; case .p720_60: return 20_000
-            case .p1080_30: return 24_000; case .p1080_60: return 40_000
+            case .p720_30, .vertical720: return 12_000; case .p720_60: return 20_000
+            case .p1080_30, .vertical1080: return 24_000; case .p1080_60, .vertical1080_60: return 40_000
             case .p1440_30: return 36_000; case .p1440_60: return 60_000
             }
         }
-        return max(videoBitrateKbps, width >= 2560 ? 14_000 : (width >= 1920 ? 8_000 : 5_000))
+        return max(videoBitrateKbps, width >= 2560 ? 14_000 : (max(width, height) >= 1920 ? 8_000 : 5_000))
     }
 
     public func recordingEstimateLabel(encoder: VideoEncoderPreference, highQuality: Bool) -> String {
@@ -349,6 +353,8 @@ public struct ScenePreset: Identifiable, Codable, Equatable, Sendable {
     public var mirrorCamera: Bool
     public var systemAudioMuted: Bool
     public var micAudioMuted: Bool
+    var layers: [StudioLayer]?
+    var fillScreen: Bool?
 
     public static let defaults: [ScenePreset] = [
         ScenePreset(id: "gameplay", name: "Gameplay", symbolName: "gamecontroller.fill", sourceMode: .screenOnly,
@@ -359,8 +365,17 @@ public struct ScenePreset: Identifiable, Codable, Equatable, Sendable {
                     mirrorCamera: true, systemAudioMuted: false, micAudioMuted: false),
         ScenePreset(id: "chatting", name: "Just Chatting", symbolName: "video.fill", sourceMode: .cameraOnly,
                     screenTargetMode: .display, pipPosition: .bottomRight, pipSize: .medium, pipShape: .rounded,
-                    mirrorCamera: true, systemAudioMuted: false, micAudioMuted: false)
+                    mirrorCamera: true, systemAudioMuted: false, micAudioMuted: false),
+        slate(id: "starting", name: "Starting Soon", icon: "clock"),
+        slate(id: "break", name: "Be Right Back", icon: "cup.and.saucer.fill")
     ]
+
+    static func slate(id: String, name: String, icon: String) -> Self {
+        ScenePreset(id: id, name: name, symbolName: icon, sourceMode: .slate,
+                    screenTargetMode: .display, pipPosition: .bottomRight, pipSize: .medium, pipShape: .rounded,
+                    mirrorCamera: true, systemAudioMuted: true, micAudioMuted: true,
+                    layers: [StudioLayer(kind: .text, content: name, width: 0.64, x: 0.5, y: 0.5)])
+    }
 }
 
 public enum StreamState: Equatable, Sendable {

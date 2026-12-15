@@ -222,7 +222,7 @@ struct ContentView: View {
                 Spacer(minLength: 4)
                 HStack(spacing: 12) {
                     Button { openInspector(.output) } label: {
-                        Text(verbatim: "\(viewModel.qualityPreset.height)p · \(viewModel.qualityPreset.fps) fps")
+                        Text(verbatim: "\(viewModel.qualityPreset.resolution) · \(viewModel.qualityPreset.fps) fps")
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open output preset settings")
@@ -310,51 +310,56 @@ struct ContentView: View {
 
     private var sceneStrip: some View {
         HStack(spacing: 6) {
-            Label("Scenes", systemImage: "square.stack.3d.up")
+            Button { viewModel.studioTool = .scenes } label: {
+                Label("Scenes", systemImage: "square.stack.3d.up")
+            }.buttonStyle(.plain).help("Manage scenes and overlays")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
 
-            ForEach(Array(viewModel.scenes.enumerated()), id: \.element.id) { index, scene in
-                let isActive = viewModel.activeSceneID == scene.id
-                Button {
-                    viewModel.applyScene(scene)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: scene.symbolName)
-                            .font(.caption2)
-                        Text(scene.name)
-                            .font(.caption.weight(isActive ? .semibold : .medium))
-                            .lineLimit(1)
-                        if isActive {
-                            Image(systemName: "checkmark").font(.caption2.bold())
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(viewModel.scenes.enumerated()), id: \.element.id) { index, scene in
+                        let isActive = viewModel.activeSceneID == scene.id
+                        Button {
+                            viewModel.applyScene(scene)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: scene.symbolName)
+                                    .font(.caption2)
+                                Text(scene.name)
+                                    .font(.caption.weight(isActive ? .semibold : .medium))
+                                    .lineLimit(1)
+                                if isActive {
+                                    Image(systemName: "checkmark").font(.caption2.bold())
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                isActive ? StudioStyle.accent.opacity(0.16) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 6)
+                            )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(isActive ? StudioStyle.accent.opacity(0.7) : .clear, lineWidth: 1)
+                                    .allowsHitTesting(false)
+                            }
+                            .foregroundStyle(isActive ? StudioStyle.accentInk : .primary)
                         }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Save Current Layout to “\(scene.name)”") {
+                                viewModel.saveCurrentLayoutToScene(scene.id)
+                            }
+                        }
+                        .accessibilityLabel("Scene \(scene.name)")
+                        .accessibilityAddTraits(isActive ? .isSelected : [])
+                        .help("Switch to \(scene.name) (⌘\(index + 1)) · Right-click to save current layout")
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        isActive ? StudioStyle.accent.opacity(0.16) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6)
-                    )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(isActive ? StudioStyle.accent.opacity(0.7) : .clear, lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-                    .foregroundStyle(isActive ? StudioStyle.accentInk : .primary)
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button("Save Current Layout to “\(scene.name)”") {
-                        viewModel.saveCurrentLayoutToScene(scene.id)
-                    }
-                }
-                .accessibilityLabel("Scene \(scene.name)")
-                .accessibilityAddTraits(isActive ? .isSelected : [])
-                .help("Switch to \(scene.name) (⌘\(index + 1)) · Right-click to save current layout")
-            }
 
-            Spacer(minLength: 4)
+                }
+            }
 
             if let activeID = viewModel.activeSceneID,
                let activeScene = viewModel.scenes.first(where: { $0.id == activeID }) {
@@ -435,6 +440,9 @@ struct ContentView: View {
                 .disabled(viewModel.refreshingScreenSources)
                 .accessibilityLabel("Refresh capture sources")
                 .help("Refresh displays and windows (⌘⇧U)")
+            } else if viewModel.sourceMode == .slate {
+                Spacer()
+                Button("Edit Layers…") { viewModel.studioTool = .scenes }
             } else {
                 Divider().frame(height: 14)
                 if !viewModel.cameras.isEmpty {

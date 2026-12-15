@@ -18,7 +18,7 @@ struct BroadcastStrip: View {
                 routeButton("Capture", value: viewModel.captureSetupIssue == nil ? viewModel.activeSourceSummary : "Check source",
                             tab: .sources, icon: viewModel.sourceMode.symbolName)
                 separator
-                routeButton("Live output", value: "\(profile.height)p · \(profile.fps) fps", tab: .output, icon: "rectangle.stack")
+                routeButton("Live output", value: "\(viewModel.qualityPreset.resolution) · \(profile.fps) fps", tab: .output, icon: "rectangle.stack")
                 separator
                 routeButton("Latency mode", value: viewModel.latencyMode.shortLabel, tab: .output, icon: "timer")
             }

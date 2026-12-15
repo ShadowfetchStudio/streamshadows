@@ -39,6 +39,49 @@ final class Studio3Tests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testBrowserLayersOnlyLoadHTTPSAndNeverEncodeTheAddress() throws {
+        XCTAssertNil(BrowserSource.address("javascript:alert(1)"))
+        XCTAssertNil(BrowserSource.address("file:///private/file"))
+        XCTAssertNil(BrowserSource.address("https://user:password@example.invalid"))
+        XCTAssertNotNil(BrowserSource.address("https://example.invalid/alerts?token=demo"))
+        let scene = ScenePreset.slate(id: "test", name: "Intermission", icon: "clock")
+        XCTAssertTrue(scene.micAudioMuted && scene.systemAudioMuted)
+        XCTAssertFalse(scene.sourceMode.usesScreen || scene.sourceMode.usesCamera)
+        XCTAssertEqual(try JSONDecoder().decode(ScenePreset.self, from: JSONEncoder().encode(scene)), scene)
+        let old = try JSONEncoder().encode(ScenePreset.defaults[0])
+        XCTAssertNil(try JSONDecoder().decode(ScenePreset.self, from: old).layers)
+        XCTAssertTrue(VideoQualityPreset.vertical1080.portrait)
+        XCTAssertEqual(VideoQualityPreset.vertical1080.width * 16, VideoQualityPreset.vertical1080.height * 9)
+        XCTAssertFalse(PublishingProfile(preset: .vertical720, platforms: [.instagram],
+                                         latencyMode: .balanced).warnings.contains { $0.message.contains("letterboxed") })
+    }
+
+    func testSlateLayerIsRenderedIntoVerticalOutput() throws {
+        for compositor in [FrameCompositor(metalDevice: nil), FrameCompositor()] {
+            let layer = StudioLayer(kind: .text, content: "LIVE", width: 0.9, x: 0.5, y: 0.5)
+            let rendered = RenderLayer(settings: layer, image: try XCTUnwrap(layer.staticImage()))
+            let seen = DispatchSemaphore(value: 0)
+            var cfg = CompositorConfig()
+            cfg.mode = .slate
+            cfg.width = 180
+            cfg.height = 320
+            cfg.isStreaming = true
+            cfg.performanceMode = true
+            compositor.setLayers([rendered])
+            compositor.updateConfig(cfg)
+            compositor.onEncodedVideoFrame = { frame in
+                defer { frame.recycle() }
+                guard frame.byteCount == 180 * 320 * 4 else { return }
+                let bytes = frame.pointer.assumingMemoryBound(to: UInt8.self)
+                if stride(from: 0, to: frame.byteCount, by: 4).contains(where: { bytes[$0] > 225 }) { seen.signal() }
+            }
+            compositor.start()
+            XCTAssertEqual(seen.wait(timeout: .now() + 2), .success)
+            compositor.stop()
+        }
+    }
+
     func testStorageReservesRoomForFinalization() {
         let gb: Int64 = 1_000_000_000
         func estimate(_ free: Int64) -> StorageEstimate {

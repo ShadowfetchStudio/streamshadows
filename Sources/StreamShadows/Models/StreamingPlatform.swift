@@ -276,7 +276,7 @@ public struct PublishingProfile: Equatable, Sendable {
 
         for platform in unique {
             let limits = platform.limits
-            if let cap = limits.fpsCap(height: preset.height), cap < fps { fps = cap }
+            if let cap = limits.fpsCap(height: min(preset.width, preset.height)), cap < fps { fps = cap }
             if let cap = limits.maxVideoKbps, cap < video { video = cap }
             if let cap = limits.maxAudioKbps, cap < audio { audio = cap }
             if let cap = limits.maxKeyframeSeconds, cap < keyframe { keyframe = cap }
@@ -287,7 +287,7 @@ public struct PublishingProfile: Equatable, Sendable {
 
         for platform in unique {
             let limits = platform.limits
-            if let cap = limits.fpsCap(height: preset.height), cap < preset.fps {
+            if let cap = limits.fpsCap(height: min(preset.width, preset.height)), cap < preset.fps {
                 let effective = fps < cap
                     ? "\(platform.displayName) accepts up to \(cap) fps at this resolution (stream capped at \(fps) fps). Local recording keeps \(preset.fps) fps."
                     : "\(platform.displayName) accepts up to \(cap) fps at this resolution, so every destination receives \(fps) fps. Local recording keeps \(preset.fps) fps."
@@ -299,11 +299,11 @@ public struct PublishingProfile: Equatable, Sendable {
                     : "\(platform.displayName) accepts up to \(cap.formatted()) kbps video, so every destination receives \(video.formatted()) kbps."
                 adjustments.append(Note(platform: platform, message: effective))
             }
-            if let maxHeight = limits.maxHeight, preset.height > maxHeight {
+            if let maxHeight = limits.maxHeight, min(preset.width, preset.height) > maxHeight {
                 warnings.append(Note(platform: platform, message:
                     "\(platform.displayName) accepts up to \(maxHeight)p. Choose a \(maxHeight)p preset in Output, or the service may reject or downscale the stream."))
             }
-            if limits.prefersPortrait {
+            if limits.prefersPortrait && !preset.portrait {
                 warnings.append(Note(platform: platform, message:
                     "\(platform.displayName) shows live video vertically. Landscape output is letterboxed on phones."))
             }

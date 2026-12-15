@@ -496,6 +496,13 @@ struct InspectorSidebar: View {
                         .labelsHidden()
                     }
 
+                    if viewModel.sourceMode.usesScreen {
+                        Toggle("Crop screen to fill canvas", isOn: $viewModel.fillScreen)
+                            .help("Center-crops the screen to the output aspect ratio.")
+                    }
+                    Toggle("Performance mode", isOn: $viewModel.performanceMode)
+                        .help("Limits preview to 12 fps and 640 pixels on the long edge. Output quality is unchanged.")
+
                     if viewModel.streamState.isActive {
                         LabeledContent("Stream latency", value: viewModel.latencyMode.shortLabel)
                     } else {

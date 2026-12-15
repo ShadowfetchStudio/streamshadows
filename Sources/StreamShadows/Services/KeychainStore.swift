@@ -25,11 +25,14 @@ public final class KeychainStore: StreamKeyStorage {
 
     @discardableResult
     public func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus {
-        let account = "stream_key_\(platform.rawValue)"
+        save(key, account: "stream_key_\(platform.rawValue)")
+    }
+
+    func save(_ key: String, account: String) -> OSStatus {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if trimmed.isEmpty {
-            return deleteStreamKey(for: platform)
+            return delete(account: account)
         }
 
         let data = Data(trimmed.utf8)
@@ -55,7 +58,10 @@ public final class KeychainStore: StreamKeyStorage {
     }
 
     public func loadStreamKey(for platform: StreamingPlatform) -> String {
-        let account = "stream_key_\(platform.rawValue)"
+        load(account: "stream_key_\(platform.rawValue)")
+    }
+
+    func load(account: String) -> String {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -106,7 +112,10 @@ public final class KeychainStore: StreamKeyStorage {
 
     @discardableResult
     public func deleteStreamKey(for platform: StreamingPlatform) -> OSStatus {
-        let account = "stream_key_\(platform.rawValue)"
+        delete(account: "stream_key_\(platform.rawValue)")
+    }
+
+    func delete(account: String) -> OSStatus {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

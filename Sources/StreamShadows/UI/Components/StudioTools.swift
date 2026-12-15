@@ -2,10 +2,12 @@ import SwiftUI
 import QuickLook
 
 enum StudioTool: String, CaseIterable, Identifiable {
+    case scenes = "Scenes"
     case library = "Library", recording = "Recording"
     var id: Self { self }
     var icon: String {
         switch self {
+        case .scenes: "square.stack.3d.up"
         case .library: "film.stack"
         case .recording: "record.circle"
         }
@@ -48,6 +50,7 @@ struct StudioTools: View {
                     }.foregroundStyle(.secondary)
                 }
                 switch model.studioTool {
+                case .scenes: SceneEditor(model: model)
                 case .library: LibraryView(model: model)
                 case .recording: RecordingToolsView(model: model)
                 case nil: EmptyView()

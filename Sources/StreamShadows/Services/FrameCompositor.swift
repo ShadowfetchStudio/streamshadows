@@ -15,8 +15,11 @@ public struct CompositorConfig: Sendable, Equatable {
     public var fps: Int = 30
     public var isStreaming: Bool = false
     public var isPreviewPaused: Bool = false
+    var performanceMode = false
+    var fillScreen = false
+    fileprivate var previewScale: CGFloat { min(1, (performanceMode ? 640 : 960) / CGFloat(max(width, height))) }
 
-    fileprivate var renderFPS: Int? { isStreaming ? max(1, fps) : (isPreviewPaused ? nil : 24) }
+    fileprivate var renderFPS: Int? { isStreaming ? max(1, fps) : (isPreviewPaused ? nil : performanceMode ? 12 : 24) }
 
     public init() {}
 }
@@ -130,6 +133,7 @@ public final class FrameCompositor: @unchecked Sendable {
     private let renderQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.compositor", qos: .userInteractive)
     // Capture inputs update the revision under lock. Rendered revisions and cache live on renderQueue.
     private var sceneRevision: UInt64 = 0
+    private var layers: [RenderLayer] = []
     private var previewRevision: UInt64?
     private var encodedRevision: UInt64?
     private var cachedEncodedFrame: PooledFrameBuffer?
@@ -152,6 +156,13 @@ public final class FrameCompositor: @unchecked Sendable {
     init(metalDevice: MTLDevice?) {
         ciContext = metalDevice.map {
             CIContext(mtlDevice: $0, options: [.cacheIntermediates: false])
+        }
+    }
+
+    func setLayers(_ layers: [RenderLayer]) {
+        lock.withLock {
+            self.layers = layers
+            sceneRevision &+= 1
         }
     }
 
@@ -298,6 +309,7 @@ public final class FrameCompositor: @unchecked Sendable {
         lock.lock()
         let cfg = config
         let revision = sceneRevision
+        let layers = self.layers
         let screenBuf = latestScreenBuffer
         let contentRect = screenContentRect
         let cameraBuf = latestCameraBuffer
@@ -327,7 +339,7 @@ public final class FrameCompositor: @unchecked Sendable {
 
         // Capture callbacks and timer ticks can both wake this queue. Limit thumbnail
         // work by elapsed time even when fresh frames consistently arrive between ticks.
-        let previewSlot = nowNs / 33_333_333
+        let previewSlot = nowNs / (cfg.performanceMode ? 83_333_333 : 33_333_333)
         let needsPreview = !cfg.isPreviewPaused && previewRevision != revision && onPreviewFrame != nil
             && (!cfg.isStreaming || lastPreviewSlot != previewSlot)
         if needsPreview { lastPreviewSlot = previewSlot }
@@ -345,7 +357,7 @@ public final class FrameCompositor: @unchecked Sendable {
         guard needsPreview || (shouldEmitStreamFrame && onEncodedVideoFrame != nil) else { return }
 
         let previewOnly = !shouldEmitStreamFrame && needsPreview
-        let previewScale = min(1.0, 960.0 / CGFloat(cfg.width))
+        let previewScale = cfg.previewScale
         let canvasWidth = previewOnly ? Int((CGFloat(cfg.width) * previewScale).rounded()) : cfg.width
         let canvasHeight = previewOnly ? Int((CGFloat(cfg.height) * previewScale).rounded()) : cfg.height
         let canvasRect = CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight)
@@ -354,7 +366,7 @@ public final class FrameCompositor: @unchecked Sendable {
         // copy straight from the ScreenCaptureKit surface to avoid Metal GPU contention during gameplay.
         if shouldEmitStreamFrame,
            let onEncodedVideoFrame,
-           cfg.mode == .screenOnly,
+           cfg.mode == .screenOnly, layers.isEmpty,
            contentRect == nil,
            let screenBuf,
            let directBuffer = copyDirectBGRA(screenBuf, width: canvasWidth, height: canvasHeight) {
@@ -366,7 +378,7 @@ public final class FrameCompositor: @unchecked Sendable {
         }
 
         guard let ciContext else {
-            renderWithQuartz(config: cfg, screen: screenBuf, contentRect: contentRect, camera: cameraBuf,
+            renderWithQuartz(config: cfg, layers: layers, screen: screenBuf, contentRect: contentRect, camera: cameraBuf,
                              revision: revision, encode: shouldEmitStreamFrame, preview: needsPreview)
             return
         }
@@ -379,9 +391,10 @@ public final class FrameCompositor: @unchecked Sendable {
             .cropped(to: canvasRect)
 
         switch cfg.mode {
+        case .slate: break
         case .screenOnly:
             if let screenImage {
-                composite = Self.fittedImage(screenImage, into: canvasRect, fill: false).composited(over: composite)
+                composite = Self.fittedImage(screenImage, into: canvasRect, fill: cfg.fillScreen).composited(over: composite)
             }
 
         case .cameraOnly:
@@ -393,7 +406,7 @@ public final class FrameCompositor: @unchecked Sendable {
 
         case .screenWithCameraPiP:
             if let screenImage {
-                composite = Self.fittedImage(screenImage, into: canvasRect, fill: false).composited(over: composite)
+                composite = Self.fittedImage(screenImage, into: canvasRect, fill: cfg.fillScreen).composited(over: composite)
             }
             if let cameraBuf {
                 var camImg = CIImage(cvPixelBuffer: cameraBuf)
@@ -412,6 +425,16 @@ public final class FrameCompositor: @unchecked Sendable {
             }
         }
 
+        for layer in layers {
+            let rect = layer.settings.rect(in: canvasRect, image: layer.image)
+            var image = Self.fittedImage(CIImage(cgImage: layer.image), into: rect, fill: false)
+            if layer.settings.opacity < 1 {
+                image = image.applyingFilter("CIColorMatrix", parameters: [
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: layer.settings.opacity)
+                ])
+            }
+            composite = image.composited(over: composite)
+        }
         let finalImage = composite.cropped(to: canvasRect)
 
         // Emit pooled BGRA bytes to FFmpeg when streaming (zero per-frame heap allocation)
@@ -476,9 +499,9 @@ public final class FrameCompositor: @unchecked Sendable {
 
     // Core Image can return no image and leave the destination untouched when Metal is unavailable.
     // Quartz supports the same BGRA capture surfaces without requiring a graphics session.
-    private func renderWithQuartz(config: CompositorConfig, screen: CVPixelBuffer?, contentRect: CGRect?,
+    private func renderWithQuartz(config: CompositorConfig, layers: [RenderLayer], screen: CVPixelBuffer?, contentRect: CGRect?,
                                   camera: CVPixelBuffer?, revision: UInt64, encode: Bool, preview: Bool) {
-        let previewScale = min(1, 960 / CGFloat(config.width))
+        let previewScale = config.previewScale
         let scale = encode ? 1 : previewScale
         let width = Int((CGFloat(config.width) * scale).rounded())
         let height = Int((CGFloat(config.height) * scale).rounded())
@@ -490,9 +513,10 @@ public final class FrameCompositor: @unchecked Sendable {
         context.setFillColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1)
         context.fill(canvas)
         if config.mode.usesScreen, let screen {
-            drawBGRA(screen, contentRect: contentRect, in: canvas, fill: false, mirror: false, context: context)
+            drawBGRA(screen, contentRect: contentRect, in: canvas, fill: config.fillScreen, mirror: false, context: context)
         }
         if config.mode.usesCamera, let camera {
+            context.saveGState()
             var target = canvas
             if config.mode == .screenWithCameraPiP {
                 target = Self.pipFrame(canvasWidth: canvas.width, canvasHeight: canvas.height,
@@ -512,6 +536,11 @@ public final class FrameCompositor: @unchecked Sendable {
                 context.clip()
             }
             drawBGRA(camera, contentRect: nil, in: target, fill: true, mirror: config.mirrorCamera, context: context)
+            context.restoreGState()
+        }
+        for layer in layers {
+            context.setAlpha(layer.settings.opacity)
+            context.draw(layer.image, in: layer.settings.rect(in: canvas, image: layer.image))
         }
         if encode, let onEncodedVideoFrame, let data = context.data {
             let buffer = bufferPool.acquire(byteCount: context.bytesPerRow * height)
