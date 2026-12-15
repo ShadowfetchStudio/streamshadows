@@ -29,25 +29,51 @@ struct LibraryFilter: Equatable, Sendable {
     var order: Order = .newest
 
     func matches(_ items: [RecordingItem]) -> [RecordingItem] {
-        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return items.filter { item in
-            guard search.isEmpty || item.title.localizedStandardContains(search) else { return false }
-            return switch kind {
-            case .all: true
-            case .takes: !item.partial && !item.isReplay
-            case .replays: item.isReplay
-            case .interrupted: item.partial
-            }
-        }.sorted { lhs, rhs in
-            // Keep interrupted files grouped at the top. Use stable tie breaks
-            // for items of equal size or with identical Finder timestamps.
+        LibraryIndex(items, order: order).matches(self)
+    }
+}
+
+/// Build once per scan or sort change. Keystrokes only narrow the sorted rows.
+struct LibraryIndex: Sendable {
+    private struct Row: Sendable {
+        let item: RecordingItem
+        let name: String
+        let search: String
+
+        init(_ item: RecordingItem) {
+            self.item = item
+            name = item.url.lastPathComponent
+            search = item.partial ? item.title + " " + name : name
+        }
+    }
+
+    private let rows: [Row]
+    var count: Int { rows.count }
+
+    init(_ items: [RecordingItem], order: LibraryFilter.Order) {
+        rows = items.map(Row.init).sorted { left, right in
+            let lhs = left.item, rhs = right.item
             if lhs.partial != rhs.partial { return lhs.partial }
             switch order {
             case .oldest where lhs.date != rhs.date: return lhs.date < rhs.date
             case .newest where lhs.date != rhs.date: return lhs.date > rhs.date
             case .largest where lhs.size != rhs.size: return lhs.size > rhs.size
-            default: return lhs.url.lastPathComponent.localizedStandardCompare(rhs.url.lastPathComponent) == .orderedAscending
+            default: return left.name.localizedStandardCompare(right.name) == .orderedAscending
             }
+        }
+    }
+
+    func matches(_ filter: LibraryFilter) -> [RecordingItem] {
+        let terms = filter.query.split(whereSeparator: \.isWhitespace).map(String.init)
+        return rows.compactMap { row in
+            let item = row.item
+            switch filter.kind {
+            case .takes where item.partial || item.isReplay: return nil
+            case .replays where !item.isReplay: return nil
+            case .interrupted where !item.partial: return nil
+            default: break
+            }
+            return terms.allSatisfy { row.search.localizedStandardContains($0) } ? item : nil
         }
     }
 }
@@ -61,14 +87,18 @@ struct LibraryResults: Sendable {
     let countLabel: String
 
     init(items: [RecordingItem] = [], filter: LibraryFilter = .init()) {
-        visible = filter.matches(items)
+        self.init(index: LibraryIndex(items, order: filter.order), filter: filter)
+    }
+
+    init(index: LibraryIndex, filter: LibraryFilter) {
+        visible = index.matches(filter)
         previewURLs = visible.compactMap { $0.partial ? nil : $0.url }
         totalBytes = visible.reduce(0) { sum, item in
             let (value, overflow) = sum.addingReportingOverflow(item.size)
             return overflow ? .max : value
         }
-        let total = items.count == 1 ? "1 file" : "\(items.count) files"
-        countLabel = visible.count == items.count ? total : "\(visible.count) of \(total)"
+        let total = index.count == 1 ? "1 file" : "\(index.count) files"
+        countLabel = visible.count == index.count ? total : "\(visible.count) of \(total)"
     }
 
     func item(_ url: URL?) -> RecordingItem? {
@@ -187,10 +217,10 @@ enum MediaCommand {
         process.standardError = FileHandle.nullDevice
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
+        defer { cancel?.register(nil) }
         guard cancel?.register(process) != false else { throw CancellationError() }
         try process.run()
-        defer { cancel?.register(nil) }
-        if cancel?.isCancelled == true { process.terminate() }
+        if cancel?.isCancelled == true { cancel?.forceStop() }
         if done.wait(timeout: .now() + timeout) == .timedOut {
             if process.isRunning { process.terminate() }
             if done.wait(timeout: .now() + 2) == .timedOut, process.isRunning { kill(process.processIdentifier, SIGKILL) }
@@ -219,12 +249,21 @@ final class CommandCancellation: @unchecked Sendable {
         }
     }
 
-    func cancel() {
-        let running = lock.withLock { () -> Process? in
+    private func requestCancellation() -> Process? {
+        lock.withLock {
             cancelled = true
             return process
         }
-        guard let running, running.isRunning else { return }
+    }
+
+    /// Only used when the quit deadline has elapsed or launch raced cancellation.
+    func forceStop() {
+        guard let running = requestCancellation(), running.isRunning else { return }
+        kill(running.processIdentifier, SIGKILL)
+    }
+
+    func cancel() {
+        guard let running = requestCancellation(), running.isRunning else { return }
         running.terminate()
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
             if running.isRunning { kill(running.processIdentifier, SIGKILL) }

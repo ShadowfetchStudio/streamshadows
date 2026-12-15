@@ -250,6 +250,43 @@ final class WorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testInterruptedDestinationEditNeverRestoresAMixedPair() throws {
+        for failServer in [true, false] {
+            let suite = "DestinationEdit-\(UUID())"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let keys = TestKeys(), servers = TestKeys()
+            let old = StreamDestinationConfig(platform: .custom, isEnabled: true,
+                                              ingestURL: "rtmps://old.invalid/live", streamKey: "old-fixture")
+            let new = StreamDestinationConfig(platform: .custom, isEnabled: true,
+                                              ingestURL: "rtmps://new.invalid/live", streamKey: "new-fixture")
+            let seed = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+            seed.updateDestination(old)
+            seed.flushPendingDestinationSaves()
+            let locked = TestKeys(writeStatus: errSecInteractionNotAllowed)
+            let editing = StreamViewModel(defaults: defaults, keychain: failServer ? keys : locked,
+                                          serverKeychain: failServer ? locked : servers)
+            editing.updateDestination(new)
+            func restored() -> StreamViewModel {
+                StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+            }
+            XCTAssertTrue(restored().readyDestinations.isEmpty, "Interrupted during debounce")
+            editing.flushPendingDestinationSaves()
+            let reopened = restored()
+            XCTAssertTrue(reopened.readyDestinations.isEmpty)
+            XCTAssertNotNil(reopened.statusBanner)
+            let item = try XCTUnwrap(reopened.destinations.first { $0.platform == .custom })
+            XCTAssertEqual(item.ingestURL, failServer ? "" : new.ingestURL)
+            XCTAssertEqual(item.streamKey, failServer ? new.streamKey : "")
+            reopened.updateDestination(new)
+            reopened.flushPendingDestinationSaves()
+            XCTAssertEqual(restored().readyDestinations, [new])
+            let prefs = String(describing: defaults.persistentDomain(forName: suite))
+            XCTAssertFalse(prefs.contains("new.invalid") || prefs.contains("new-fixture"))
+        }
+    }
+
+    @MainActor
     func testFailedDestinationRemovalKeepsDisabledCardForRetry() throws {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

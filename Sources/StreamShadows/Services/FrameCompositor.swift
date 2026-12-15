@@ -147,6 +147,29 @@ public final class FrameCompositor: @unchecked Sendable {
     private var emittedVideoFrames: UInt64 = 0
     private var lastEmittedVideoNs: UInt64 = 0
     private var immediateRenderPending = false
+    // Only the output clock repeats. An offline edit schedules at most one
+    // thumbnail, even if capture continues faster than the preview cadence.
+    private var previewPending = false
+    private var nextPreviewTime: UInt64 = 0
+
+    private func requestPreview() {
+        let deadline: DispatchTime? = lock.withLock {
+            guard !config.isStreaming, !config.isPreviewPaused, !previewPending else { return nil }
+            previewPending = true
+            return DispatchTime(uptimeNanoseconds: max(DispatchTime.now().uptimeNanoseconds, nextPreviewTime))
+        }
+        guard let deadline else { return }
+        renderQueue.asyncAfter(deadline: deadline) { [weak self] in
+            guard let self else { return }
+            let shouldRender = self.lock.withLock {
+                self.previewPending = false
+                guard self.isRunning, !self.config.isStreaming, let fps = self.config.renderFPS else { return false }
+                self.nextPreviewTime = DispatchTime.now().uptimeNanoseconds + UInt64(1_000_000_000 / fps)
+                return true
+            }
+            if shouldRender { self.renderTick() }
+        }
+    }
 
     public var hasScreenFrame: Bool { lock.withLock { latestScreenBuffer != nil } }
     public var hasCameraFrame: Bool { lock.withLock { latestCameraBuffer != nil } }
@@ -167,14 +190,16 @@ public final class FrameCompositor: @unchecked Sendable {
             self.layers = layers
             sceneRevision &+= 1
         }
+        requestPreview()
     }
 
     public func updateConfig(_ newConfig: CompositorConfig) {
         let fpsChanged: Bool
         lock.lock()
         let wasStreaming = config.isStreaming
-        fpsChanged = config.renderFPS != newConfig.renderFPS
-        if config != newConfig { sceneRevision &+= 1 }
+        guard config != newConfig else { lock.unlock(); return }
+        fpsChanged = wasStreaming != newConfig.isStreaming || config.renderFPS != newConfig.renderFPS
+        sceneRevision &+= 1
         config = newConfig
         if !wasStreaming && newConfig.isStreaming {
             timings = RenderTimings()
@@ -193,6 +218,8 @@ public final class FrameCompositor: @unchecked Sendable {
                 guard let self, self.isRunning else { return }
                 self.configureTimer()
             }
+        } else if !newConfig.isStreaming {
+            requestPreview()
         }
     }
 
@@ -227,7 +254,9 @@ public final class FrameCompositor: @unchecked Sendable {
             drivesCadence = config.mode == .cameraOnly
         }
         let available = pixelBuffer != nil
-        if visible && (available || wasAvailable) { sceneRevision &+= 1 }
+        let changed = visible && (available || wasAvailable)
+        if changed { sceneRevision &+= 1 }
+        let preview = changed && !config.isStreaming && !config.isPreviewPaused && !previewPending
         // An arriving primary-source frame can claim the next output slot early.
         // Keep at most one render queued when capture outruns composition.
         let frameIntervalNs = UInt64(1_000_000_000 / max(1, config.fps))
@@ -236,6 +265,7 @@ public final class FrameCompositor: @unchecked Sendable {
         if shouldWake { immediateRenderPending = true }
         lock.unlock()
         if available != wasAvailable { onFrameAvailabilityChanged?() }
+        if preview { requestPreview() }
         if shouldWake {
             renderQueue.async { [weak self] in
                 guard let self else { return }
@@ -255,6 +285,7 @@ public final class FrameCompositor: @unchecked Sendable {
         latestCameraBuffer = nil
         lock.unlock()
         if availabilityChanged { onFrameAvailabilityChanged?() }
+        requestPreview()
     }
 
     public func start() {
@@ -268,10 +299,11 @@ public final class FrameCompositor: @unchecked Sendable {
     private func configureTimer() {
         timer?.cancel()
         timer = nil
-        guard let targetFPS = lock.withLock({ config.renderFPS }) else {
+        guard let targetFPS = lock.withLock({ config.isStreaming ? config.renderFPS : nil }) else {
             cachedEncodedFrame?.recycle()
             cachedEncodedFrame = nil
             encodedRevision = nil
+            requestPreview()
             return
         }
 

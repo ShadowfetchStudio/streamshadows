@@ -12,6 +12,7 @@ final class RecordingSession {
     fileprivate var warnedAboutSpace = false
 
     // Partial filenames contain an app-generated UUID, even across folder aliases.
+    var replaySaveCancellation: CommandCancellation?
     var recoveringPartialID: String?
     var trashingPartialIDs: Set<String> = []
 }

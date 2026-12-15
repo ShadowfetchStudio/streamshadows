@@ -21,6 +21,12 @@ struct LibraryView: View {
     @State private var selection: URL?
     @FocusState private var searching: Bool
     @State private var scanRevision = 0
+    @State private var index: LibraryIndex?
+    @State private var indexedSort: Sort?
+    private struct Sort: Equatable {
+        let order: LibraryFilter.Order
+        let revision: Int
+    }
     private struct Query: Equatable {
         let filter: LibraryFilter
         let revision: Int
@@ -39,11 +45,12 @@ struct LibraryView: View {
                     }
                     .buttonStyle(.plain).keyboardShortcut("f").help("Search Library (⌘F)")
                     .accessibilityLabel("Search Library")
-                    TextField("Search names or file types", text: $filter.query)
+                    TextField("Search by name or format", text: $filter.query)
                         .textFieldStyle(.plain).focused($searching).accessibilityLabel("Search library")
                     if !filter.query.isEmpty {
                         Button { filter.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).accessibilityLabel("Clear search")
+                            .help("Clear search")
                     }
                 }
                 .padding(.horizontal, 9).frame(height: 30)
@@ -102,7 +109,7 @@ struct LibraryView: View {
                 Spacer()
                 if !loading {
                     if results.item(selection)?.partial == false {
-                        Text("Space for Quick Look").lineLimit(1)
+                        Text("Space to preview · Return to rename").lineLimit(1)
                         Spacer()
                     }
                     Text("\(results.countLabel) · \(LocalRecorder.formatByteCount(results.totalBytes))")
@@ -127,10 +134,17 @@ struct LibraryView: View {
         .task(id: Query(filter: filter, revision: scanRevision)) {
             guard scanRevision > 0 else { return }
             let search = filter, source = items
-            let next = await Task.detached(priority: .userInitiated) {
-                LibraryResults(items: source, filter: search)
+            let sort = Sort(order: search.order, revision: scanRevision)
+            let cached = sort == indexedSort ? index : nil
+            let (sorted, next) = await Task.detached(priority: .userInitiated) {
+                let sorted = cached ?? LibraryIndex(source, order: search.order)
+                return (sorted, LibraryResults(index: sorted, filter: search))
             }.value
             guard !Task.isCancelled else { return }
+            if cached == nil {
+                index = sorted
+                indexedSort = sort
+            }
             results = next
             if next.item(selection) == nil { selection = nil }
             if next.item(preview)?.partial != false { preview = nil }
@@ -198,12 +212,22 @@ struct LibraryView: View {
         } primaryAction: { urls in
             if let item = results.item(urls.first), !item.partial { preview = item.url }
         }
+        .onKeyPress(.return) {
+            guard let item = results.item(selection), !item.partial else { return .ignored }
+            beginRename(item)
+            return .handled
+        }
         .onKeyPress(.space) {
             guard let item = results.item(selection), !item.partial else { return .ignored }
             preview = preview == item.url ? nil : item.url
             return .handled
         }
         .quickLookPreview($preview, in: results.previewURLs)
+    }
+
+    private func beginRename(_ item: RecordingItem) {
+        filename = item.url.deletingPathExtension().lastPathComponent
+        rename = item
     }
 
     @ViewBuilder
@@ -215,10 +239,7 @@ struct LibraryView: View {
             case .open:
                 Button("Open") { NSWorkspace.shared.open(item.url) }
             case .rename:
-                Button("Rename…") {
-                    filename = item.url.deletingPathExtension().lastPathComponent
-                    rename = item
-                }
+                Button("Rename…") { beginRename(item) }
             case .copyPath:
                 Button("Copy File Path") {
                     NSPasteboard.general.clearContents()
@@ -264,7 +285,7 @@ struct LibraryView: View {
                     .accessibilityLabel("Preview \(item.title)")
             }
             Menu { fileActions(item) } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Options for \(item.title)")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for \(item.title)")
             Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
                 Image(systemName: "folder")
             }.help("Reveal in Finder").accessibilityLabel("Reveal \(item.title) in Finder")

@@ -566,29 +566,45 @@ public final class StreamViewModel: ObservableObject {
         let replayStopped = Task.detached { replay.stopAndWait(timeout: 4) }
         let stream = streamer
         let stopped = Task.detached { stream.stopAndWait(timeout: 4) }
-        recoveryCancellation?.cancel()
-        if await !waitForRecordingToFinish() {
-            // A stalled volume: leave the staging file for the Library to recover.
-            recorder.forceStop()
-            appendLog("Quit before the recording finished saving. Open Library to recover the take.")
-        }
+        await finishPendingMedia()
         await stopped.value
         await replayStopped.value
-        await replaySaveTask?.value
-        await recoveryTask?.value
         await captureManager.stopAll()
         await updater.finishOnQuit()
         sleepPreventer.endPreventingSleep()
     }
 
-    /// Wait for the recorder in short steps so the user's "Quit Without Waiting"
-    /// choice and the overall limit are honored even if the muxer never exits.
+    func finishPendingMedia() async {
+        recoveryCancellation?.cancel()
+        if await waitForRecordingToFinish() { return }
+
+        recorder.forceStop()
+        take.replaySaveCancellation?.forceStop()
+        recoveryCancellation?.forceStop()
+        appendLog("Quit before all media tasks finished. Check Library for interrupted takes.")
+        // Allow process termination and staging cleanup to run. A blocked volume
+        // may never return, so do not await the filesystem tasks without a bound.
+        _ = await waitForMedia(until: .now + .seconds(1), allowSkip: false)
+    }
+
+    /// One monotonic budget covers the recorder, replay export and recovery.
     func waitForRecordingToFinish() async -> Bool {
-        let deadline = Date().addingTimeInterval(finalizationLimit)
-        while true {
-            if await recorder.finish(timeout: 0.25) { return true }
-            if skipFinalizationWait || Date() >= deadline { return false }
+        await waitForMedia(until: .now + .seconds(finalizationLimit), allowSkip: true)
+    }
+
+    private func waitForMedia(until deadline: ContinuousClock.Instant, allowSkip: Bool) async -> Bool {
+        var recorderFinished = false
+        while ContinuousClock.now < deadline {
+            if allowSkip && skipFinalizationWait { return false }
+            if !recorderFinished { recorderFinished = await recorder.finish(timeout: 0.25) }
+            if recorderFinished {
+                if replaySaveTask == nil && recoveryTask == nil { return true }
+                // Both task bodies clear their handles on the main actor in defer.
+                do { try await Task.sleep(for: .milliseconds(50)) }
+                catch { return false }
+            }
         }
+        return false
     }
 
     // MARK: - Banner Dismissal

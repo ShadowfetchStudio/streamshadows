@@ -115,31 +115,49 @@ struct GeneralSettingsPane: View {
 struct BroadcastSettingsPane: View {
     @ObservedObject var model: StreamViewModel
 
+    var startDescription: String {
+        model.reviewBeforeLive
+            ? "Buttons and shortcuts open Preflight for review. Choose Go Live there to start broadcasting."
+            : "When setup is ready, Go Live and stream shortcuts start broadcasting immediately."
+    }
+
+    var stopDescription: String {
+        guard model.confirmBeforeStopping else {
+            return "Stop Stream and stream shortcuts end the broadcast immediately."
+        }
+        return "After \(Int(StreamViewModel.stopConfirmationThreshold)) seconds live, stopping in the app asks for confirmation. The global shortcut always stops immediately. Canceling a start or reconnect skips confirmation."
+    }
+
     var body: some View {
         Form {
             Section {
                 Toggle("Review preflight before going live", isOn: $model.reviewBeforeLive)
             } footer: {
-                Text("Go Live buttons and shortcuts open Preflight first. Only Go Live in Preflight starts the stream.")
+                Text(startDescription)
                     .foregroundStyle(.secondary)
             }
             Section {
                 Toggle("Ask before ending a broadcast", isOn: $model.confirmBeforeStopping)
             } footer: {
-                Text("Asks only when the stream has been live for \(Int(StreamViewModel.stopConfirmationThreshold)) seconds or more. Canceling a start or a reconnect never asks. Global shortcuts always stop at once.")
+                Text(stopDescription)
                     .foregroundStyle(.secondary)
             }
             Section {
                 Toggle("Reconnect automatically", isOn: $model.autoReconnectEnabled)
                     .disabled(model.streamState.isActive)
             } footer: {
-                Text("If the connection drops, StreamShadows tries again up to 5 times with growing pauses. After your Mac wakes, it starts counting again.")
+                Text(model.autoReconnectEnabled
+                     ? "If the connection drops, StreamShadows tries again up to 5 times with growing pauses. After your Mac wakes, it starts counting again."
+                     : "If the connection drops, you’ll need to restart the stream.")
                     .foregroundStyle(.secondary)
             }
             Section {
                 Toggle("Hide StreamShadows when capturing a display", isOn: $model.excludeSelfFromCapture)
             } footer: {
-                Text("Keeps this window out of your stream and recordings.").foregroundStyle(.secondary)
+                Text(model.excludeSelfFromCapture
+                     ? "Display capture excludes the studio window."
+                     : "The studio window can appear in your stream and recordings.")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -161,6 +179,12 @@ struct ShortcutsSettingsPane: View {
         ("Full Screen or Single Window", "⌘⇧T"), ("Cycle Display", "⌘⇧D")
     ]
 
+    var globalStreamDescription: String {
+        model.reviewBeforeLive
+            ? "⌘⌥⇧L opens Preflight before starting. During a broadcast, it stops immediately without confirmation."
+            : "⌘⌥⇧L starts or stops a broadcast immediately without confirmation."
+    }
+
     var body: some View {
         Form {
             Section("In StreamShadows") {
@@ -180,8 +204,7 @@ struct ShortcutsSettingsPane: View {
             } header: {
                 Text("In Other Apps and Games")
             } footer: {
-                Text("Hold ⌘ Command, ⌥ Option and ⇧ Shift, then press R to record, P to pause, S to save a replay, M to mute, L to go live or stop, or 1–9 for scenes. "
-                     + (model.reviewBeforeLive ? "The stream shortcut opens Preflight before starting." : "The stream shortcut starts or stops a broadcast at once."))
+                Text("Hold ⌘ Command, ⌥ Option and ⇧ Shift, then press R to record, P to pause, S to save a replay, M to mute, or 1–9 for scenes. " + globalStreamDescription)
                     .foregroundStyle(.secondary)
             }
         }

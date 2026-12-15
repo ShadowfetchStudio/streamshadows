@@ -68,11 +68,21 @@ extension StreamViewModel {
         let folder = recordingsFolder
         let id = UUID()
         replaySaveURL = ReplayBuffer.Clip.stagingURL(in: folder, id: id)
+        let cancellation = CommandCancellation()
+        take.replaySaveCancellation = cancellation
         replaySaving = true
         replaySaveTask = Task {
-            defer { replaySaving = false; replaySaveTask = nil; replaySaveURL = nil; updateSleepAssertion() }
+            defer {
+                take.replaySaveCancellation = nil
+                replaySaving = false
+                replaySaveTask = nil
+                replaySaveURL = nil
+                updateSleepAssertion()
+            }
             do {
-                let url = try await Task.detached(priority: .utility) { try clip.save(in: folder, binary: binary, id: id) }.value
+                let url = try await Task.detached(priority: .utility) {
+                    try clip.save(in: folder, binary: binary, id: id, cancel: cancellation)
+                }.value
                 lastRecordingURL = url
                 statusBanner = "Saved \(clip.duration) seconds of replay to \(url.lastPathComponent)."
             } catch { statusBanner = error.localizedDescription }

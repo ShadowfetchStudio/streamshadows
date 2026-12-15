@@ -32,7 +32,8 @@ final class ReplayBuffer: @unchecked Sendable {
             return Clip(groups: Array(groups[index...]))
         }
 
-        func save(in directory: URL, binary: String, id: UUID = UUID()) throws -> URL {
+        func save(in directory: URL, binary: String, id: UUID = UUID(), cancel: CommandCancellation? = nil) throws -> URL {
+            guard cancel?.isCancelled != true else { throw CancellationError() }
             guard let first = groups.first, duration >= 1 else { throw ReplayError.warmingUp }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let size = groups.reduce(0) { $0 + $1.bytes }
@@ -51,11 +52,20 @@ final class ReplayBuffer: @unchecked Sendable {
             proc.standardInput = input
             proc.standardError = FileHandle.nullDevice
             proc.standardOutput = FileHandle.nullDevice
+            defer { cancel?.register(nil) }
+            guard cancel?.register(proc) != false else { throw CancellationError() }
             try proc.run()
-            // The clip stays in memory and can be saved again. A muxer that failed or was
-            // killed leaves an unplayable file that the library would list as interrupted.
+            // During a normal failure the in-memory clip can be saved again. At quit
+            // the buffer goes away, so preserve any staged bytes for recovery.
             var muxed = false
-            defer { if !muxed { try? FileManager.default.removeItem(at: stage) } }
+            defer {
+                if !muxed && cancel?.isCancelled != true { try? FileManager.default.removeItem(at: stage) }
+            }
+            if cancel?.isCancelled == true {
+                cancel?.forceStop()
+                proc.waitUntilExit()
+                throw CancellationError()
+            }
             let timeout = DispatchWorkItem {
                 if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
             }

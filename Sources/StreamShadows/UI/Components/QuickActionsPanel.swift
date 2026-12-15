@@ -102,6 +102,7 @@ struct QuickActionsPanel: View {
             else if hovered == item.id { hovered = nil }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(item.shortcut.map { "Shortcut \($0)" } ?? "")
         .accessibilityLabel("\(item.group), \(item.title)")
     }
 }

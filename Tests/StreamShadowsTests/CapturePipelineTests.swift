@@ -250,6 +250,33 @@ final class CapturePipelineTests: XCTestCase {
         XCTAssertTrue(eventually { previews.value == 3 && pixelValue.value != 255 })
     }
 
+    func testIdlePreviewCoalescesEditsAndResumesOnLayerAndFrameChanges() throws {
+        let compositor = FrameCompositor(metalDevice: nil)
+        var config = CompositorConfig()
+        config.width = 96
+        config.height = 64
+        config.performanceMode = true
+        compositor.updateConfig(config)
+        let previews = Counts()
+        compositor.onPreviewFrame = { _ in previews.increment() }
+        compositor.start()
+        defer { compositor.stop() }
+        XCTAssertTrue(eventually { previews.value == 1 })
+        for _ in 0..<500 { compositor.setLayers([]) }
+        XCTAssertTrue(eventually { previews.value == 2 })
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertEqual(previews.value, 2)
+        config.fillScreen.toggle()
+        compositor.updateConfig(config)
+        XCTAssertTrue(eventually { previews.value == 3 })
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 96, 64, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+        compositor.updateScreenFrame(try XCTUnwrap(pixel))
+        XCTAssertTrue(eventually { previews.value == 4 })
+        compositor.clearFrames()
+        XCTAssertTrue(eventually { previews.value == 5 })
+    }
+
     func testPausedPreviewCanResumeWhileOfflineAndWhileEncoding() {
         let compositor = FrameCompositor()
         var config = CompositorConfig()

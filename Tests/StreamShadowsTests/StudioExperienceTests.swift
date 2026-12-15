@@ -572,6 +572,19 @@ final class StudioExperienceTests: XCTestCase {
         }
     }
 
+    func testLibraryIndexFindsMultiwordNamesAndPartialIdentifiers() {
+        let files = ["Clip 10 Feature.mp4", "Clip 2 Feature.mp4", ".streamshadows-abc.mkv"].map {
+            RecordingItem(url: URL(fileURLWithPath: "/fixture/" + $0), size: 50, date: .distantPast, partial: $0.hasPrefix("."))
+        }
+        let index = LibraryIndex(files, order: .name)
+        let clips = LibraryResults(index: index, filter: .init(query: "  MP4   feature ", order: .name))
+        XCTAssertEqual(clips.visible, [files[1], files[0]])
+        XCTAssertEqual(clips.previewURLs, [files[1].url, files[0].url])
+        let recovery = LibraryResults(index: index, filter: .init(query: "ABC interrupted", order: .name))
+        XCTAssertEqual(recovery.visible, [files[2]])
+        XCTAssertTrue(recovery.previewURLs.isEmpty)
+    }
+
     func testLibraryFiltersSortAndKeepInterruptedFilesVisible() {
         func item(_ name: String, _ size: Int64, _ date: Double, partial: Bool = false) -> RecordingItem {
             RecordingItem(url: TestStorage.root.appendingPathComponent(name), size: size,

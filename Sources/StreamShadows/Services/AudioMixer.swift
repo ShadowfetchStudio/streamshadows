@@ -28,6 +28,31 @@ public struct AudioMixerSettings: Sendable {
     public var isStreaming: Bool = false
 
     public init() {}
+
+    // Encoders need a continuous clock even when both sources are silent.
+    fileprivate var needsMixTimer: Bool {
+        isStreaming || mixMonitoringEnabled || (systemAudioEnabled && !systemAudioMuted)
+            || (micAudioEnabled && !micAudioMuted)
+    }
+}
+
+/// The capture callbacks and the 20 ms audio blocks can both run several
+/// times between display updates. Keep every transient until its first draw.
+/// Only the previously displayed value is allowed to decay.
+private struct MeterEnvelope {
+    private var pending: Float = 0
+    private var displayed: Float = 0
+
+    mutating func observe(_ peak: Float) {
+        if peak.isFinite { pending = max(pending, min(peak, 1)) }
+    }
+
+    mutating func sample(release: Float) -> Float {
+        displayed = max(pending, displayed * release)
+        pending = 0
+        if displayed < 0.0001 { displayed = 0 }
+        return displayed
+    }
 }
 
 /// Fixed-capacity O(1) circular ring buffer for interleaved Float32 audio samples.
@@ -179,9 +204,11 @@ public final class AudioMixer: @unchecked Sendable {
     private var sysChunkScratch = [Float](repeating: 0, count: chunkFrames * channels)  // Owned by mixQueue.
     private var micChunkScratch = [Float](repeating: 0, count: chunkFrames * channels)  // Owned by mixQueue.
 
-    private var currentSystemPeak: Float = 0
-    private var currentMicPeak: Float = 0
-    private var currentMasterPeak: Float = 0
+    // Reset and sample these together under lock so a stale peak cannot
+    // cross a mute, device switch, or output boundary.
+    private var systemMeter = MeterEnvelope()
+    private var micMeter = MeterEnvelope()
+    private var masterMeter = MeterEnvelope()
     // The mix queue owns meter publication. Silent inputs do not need repeated SwiftUI updates.
     private var lastPublishedLevels: AudioLevels?
     private var lastMeterUpdateNs: UInt64 = 0
@@ -190,6 +217,8 @@ public final class AudioMixer: @unchecked Sendable {
     private var streamStartUptimeNs: UInt64 = 0
     private var emittedStreamChunks: UInt64 = 0
 
+    // Owned by mixQueue. A started, idle mixer stays armed for input changes.
+    private var running = false
     private var timer: DispatchSourceTimer?
     private let mixQueue = DispatchQueue(label: "com.shadowfetch.streamshadows.audiomixer", qos: .userInteractive)
 
@@ -217,6 +246,7 @@ public final class AudioMixer: @unchecked Sendable {
 
     public func updateSettings(_ newSettings: AudioMixerSettings) {
         lock.lock()
+        let needsTimerUpdate = settings.needsMixTimer != newSettings.needsMixTimer
         let wasStreaming = settings.isStreaming
         let boundary = wasStreaming != newSettings.isStreaming || settings.masterMuted != newSettings.masterMuted
         if boundary || settings.micAudioMuted != newSettings.micAudioMuted || settings.micAudioEnabled != newSettings.micAudioEnabled {
@@ -234,43 +264,66 @@ public final class AudioMixer: @unchecked Sendable {
             emittedStreamChunks = 0
         }
         lock.unlock()
+        if needsTimerUpdate {
+            mixQueue.async { [weak self] in self?.reconcileTimer() }
+        }
         let shouldMonitor = newSettings.micMonitoringEnabled && newSettings.micAudioEnabled && !newSettings.micAudioMuted
         monitor.setEnabled(shouldMonitor || newSettings.mixMonitoringEnabled, onFailure: onMonitorUnavailable)
     }
 
     public func start() {
         mixQueue.async { [weak self] in
-            guard let self else { return }
-            self.stopTimerLocked()
-
-            let timer = DispatchSource.makeTimerSource(queue: self.mixQueue)
-            timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(1))
-            timer.setEventHandler { [weak self] in
-                self?.mixTick()
-            }
-            self.timer = timer
-            timer.resume()
+            self?.running = true
+            self?.reconcileTimer()
         }
     }
 
     public func stop() {
         monitor.stop()
         mixQueue.async { [weak self] in
-            self?.stopTimerLocked()
+            self?.running = false
+            self?.cancelTimer()
             self?.clearBuffers()
         }
     }
 
-    private func stopTimerLocked() {
+    /// Read from outside the mix queue to verify the actual timer lifecycle.
+    var hasScheduledMixTimer: Bool { mixQueue.sync { timer != nil } }
+
+    private func reconcileTimer() {
+        guard running else { return }
+        // Read the latest settings here. Rapid toggles can supersede a queued change.
+        guard lock.withLock({ settings.needsMixTimer }) else {
+            cancelTimer()
+            publishIdleSilence()
+            return
+        }
+        guard timer == nil else { return }
+        let source = DispatchSource.makeTimerSource(queue: mixQueue)
+        source.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(1))
+        source.setEventHandler { [weak self] in self?.mixTick() }
+        timer = source
+        source.resume()
+    }
+
+    private func cancelTimer() {
         timer?.cancel()
         timer = nil
+    }
+
+    private func publishIdleSilence() {
+        duckingGain = 1
+        lastMeterUpdateNs = 0
+        let silent = AudioLevels()
+        guard lastPublishedLevels != silent else { return }
+        lastPublishedLevels = silent
+        onLevelsUpdated?(silent)
     }
 
     private func clearBuffers() {
         lock.lock()
         clearSystemInputLocked()
         clearMicInputLocked()
-        currentMasterPeak = 0
         lastPublishedLevels = nil
         lastMeterUpdateNs = 0
         streamStartUptimeNs = 0
@@ -288,7 +341,8 @@ public final class AudioMixer: @unchecked Sendable {
         micInputRevision &+= 1
         micBuffer.clear()
         micBufferEndNs = 0
-        currentMicPeak = 0
+        micMeter = MeterEnvelope()
+        masterMeter = MeterEnvelope()
         // mixQueue observes the revision before processing its next delay-line chunk.
     }
 
@@ -301,7 +355,8 @@ public final class AudioMixer: @unchecked Sendable {
         systemInputRevision &+= 1
         systemBuffer.clear()
         systemBufferEndNs = 0
-        currentSystemPeak = 0
+        systemMeter = MeterEnvelope()
+        masterMeter = MeterEnvelope()
     }
 
     public func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -311,7 +366,7 @@ public final class AudioMixer: @unchecked Sendable {
         defer { lock.unlock() }
         guard revision == systemInputRevision else { return }
         let stereo = systemResampler.convert(input.samples, from: input.rate)
-        currentSystemPeak = max(Self.peakMagnitude(stereo) * abs(settings.systemAudioVolume), currentSystemPeak * 0.7)
+        systemMeter.observe(Self.peakMagnitude(stereo) * abs(settings.systemAudioVolume))
         Self.appendCaptured(stereo, to: &systemBuffer, endTime: &systemBufferEndNs, now: uptimeNanoseconds())
     }
 
@@ -322,7 +377,7 @@ public final class AudioMixer: @unchecked Sendable {
         defer { lock.unlock() }
         guard revision == micInputRevision else { return }
         let stereo = micResampler.convert(input.samples, from: input.rate)
-        currentMicPeak = max(Self.peakMagnitude(stereo) * abs(settings.micAudioVolume), currentMicPeak * 0.7)
+        micMeter.observe(Self.peakMagnitude(stereo) * abs(settings.micAudioVolume))
         Self.appendCaptured(stereo, to: &micBuffer, endTime: &micBufferEndNs, now: uptimeNanoseconds())
     }
 
@@ -373,9 +428,9 @@ public final class AudioMixer: @unchecked Sendable {
 
         lock.lock()
         let cfg = settings
-        if !cfg.isStreaming, (!cfg.systemAudioEnabled || cfg.systemAudioMuted),
-           (!cfg.micAudioEnabled || cfg.micAudioMuted), lastPublishedLevels == AudioLevels() {
+        guard cfg.needsMixTimer else {
             lock.unlock()
+            publishIdleSilence()
             return
         }
         if processedMicRevision != micInputRevision {
@@ -423,9 +478,7 @@ public final class AudioMixer: @unchecked Sendable {
         let micGain: Float = (cfg.micAudioEnabled && !cfg.micAudioMuted) ? cfg.micAudioVolume : 0
         let masterGain: Float = cfg.masterMuted ? 0 : cfg.masterVolume
 
-        var latestSysPeak: Float = 0
-        var latestMicPeak: Float = 0
-        var latestMasterPeak: Float = 0
+        var blockPeak: Float = 0
 
         for slot in 0..<chunksToEmit {
             lock.lock()
@@ -435,10 +488,6 @@ public final class AudioMixer: @unchecked Sendable {
             }
             systemBuffer.pop(into: &sysChunkScratch)
             micBuffer.pop(into: &micChunkScratch)
-            currentSystemPeak *= 0.85
-            currentMicPeak *= 0.85
-            latestSysPeak = min(currentSystemPeak, 1.0)
-            latestMicPeak = min(currentMicPeak, 1.0)
             lock.unlock()
 
             let processedMic: [Float]
@@ -467,10 +516,7 @@ public final class AudioMixer: @unchecked Sendable {
                 masterGain: masterGain
             )
 
-            lock.lock()
-            currentMasterPeak = max(masterPeak, currentMasterPeak * 0.8)
-            latestMasterPeak = min(currentMasterPeak, 1.0)
-            lock.unlock()
+            blockPeak = max(blockPeak, masterPeak)
 
             if cfg.mixMonitoringEnabled {
                 let samples = pcmData.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
@@ -495,15 +541,29 @@ public final class AudioMixer: @unchecked Sendable {
             }
         }
 
-        guard nowNs - lastMeterUpdateNs >= 50_000_000 else { return }
+        let elapsed = nowNs >= lastMeterUpdateNs ? nowNs - lastMeterUpdateNs : 0
+        lock.lock()
+        guard micInputRevision == micRevision && systemInputRevision == systemRevision else {
+            lock.unlock()
+            return
+        }
+        masterMeter.observe(blockPeak)
+        guard lastPublishedLevels == nil || elapsed >= 50_000_000 else {
+            lock.unlock()
+            return
+        }
+        // Keep the old 20 ms release constants independent of capture packet size.
+        let slots = Float(elapsed) / 20_000_000
+        let inputRelease = pow(Float(0.85), slots)
         let levels = AudioLevels(
-            systemPeak: latestSysPeak < 0.0001 ? 0 : latestSysPeak,
-            micPeak: latestMicPeak < 0.0001 ? 0 : latestMicPeak,
-            masterPeak: latestMasterPeak < 0.0001 ? 0 : latestMasterPeak,
+            systemPeak: systemMeter.sample(release: inputRelease),
+            micPeak: micMeter.sample(release: inputRelease),
+            masterPeak: masterMeter.sample(release: pow(Float(0.8), slots)),
             isDucking: cfg.audioDuckingAmount > 0.01 && duckingGain < 0.96 && sysGain > 0
         )
-        guard levels != lastPublishedLevels else { return }
+        lock.unlock()
         lastMeterUpdateNs = nowNs
+        guard levels != lastPublishedLevels else { return }
         lastPublishedLevels = levels
         onLevelsUpdated?(levels)
     }

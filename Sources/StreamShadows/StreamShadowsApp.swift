@@ -71,9 +71,7 @@ struct FinalizingView: View {
                         Button("Quit Without Waiting", role: .destructive) { model.skipFinalizationWait = true }
                         Button("Keep Waiting", role: .cancel) {}
                     } message: {
-                        Text(model.recovering
-                             ? "The recovery stops. Your original recording is not changed."
-                             : "The unfinished take stays in its folder. Next time you open StreamShadows, Library offers to recover it.")
+                        Text("An unfinished recording or replay may be lost. Check Library for recoverable takes next time you open StreamShadows. Canceling recovery leaves the original unchanged.")
                     }
             }
         }

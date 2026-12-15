@@ -8,7 +8,7 @@ enum OutputSection: String, CaseIterable {
 /// an empty result, and selecting a setup page can never start a live broadcast.
 struct QuickAction: Identifiable, Equatable {
     enum Action: Hashable {
-        case tool(StudioTool), inspector(InspectorTab), output(OutputSection), scene(String), destination(StreamingPlatform)
+        case tool(StudioTool), broadcastSettings, inspector(InspectorTab), output(OutputSection), scene(String), destination(StreamingPlatform)
         case guides, guide(PreviewGuide), focus, mixer, sidebar, pause, snapshot, saveReplay, resetLayout
     }
     var id: Action
@@ -28,11 +28,16 @@ struct QuickAction: Identifiable, Equatable {
         let phrase = terms.joined(separator: " ")
         var exact = [QuickAction](), titles = [QuickAction](), related = [QuickAction]()
         for item in actions {
-            let platformName: Bool
-            if case .destination(let platform) = item.id {
-                platformName = [platform.rawValue, platform.displayName].contains { $0.localizedCaseInsensitiveCompare(phrase) == .orderedSame }
-            } else { platformName = false }
-            if platformName || item.title.localizedCaseInsensitiveCompare(phrase) == .orderedSame {
+            let exactAlias: Bool
+            switch item.id {
+            case .destination(let platform):
+                exactAlias = [platform.rawValue, platform.displayName].contains { $0.localizedCaseInsensitiveCompare(phrase) == .orderedSame }
+            case .tool(.workspace):
+                // Preserve the former name ahead of “Reset Workspace Layout”.
+                exactAlias = StudioTool.workspace.rawValue.localizedCaseInsensitiveCompare(phrase) == .orderedSame
+            default: exactAlias = false
+            }
+            if exactAlias || item.title.localizedCaseInsensitiveCompare(phrase) == .orderedSame {
                 exact.append(item)
             } else if terms.allSatisfy({ item.title.localizedStandardContains($0) }) {
                 titles.append(item)
@@ -48,7 +53,7 @@ struct QuickAction: Identifiable, Equatable {
 extension StudioTool {
     var searchTerms: String {
         switch self {
-        case .workspace: "settings preferences layout review before live"
+        case .workspace: "workspace general preferences layout appearance"
         case .preflight: "test encoder ready start stream go live check setup"
         case .performance: "speed diagnostics metrics dropped frames render timing"
         case .scenes: "edit rename reorder overlay layers text image browser widgets title slate"
@@ -72,10 +77,18 @@ extension StudioTool {
 
 extension StreamViewModel {
     var quickActions: [QuickAction] {
-        var items = StudioTool.allCases.map { tool in
-            QuickAction(id: .tool(tool), title: tool.rawValue, symbol: tool.icon,
-                        shortcut: tool.shortcut, keywords: tool.searchTerms)
+        // Keep Settings in the first screenful and give it an exact title match
+        // so Return on "settings" never jumps to Recording Settings.
+        let tools = StudioTool.allCases.filter { SettingsTab(tool: $0) == nil } + [.workspace, .shortcuts, .updates]
+        var items = tools.map { tool in
+            let group = SettingsTab(tool: tool) == nil ? "Studio" : "Settings"
+            return QuickAction(id: .tool(tool), title: tool == .workspace ? "Settings" : tool.rawValue,
+                               symbol: tool.icon, group: tool == .workspace ? "General" : group,
+                               shortcut: tool.shortcut, keywords: tool.searchTerms)
         }
+        items.append(QuickAction(id: .broadcastSettings, title: "Broadcast Settings",
+                                 symbol: SettingsTab.broadcast.symbol, group: "App",
+                                 keywords: "review preflight before live confirm stop ending reconnect automatically hide capture"))
         items += InspectorTab.allCases.map { tab in
             let keywords: String
             switch tab {
@@ -143,6 +156,7 @@ extension StreamViewModel {
         guard !shuttingDown else { return }
         switch action {
         case .tool(let tool): studioTool = tool
+        case .broadcastSettings: showSettings(.broadcast)
         case .inspector(let tab): openInspector(tab)
         case .output(.appearance) where openSettingsHandler != nil: showSettings(.general)
         case .output(let section): openOutput(section)
