@@ -170,8 +170,9 @@ struct ContentView: View {
                 Label(streamButtonTitle, systemImage: viewModel.streamState.isActive ? "stop.fill" : "dot.radiowaves.left.and.right")
                     .fixedSize()
                     .frame(minWidth: 80)
-                    .foregroundStyle(.white)
             }
+            // Let the prominent style choose the label color: a forced white label
+            // vanished on the light inactive-window appearance.
             .buttonStyle(.borderedProminent)
             .fixedSize()
             .tint(viewModel.streamState.isActive ? StudioStyle.stopButton : StudioStyle.startButton)
