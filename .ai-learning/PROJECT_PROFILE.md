@@ -1,12 +1,12 @@
 # Project profile
 
 - **Product:** StreamShadows, a native macOS recording and livestreaming studio (screen, window, camera, slate, layered scenes) for Apple silicon, macOS 14+.
-- **Version at last check:** 3.1.1 (build 30), packaged 2026-12-15.
+- **Version at last check:** 3.2.0 (build 31), prepared locally 2026-12-15 (not tagged or released).
 - **Language/build:** Swift 6 package (`swift-tools-version: 6.0`), one executable target `StreamShadows` and one XCTest target `StreamShadowsTests`. No external Swift package dependencies. About 23k lines of Swift.
 - **Toolchain verified:** Xcode 27.1, Swift 6.4 (swiftlang-6.4.0.34.1), macOS SDK 27.0, arm64.
 - **Runtime dependency:** an external FFmpeg (with ffprobe for tests). Found via custom path, app bundle, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`.
 - **Remote:** GitHub `ShadowfetchStudio/streamshadows`, branch `main`. CI: `.github/workflows/macos.yml` (do not edit without the owner).
-- **Distribution:** ZIP of an Apple Development-signed app (team `MJ53Q33F9P`), not notarized. No LICENSE file in the repo.
+- **Distribution:** ZIP of an Apple Development-signed app (team `MJ53Q33F9P`), not notarized. MIT License. Updater asset name: `StreamShadows-<version>-mac-arm64.zip`.
 
 ## Commands
 
@@ -15,6 +15,7 @@
 | Full default suite (what CI subsets) | `swift test -c release` |
 | Keep build output out of the repo | add `--scratch-path <dir>` |
 | Debug app bundle | `./scripts/build-app.sh debug` (writes `dist/`) |
+| Install to /Applications (or `INSTALL_DIR`) | `./scripts/install.sh [--force]` |
 | Release bundle / package | `./scripts/build-app.sh release`, `./scripts/package-release.sh vX.Y.Z` |
 | Signed release rehearsal | `./scripts/verify-release-local.sh [--extended]` (writes `dist/` and `.build/release-checks`) |
 | Uplink latency model | `./scripts/measure-uplink-latency.sh <runs> <seconds> <profile> <encoder> <preset>` |
@@ -22,3 +23,5 @@
 Opt-in suites are gated by environment variables: `STREAMSHADOWS_STRESS`, `STREAMSHADOWS_ENDURANCE_SECONDS`, `STREAMSHADOWS_MOTION_BENCHMARK`, `STREAMSHADOWS_UPLINK*`, `STREAMSHADOWS_VERIFY_GITHUB_VERSION`, `STREAMSHADOWS_TEST_OLD_APP`, `UPDATE_STUDIO_IMAGES`. `STREAMSHADOWS_TEST_DIRECTORY` chooses where synthetic media is written.
 
 `dist/` may hold the owner's working app. Do not overwrite it unless asked; set `STREAMSHADOWS_DIST_DIR` to stage elsewhere.
+
+Keychain services are named after the running bundle ID (`KeychainStore.appService`): `<bundle id>`, `<bundle id>.ingest`, `<bundle id>.browser`. For the release app that is unchanged (`com.shadowfetch.streamshadows…`).

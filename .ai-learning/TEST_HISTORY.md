@@ -7,6 +7,8 @@ All runs: `swift test -c release --scratch-path <scratch>` on Darwin 27.2.0, Xco
 | 2026-12-15 | 841c555 (3.1.0 baseline) | 208 | 12 | 1 | 0 | 3 min 57 s |
 | 2026-12-15 | 34dc5e6 (after fixes) | 209 | 12 | 0 | 0 | 3 min 15 s |
 | 2026-12-15 | 964c2a2 + 3.1.1 version bump | 210 | 12 | 0 | 0 | 4 min 07 s |
+| 2026-12-15 | bee1ea1 (3.2.0 cycle baseline, cold build) | 210 | 12 | 0 | 0 | 5 min 13 s |
+| 2026-12-15 | a488912 (3.2.0) | 227 | 12 | 0 | 0 | 3 min 54 s |
 
 Baseline failure: `Studio3Tests.testRecoverInterruptedMultiTrackRecordingsInEveryContainer` (XCTUnwrap at line 455). Cause: the scanned URL had the temp-folder symlink resolved (`/private/var/...`), so `==` against the test-built `/var/...` URL failed. This was a test defect, not an app defect, and it is hidden when `STREAMSHADOWS_TEST_DIRECTORY` points to a non-symlinked folder, as `verify-release-local.sh` does. Fixed in 2e338df.
 
@@ -15,3 +17,10 @@ Skipped by default (opt-in): testCameraCaptureSchedulingBenchmark, testDecodedLo
 Not run in this session: `STREAMSHADOWS_STRESS=1` suite, endurance/soak runs, uplink latency script, `verify-release-local.sh` (it writes `dist/`), signed-app and upgrade fixtures, Swift Testing (the target has 0 Swift Testing tests).
 
 New test: `Studio3Tests.testFailedReplaySaveRemovesItsStagingFile` failed before the fix (staging file present, Library listed it) and passes after it.
+
+## 3.2.0 cycle
+New tests (17): `LifecycleSafetyTests` (12: stalled-muxer finish, quit wait limit and Quit Without Waiting, recovery cancel, canceled command never starts, orphaned update folders, chunked download limit, browser reload, off-main stream start with cancel during launch, stop confirmation, sleep pause and wake banner, wake reconnect budget, Move to Trash) and `AccessibilityAndSettingsTests` (5: AppKit-backed control labels, transport text for every state, meter dB labels, Settings routing, Settings panes render light/dark).
+After a488912 only `0f47a09` changed code (removed a forced white label); `StudioSnapshotTests` and `AccessibilityAndSettingsTests` were re-run on it (9 run, 0 failed). The full suite was not re-run after that one-line change.
+Snapshot images in `docs/images/` were regenerated with `UPDATE_STUDIO_IMAGES=1` and then compared again without it (pass).
+Runtime messages in the log that are not failures: CoreData/Contacts XPC (host), "Accessing a SceneStorage value outside of being installed" (ContentView rendered outside an app scene in tests).
+Not run: `STREAMSHADOWS_STRESS=1`, endurance, uplink latency, `verify-release-local.sh`, signed-app/upgrade fixtures.

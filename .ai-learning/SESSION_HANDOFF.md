@@ -1,21 +1,23 @@
 # Session handoff
 
-**Last session:** 2026-12-15, Claude (one controlled improvement cycle on 3.1.0). Nothing was pushed, tagged or released. `dist/` was not touched.
+**Last session:** 2026-12-15, Claude, flagship upgrade cycle 2 → 3.2.0 (build 31). Committed locally only: nothing pushed, tagged, released or installed. `dist/` untouched; nothing written to /Applications or the Dock.
 
-## Done
-- 2e338df: fixed a test that failed on a clean checkout because Foundation returned symlink-resolved temp paths (see TEST_HISTORY.md).
-- 34dc5e6: `ReplayBuffer.Clip.save` (`Sources/StreamShadows/Services/ReplayBuffer.swift`) now deletes its `.streamshadows-<UUID>.mp4` staging file when FFmpeg fails, is killed or stops reading. Before this, the Library listed the fragment as an unrecoverable interrupted recording and the next launch announced it. A complete file that fails to move into place is still kept. Regression test: `testFailedReplaySaveRemovesItsStagingFile`.
-- Added `.ai-learning/`, `AGENTS.md`, `CLAUDE.md` and an Unreleased CHANGELOG entry.
+## Done (commits after bee1ea1)
+- cd94580 Keychain service names follow the bundle ID (release app unchanged; QA copies isolated).
+- f3a514f Bounded quit (120 s limit, Quit Without Waiting after 15 s), cancellable recovery, off-main stream start, orphaned update cleanup, chunked downloads, browser reload once, sleep/wake handling, stop-confirmation logic. Tests: `LifecycleSafetyTests`.
+- ede7776 Library Move to Trash (confirmed) and Cancel Recovery.
+- ee70766 Settings scene, unified toolbar, transport bar on `ControlSurface` (Liquid Glass on 26), safe Stop dialog, View/File/Help menus, text styles, `@SceneStorage` inspector tab, accessibility/settings tests, regenerated `docs/images`.
+- 6136f04 `scripts/install.sh` (tested only with `INSTALL_DIR` in scratch: fresh install, reinstall swap, refusal of a running copy exit 3, `--force`).
+- b45aa63 Version 3.2.0 / 31. a488912 README + CHANGELOG. 0f47a09 Go Live label fix for inactive windows.
 
 ## State
-- Default suite: 209 executed, 12 skipped, 0 failed, 0 Swift warnings.
-- Version numbers are unchanged (3.1.0, build 29).
+- Default suite 227 run, 12 skipped, 0 failed, 0 Swift warnings. Release build 0 warnings.
+- Updater asset naming unchanged: `StreamShadows-<v>-mac-arm64.zip`.
+
+## Needs a person
+- VoiceOver / Full Keyboard Access / Increase Contrast pass; Liquid Glass look on macOS 26 vs fallback on macOS 14/15 (only macOS 27 host available here).
+- Real sleep/wake during a stream and a recording; unplugging a recording drive and quitting.
+- Lead installs with `./scripts/install.sh` and updates the Dock.
 
 ## Next
-Start with `KNOWN_ISSUES.md` #1 (server addresses with a key in the path stored in plain preferences; needs an owner decision) and #2 (quit can wait without a bound on the recorder).
-
-## 3.1.1 local release package (2026-12-15, Claude)
-- Version set to 3.1.1, build 30 in `Resources/Info.plist`; CHANGELOG "Unreleased" became "## 3.1.1"; README gained a "First launch" section.
-- Default suite: 210 executed, 12 skipped, 0 failed, 0 Swift warnings.
-- Built with `STREAMSHADOWS_DIST_DIR` in a scratch folder (repo `dist/` untouched), signed "Apple Development: Created via API (3RCC44MNJ5)", team MJ53Q33F9P, not notarized (`spctl` rejects). Artifacts: `/Volumes/NVME1TB/AI-Workspace/output/releases/StreamShadows/3.1.1/`.
-- Not pushed, tagged or published. No release audit doc (`docs/RELEASE-3.1.1-AUDIT.md`) was written.
+See IMPROVEMENT_BACKLOG.md (idle CPU profiling, `.inspector` migration, window captures with toolbar, real-hardware lifecycle checks).

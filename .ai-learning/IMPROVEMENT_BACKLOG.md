@@ -1,11 +1,12 @@
 # Improvement backlog
 
-Ordered by value. Items 1-5 match KNOWN_ISSUES.md.
+Ordered by value. Updated 2026-12-15 after 3.2.0.
 
-1. Protect all non-default server addresses in Keychain (credential hygiene for pasted full stream URLs). Add a test with `rtmp://host/app/<key>` asserting nothing key-like reaches `dest_url_*`.
-2. Bound the quit path: use `recorder.stopAndWait(timeout:)` or a long but finite wait with a user-visible "Force Quit" in `FinalizingView`; let recovery be cancelled at quit (terminate the repair FFmpeg; the original file is never modified).
-3. Remove orphaned `.StreamShadows-update-*` folders on launch (only folders this app created, only when no update is staged).
-4. Reload a browser layer once after its web content process terminates.
-5. Move `PublishingConnection` listener startup off the main actor or make `startStream` async.
-6. Remove or wire `RTMPStreamer.onDestinationFailure`.
-7. `AppRelease.request` appends the download one byte at a time from `URLSession.AsyncBytes`; reading in chunks would cut CPU time for the ~4.4 MB archive.
+Done in 3.2.0: bounded quit, cancellable recovery, off-main stream start, orphaned update cleanup, browser reload, chunked update download (`AppRelease.collect`), Settings window, toolbar, safe stop, sleep/wake, Library trash, install script.
+
+1. Profile idle CPU with no capture sources (compositor/mixer timers) and stop rendering when there is nothing to show.
+2. Move the inspector to `.inspector(isPresented:)` and add `ImageRenderer`/window captures that include the toolbar.
+3. Real-hardware checks: sleep/wake during a stream and a recording; unplugging a recording drive mid-take; VoiceOver pass over the transport bar and mixer.
+4. Remove or document `RTMPStreamer.onDestinationFailure` as test-only API.
+5. Prune old updater backups (`.StreamShadows-<version>-<UUID>.app`), keeping the newest.
+6. Developer ID signing and notarization (owner decision).

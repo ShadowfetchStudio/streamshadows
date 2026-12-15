@@ -26,3 +26,11 @@ Paths are relative to `Sources/StreamShadows/`. `docs/DEVELOPMENT.md` has the ma
 - Services are `final class ... @unchecked Sendable` guarded by an `NSLock` (`lock`) plus a `lifecycle` lock for start/stop. Child-process ownership is checked with `process === owner` before acting on callbacks.
 - Termination handlers release a `DispatchGroup` (`finalization`) so `stopAndWait` / `finish` can wait for files to finalize.
 - SIGPIPE is ignored process-wide (set in `RTMPStreamer`/`LocalRecorder` init) so writes to a dead child return EPIPE.
+
+## Added in 3.2.0
+- `UI/SettingsView.swift`: `Settings` scene (General, Broadcast, Shortcuts, Updates). `StreamViewModel.openSettingsHandler` is set by `ContentView` from `@Environment(\.openSettings)`; setting `studioTool` to `.workspace/.shortcuts/.updates` routes there when the handler exists.
+- `ViewModels/SessionSafety.swift`: `StreamStatus` (transport text), `streamButtonTitle`, stop confirmation (`requestStreamToggle`, threshold 10 s, `confirmBeforeStopping` preference), sleep/wake observers (`NSWorkspace.willSleep/didWake`).
+- Quit: `AppDelegate.applicationShouldTerminate` → `shutdown()` → `waitForRecordingToFinish()` (polls `LocalRecorder.finish(timeout:)`, honours `skipFinalizationWait` and `finalizationLimit`). `FinalizingView` offers Quit Without Waiting after 15 s.
+- `CommandCancellation` (`Services/RecordingLibrary.swift`) lets `MediaCommand.run` be canceled; used by recovery.
+- Stream start: `launchStreamerProcess` runs `RTMPStreamer.start` in a detached task; `broadcast.launchGeneration/launchTask` resolve a cancel during launch.
+- Updates: `StagedUpdate.removeOrphans` at launch; `AppRelease.collect` reads downloads in 64 KiB chunks.
