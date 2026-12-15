@@ -591,6 +591,32 @@ final class StudioExperienceTests: XCTestCase {
         XCTAssertTrue(LibraryFilter(query: "MKV", kind: .replays).matches(items).isEmpty)
     }
 
+    func testLibraryQuickLookFollowsVisibleOrderAndExcludesInterruptedTakes() {
+        let folder = TestStorage.root
+        let time = Date(timeIntervalSince1970: 100)
+        let partial = RecordingItem(url: folder.appendingPathComponent(".streamshadows-\(UUID()).mov"),
+                                    size: 6, date: time, partial: true)
+        let clip = RecordingItem(url: folder.appendingPathComponent("Replay_StreamShadows_Demo.mp4"),
+                                 size: 20, date: time, partial: false)
+        let show = RecordingItem(url: folder.appendingPathComponent("A full show.mov"),
+                                 size: 50, date: time, partial: false)
+        let folderItems = [clip, partial, show]
+        let all = LibraryResults(items: folderItems, filter: LibraryFilter(order: .name))
+        XCTAssertEqual(all.visible.first, partial)
+        XCTAssertEqual(all.previewURLs, [show.url, clip.url])
+        XCTAssertEqual(all.totalBytes, 76)
+        XCTAssertEqual(all.countLabel, "3 files")
+        XCTAssertEqual(all.item(show.url), show)
+        let subset = LibraryResults(items: folderItems, filter: LibraryFilter(kind: .replays))
+        XCTAssertEqual(subset.previewURLs, [clip.url])
+        XCTAssertNil(subset.item(show.url))
+        XCTAssertEqual(subset.countLabel, "1 of 3 files")
+        XCTAssertEqual(subset.totalBytes, 20)
+        let brokenOnly = LibraryResults(items: [partial])
+        XCTAssertTrue(brokenOnly.previewURLs.isEmpty)
+        XCTAssertEqual(brokenOnly.countLabel, "1 file")
+    }
+
     func testReplayCutKeepsKeyframeBeforeBoundaryAcrossTimestampWrap() {
         let buffer = ReplayBuffer(seconds: 60)
         let start = UInt32.max - 10_000

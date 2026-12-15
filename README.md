@@ -28,7 +28,7 @@ The downloadable build uses an Apple Development signature and has no Apple nota
 
 Press **⌘K** to open [Quick Actions](docs/images/studio-actions.png). Type a scene, tool, or platform name. Use ↑ and ↓ to choose a result, Return to run it, or Escape to close. Searching for a service opens its [connection settings](docs/images/studio-connection.png) without enabling it. Searching for “go live” opens Preflight.
 
-Open **Studio** at the top left or use the Studio menu in the menu bar.
+Open **Studio** at the top left or use the Studio menu in the menu bar. If [several messages](docs/images/studio-recovery.png) arrive together, choose **View All** to review them individually.
 
 | Tool | What you can do |
 | --- | --- |
@@ -37,7 +37,7 @@ Open **Studio** at the top left or use the Studio menu in the menu bar.
 | [Scenes](docs/images/studio-scenes.png) | Add and arrange layers, create a [muted slate](docs/images/studio-slate.png), or save and reorder layouts. The first nine scenes get numbered shortcuts in their displayed order. |
 | [Profiles](docs/images/studio-profiles.png) | Save, rename, replace and apply profiles for output settings, crop, mixer, replay length, platforms and scene. Apply while idle. Each service keeps its current server and key. |
 | [Recording](docs/images/studio-recording.png) | Schedule a recording, set an automatic stop for the current take, choose a low-storage warning, or start a 30, 60, 90 or 120 second replay buffer. |
-| [Library](docs/images/studio-library.png) | Search by name or extension. Filter recordings, replays and interrupted files, sort by date, size or name, preview and rename files, copy paths or recover interrupted takes. |
+| [Library](docs/images/studio-library.png) | Search and sort recordings, replays and interrupted takes. Press Space on a completed file for Quick Look or drag it into an editor. Right-click to rename or copy its path. Use Recover Copy for interrupted files. |
 | [Performance](docs/images/studio-performance.png) | Check missed frames, render time, encoder drops and upload history. Performance mode limits the preview to 12 fps and 640 pixels on the long side. |
 | [Shortcuts](docs/images/studio-shortcuts.png) | See in-app shortcuts and enable optional global controls for recording, pause, replay, live, microphone and scenes. |
 | Updates | Check for a new release or opt in to updating on quit. Automatic updates check GitHub at launch and verify the archive hash, bundle ID, version and Apple signing team. The in-app updater keeps the previous bundle as a hidden backup. |
@@ -126,6 +126,7 @@ Run the local media checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. 
 | `⌘,` | Open Workspace settings |
 | `⌘⇧B` | Review Preflight |
 | `⌘⇧O` | Open the recording Library |
+| `⌘F` / `Space` | Search the Library / preview the selected file in Quick Look |
 | `⌘⌥I` | Show or hide the inspector |
 | `⌃⌘M` | Collapse or expand the mixer |
 | `⌘⇧G` | Show or hide framing guides |

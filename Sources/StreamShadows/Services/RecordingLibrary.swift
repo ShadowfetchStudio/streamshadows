@@ -52,6 +52,31 @@ struct LibraryFilter: Equatable, Sendable {
     }
 }
 
+/// Resolve counts, byte totals and the Quick Look order off the main thread.
+/// Recovery fragments can only be revealed or repaired, never previewed.
+struct LibraryResults: Sendable {
+    let visible: [RecordingItem]
+    let previewURLs: [URL]
+    let totalBytes: Int64
+    let countLabel: String
+
+    init(items: [RecordingItem] = [], filter: LibraryFilter = .init()) {
+        visible = filter.matches(items)
+        previewURLs = visible.compactMap { $0.partial ? nil : $0.url }
+        totalBytes = visible.reduce(0) { sum, item in
+            let (value, overflow) = sum.addingReportingOverflow(item.size)
+            return overflow ? .max : value
+        }
+        let total = items.count == 1 ? "1 file" : "\(items.count) files"
+        countLabel = visible.count == items.count ? total : "\(visible.count) of \(total)"
+    }
+
+    func item(_ url: URL?) -> RecordingItem? {
+        guard let url else { return nil }
+        return visible.first { $0.id == url }
+    }
+}
+
 enum RecordingLibrary {
     static func isPartial(_ url: URL) -> Bool {
         let stem = url.deletingPathExtension().lastPathComponent

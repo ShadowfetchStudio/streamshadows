@@ -8,8 +8,9 @@ struct LibraryView: View {
     @State private var rename: RecordingItem?
     @State private var filename = ""
     @State private var filter = LibraryFilter()
-    @State private var visible: [RecordingItem] = []
-    @State private var totalBytes: Int64 = 0
+    @State private var results = LibraryResults()
+    @State private var selection: URL?
+    @FocusState private var searching: Bool
     @State private var scanRevision = 0
     private struct Query: Equatable {
         let filter: LibraryFilter
@@ -23,9 +24,13 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Button { searching = true } label: {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain).keyboardShortcut("f").help("Search Library (⌘F)")
+                    .accessibilityLabel("Search Library")
                     TextField("Search names or file types", text: $filter.query)
-                        .textFieldStyle(.plain).accessibilityLabel("Search library")
+                        .textFieldStyle(.plain).focused($searching).accessibilityLabel("Search library")
                     if !filter.query.isEmpty {
                         Button { filter.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).accessibilityLabel("Clear search")
@@ -54,7 +59,7 @@ struct LibraryView: View {
             else if items.isEmpty {
                 ContentUnavailableView("No Recordings Yet", systemImage: "film.stack",
                                        description: Text("MP4, MKV and MOV files in your recording folder appear here."))
-            } else if visible.isEmpty {
+            } else if results.visible.isEmpty {
                 ContentUnavailableView {
                     Label("No Matching Files", systemImage: "magnifyingglass")
                 } description: {
@@ -63,18 +68,18 @@ struct LibraryView: View {
                     Button("Clear Filters") { filter = LibraryFilter() }
                 }
             } else {
-                List(visible) { item in
-                    itemRow(item)
-                }
-                .listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 12))
-                .quickLookPreview($preview)
+                fileList
             }
             HStack {
                 Label(model.recordingsFolder.lastPathComponent, systemImage: "folder")
                     .lineLimit(1).truncationMode(.middle).help(model.recordingDirectoryPath)
                 Spacer()
                 if !loading {
-                    Text("\(visible.count) of \(items.count) files · \(LocalRecorder.formatByteCount(totalBytes))")
+                    if results.item(selection)?.partial == false {
+                        Text("Space for Quick Look").lineLimit(1)
+                        Spacer()
+                    }
+                    Text("\(results.countLabel) · \(LocalRecorder.formatByteCount(results.totalBytes))")
                         .monospacedDigit().fixedSize()
                 }
             }.font(.callout).foregroundStyle(StudioStyle.secondaryInk)
@@ -96,13 +101,13 @@ struct LibraryView: View {
         .task(id: Query(filter: filter, revision: scanRevision)) {
             guard scanRevision > 0 else { return }
             let search = filter, source = items
-            let matches = await Task.detached(priority: .userInitiated) { search.matches(source) }.value
+            let next = await Task.detached(priority: .userInitiated) {
+                LibraryResults(items: source, filter: search)
+            }.value
             guard !Task.isCancelled else { return }
-            visible = matches
-            totalBytes = matches.reduce(0) { sum, item in
-                let (value, overflow) = sum.addingReportingOverflow(item.size)
-                return overflow ? .max : value
-            }
+            results = next
+            if next.item(selection) == nil { selection = nil }
+            if next.item(preview)?.partial != false { preview = nil }
             loading = false
         }
         .onChange(of: model.lastRecordingURL) { refresh += 1 }
@@ -130,6 +135,48 @@ struct LibraryView: View {
         }
     }
 
+    private var fileList: some View {
+        List(results.visible, selection: $selection) { item in
+            if item.partial {
+                itemRow(item)
+            } else {
+                itemRow(item).draggable(item.url)
+            }
+        }
+        .listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 12))
+        .contextMenu(forSelectionType: URL.self) { urls in
+            if let item = results.item(urls.first) {
+                if !item.partial {
+                    Button("Quick Look") { preview = item.url }
+                    fileActions(item)
+                    Divider()
+                }
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+            }
+        } primaryAction: { urls in
+            if let item = results.item(urls.first), !item.partial { preview = item.url }
+        }
+        .onKeyPress(.space) {
+            guard let item = results.item(selection), !item.partial else { return .ignored }
+            preview = preview == item.url ? nil : item.url
+            return .handled
+        }
+        .quickLookPreview($preview, in: results.previewURLs)
+    }
+
+    @ViewBuilder
+    private func fileActions(_ item: RecordingItem) -> some View {
+        Button("Open") { NSWorkspace.shared.open(item.url) }
+        Button("Rename…") {
+            filename = item.url.deletingPathExtension().lastPathComponent
+            rename = item
+        }
+        Button("Copy File Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(item.url.path, forType: .string)
+        }
+    }
+
     private func itemRow(_ item: RecordingItem) -> some View {
         HStack(spacing: 10) {
             let symbol = item.partial ? "exclamationmark.triangle" : item.isReplay ? "gobackward" : "film"
@@ -153,17 +200,7 @@ struct LibraryView: View {
             } else {
                 Button("Preview") { preview = item.url }
                     .accessibilityLabel("Preview \(item.title)")
-                Menu {
-                    Button("Open") { NSWorkspace.shared.open(item.url) }
-                    Button("Rename…") {
-                        filename = item.url.deletingPathExtension().lastPathComponent
-                        rename = item
-                    }
-                    Button("Copy File Path") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(item.url.path, forType: .string)
-                    }
-                } label: { Image(systemName: "ellipsis.circle") }
+                Menu { fileActions(item) } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Options for \(item.title)")
             }
             Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
