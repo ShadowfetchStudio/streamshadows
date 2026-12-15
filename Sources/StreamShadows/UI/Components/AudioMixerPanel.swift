@@ -3,112 +3,170 @@ import SwiftUI
 struct AudioMixerPanel: View {
     @ObservedObject var viewModel: StreamViewModel
     @State private var showMicProcessingPopover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "slider.horizontal.3")
-                    .foregroundStyle(StudioStyle.accentInk)
-                    .accessibilityHidden(true)
-                Text("Audio mixer")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 4)
-
-                Menu {
-                    Button("Off") {
-                        viewModel.mixMonitoringEnabled = false
-                        viewModel.micMonitoringEnabled = false
-                    }
-                    Button("Processed microphone") {
-                        viewModel.mixMonitoringEnabled = false
-                        viewModel.micMonitoringEnabled = true
-                    }.disabled(!viewModel.hasMicPermission || viewModel.microphones.isEmpty)
-                    Button("Outgoing mix") {
-                        viewModel.micMonitoringEnabled = false
-                        viewModel.mixMonitoringEnabled = true
-                    }
-                    Divider()
-                    Text("Use headphones to prevent feedback.")
-                } label: {
-                    Label(viewModel.mixMonitoringEnabled ? "Mix on" : viewModel.micMonitoringEnabled ? "Mic on" : "Monitor",
-                          systemImage: "headphones").font(.caption.weight(.medium))
-                }
-                .fixedSize().controlSize(.small)
-                .help("Monitor the processed microphone or the outgoing mix in headphones")
-
                 Button {
-                    showMicProcessingPopover.toggle()
-                } label: {
-                    Label(micProcessingActive ? "Mic FX on" : "Mic FX", systemImage: "waveform.badge.mic")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .tint(micProcessingActive ? StudioStyle.accent : nil)
-                .controlSize(.small)
-                .popover(isPresented: $showMicProcessingPopover, arrowEdge: .top) {
-                    micProcessingPopover
-                }
-                .accessibilityLabel("Microphone processing")
-                .accessibilityValue(micProcessingStatus)
-                .help(micProcessingStatus)
-
-                if !viewModel.microphones.isEmpty {
-                    Picker("Microphone input", selection: Binding(
-                        get: { viewModel.selectedMicID ?? "" },
-                        set: { viewModel.selectMicrophone($0.isEmpty ? nil : $0) }
-                    )) {
-                        ForEach(viewModel.microphones) { mic in
-                            Text(mic.name).tag(mic.id)
-                        }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                        viewModel.toggleMixer()
                     }
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(maxWidth: 200)
-                    .labelsHidden()
-                    .help("Select microphone input")
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: viewModel.mixerCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.caption.weight(.bold)).frame(width: 14)
+                        Text("Audio Mixer").font(.headline)
+                    }
+                    .frame(height: 25).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(viewModel.mixerCollapsed ? "Expand audio mixer" : "Collapse audio mixer")
+                .help("Toggle mixer controls (⌃⌘M)")
+                if viewModel.mixerCollapsed {
+                    compactMixer
+                } else {
+                    Spacer(minLength: 4)
+                    audioTools
                 }
             }
-
-            HStack(alignment: .top, spacing: 8) {
-                mixerStrip(
-                    title: "Desktop Sound",
-                    compactTitle: "Desktop",
-                    icon: "speaker.wave.2.fill",
-                    isEnabled: $viewModel.systemAudioEnabled,
-                    isMuted: $viewModel.systemAudioMuted,
-                    volume: $viewModel.systemAudioVolume,
-                    maxVolume: 1.5,
-                    peak: \.systemPeak,
-                    unavailableMessage: viewModel.sourceMode.usesScreen ? nil : "Screen capture only",
-                    showsDuckingBadge: true
-                )
-                mixerStrip(
-                    title: "Microphone",
-                    icon: "mic.fill",
-                    isEnabled: $viewModel.micAudioEnabled,
-                    isMuted: $viewModel.micAudioMuted,
-                    volume: $viewModel.micAudioVolume,
-                    maxVolume: 2,
-                    peak: \.micPeak,
-                    unavailableMessage: micUnavailableMessage
-                )
-                mixerStrip(
-                    title: "Master Output",
-                    icon: "waveform",
-                    isMuted: $viewModel.masterMuted,
-                    volume: $viewModel.masterVolume,
-                    maxVolume: 1.5,
-                    peak: \.masterPeak
-                )
+            if !viewModel.mixerCollapsed {
+                channelStrips
             }
         }
-        .padding(13)
-        .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 13).padding(.vertical, viewModel.mixerCollapsed ? 7 : 10)
+        .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 15))
         .overlay {
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 15)
                 .strokeBorder(StudioStyle.border, lineWidth: 1)
                 .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private var compactMixer: some View {
+        Divider().frame(height: 18)
+        compactMute("Desktop", symbol: "speaker.wave.2.fill", muted: $viewModel.systemAudioMuted)
+            .disabled(!viewModel.sourceMode.usesScreen || !viewModel.hasScreenPermission || !viewModel.systemAudioEnabled)
+        compactMute("Mic", symbol: "mic.fill", muted: $viewModel.micAudioMuted)
+            .disabled(micUnavailableMessage != nil || !viewModel.micAudioEnabled)
+        Divider().frame(height: 18)
+        compactMute("Master", symbol: "waveform", muted: $viewModel.masterMuted)
+        LevelMeterView(meters: viewModel.meterDisplay, name: "Master Output", peak: \.masterPeak,
+                       isMuted: viewModel.masterMuted)
+        if viewModel.mixMonitoringEnabled || viewModel.micMonitoringEnabled {
+            Button {
+                viewModel.mixMonitoringEnabled = false
+                viewModel.micMonitoringEnabled = false
+            } label: { Image(systemName: "headphones") }
+            .controlSize(.small)
+            .accessibilityLabel("Stop headphone monitoring").help("Stop headphone monitoring")
+        }
+    }
+
+    private func compactMute(_ name: String, symbol: String, muted: Binding<Bool>) -> some View {
+        let action = (muted.wrappedValue ? "Unmute " : "Mute ") + name
+        return Button { muted.wrappedValue.toggle() } label: {
+            Label(name, systemImage: muted.wrappedValue ? "speaker.slash.fill" : symbol)
+                .font(.callout.weight(.medium)).lineLimit(1).fixedSize()
+                .foregroundStyle(muted.wrappedValue ? StudioStyle.dangerInk : .primary)
+                .frame(height: 25).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(action).accessibilityLabel(action)
+    }
+
+    @ViewBuilder
+    private var audioTools: some View {
+        Menu {
+            Button(!viewModel.mixMonitoringEnabled && !viewModel.micMonitoringEnabled ? "✓ Off" : "Off") {
+                viewModel.mixMonitoringEnabled = false
+                viewModel.micMonitoringEnabled = false
+            }
+            Button(viewModel.micMonitoringEnabled ? "✓ Processed microphone" : "Processed microphone") {
+                viewModel.mixMonitoringEnabled = false
+                viewModel.micMonitoringEnabled = true
+            }.disabled(!viewModel.hasMicPermission || viewModel.microphones.isEmpty)
+            Button(viewModel.mixMonitoringEnabled ? "✓ Outgoing mix" : "Outgoing mix") {
+                viewModel.micMonitoringEnabled = false
+                viewModel.mixMonitoringEnabled = true
+            }
+            Divider()
+            Text("Use headphones to prevent feedback.")
+        } label: {
+            Label(viewModel.mixMonitoringEnabled ? "Mix on" : viewModel.micMonitoringEnabled ? "Mic on" : "Monitor",
+                  systemImage: "headphones").font(.callout.weight(.medium))
+        }
+        .fixedSize().controlSize(.small)
+        .help("Monitor the processed microphone or the outgoing mix in headphones")
+
+        Button {
+            showMicProcessingPopover.toggle()
+        } label: {
+            Label(micProcessingActive ? "Mic FX on" : "Mic FX", systemImage: "waveform.badge.mic")
+                .font(.callout.weight(.medium))
+        }
+        .buttonStyle(.bordered)
+        .tint(micProcessingActive ? StudioStyle.accent : nil)
+        .controlSize(.small)
+        .popover(isPresented: $showMicProcessingPopover, arrowEdge: .top) {
+            micProcessingPopover
+        }
+        .accessibilityLabel("Microphone processing")
+        .accessibilityValue(micProcessingStatus)
+        .help(micProcessingStatus)
+
+        if !viewModel.microphones.isEmpty {
+            Picker("Microphone input", selection: Binding(
+                get: { viewModel.selectedMicID ?? "" },
+                set: { viewModel.selectMicrophone($0.isEmpty ? nil : $0) }
+            )) {
+                ForEach(viewModel.microphones) { mic in
+                    Text(mic.name).tag(mic.id)
+                }
+            }
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .frame(maxWidth: 186)
+            .labelsHidden()
+            .help("Select microphone input")
+        }
+    }
+
+    private var channelStrips: some View {
+        HStack(alignment: .top, spacing: 12) {
+            mixerStrip(
+                title: "Desktop Sound",
+                compactTitle: "Desktop",
+                icon: "speaker.wave.2.fill",
+                isEnabled: $viewModel.systemAudioEnabled,
+                isMuted: $viewModel.systemAudioMuted,
+                volume: $viewModel.systemAudioVolume,
+                maxVolume: 1.5,
+                peak: \.systemPeak,
+                unavailableMessage: !viewModel.sourceMode.usesScreen ? "Screen capture only" :
+                    (viewModel.hasScreenPermission ? nil : "Needs screen access"),
+                showsDuckingBadge: true
+            )
+            Divider().frame(height: 72)
+            mixerStrip(
+                title: "Microphone",
+                icon: "mic.fill",
+                isEnabled: $viewModel.micAudioEnabled,
+                isMuted: $viewModel.micAudioMuted,
+                volume: $viewModel.micAudioVolume,
+                maxVolume: 2,
+                peak: \.micPeak,
+                unavailableMessage: micUnavailableMessage
+            )
+            Divider().frame(height: 72)
+            mixerStrip(
+                title: "Master Output",
+                icon: "waveform",
+                isMuted: $viewModel.masterMuted,
+                volume: $viewModel.masterVolume,
+                maxVolume: 1.5,
+                peak: \.masterPeak
+            )
         }
     }
 
@@ -204,11 +262,11 @@ struct AudioMixerPanel: View {
         let isActive = (isEnabled?.wrappedValue ?? true) && unavailableMessage == nil
         let gainLabel = volume.wrappedValue.formatted(.percent.precision(.fractionLength(0)))
         let muteAction = isMuted.wrappedValue ? "Unmute \(title)" : "Mute \(title)"
-        return VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(isActive && !isMuted.wrappedValue ? StudioStyle.accentInk : Color.secondary)
+                    .foregroundStyle(isActive && !isMuted.wrappedValue ? StudioStyle.accentInk : StudioStyle.secondaryInk)
                     .accessibilityHidden(true)
                 ViewThatFits(in: .horizontal) {
                     Text(title).fixedSize(horizontal: true, vertical: false)
@@ -225,7 +283,8 @@ struct AudioMixerPanel: View {
                 if let isEnabled {
                     Toggle("Enable \(title)", isOn: isEnabled)
                         .toggleStyle(.switch)
-                        .controlSize(.mini)
+                        .controlSize(.small)
+                        .tint(StudioStyle.accent)
                         .labelsHidden()
                         .disabled(unavailableMessage != nil)
                 }
@@ -235,8 +294,10 @@ struct AudioMixerPanel: View {
             Group {
                 if let unavailableMessage {
                     Text(unavailableMessage)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                        .foregroundStyle(StudioStyle.secondaryInk)
+                } else if !isActive {
+                    Text("Off").font(.caption.weight(.medium)).foregroundStyle(StudioStyle.secondaryInk)
                 } else {
                     LevelMeterView(meters: viewModel.meterDisplay, name: title, peak: peak, isMuted: !isActive || isMuted.wrappedValue)
                 }
@@ -248,14 +309,14 @@ struct AudioMixerPanel: View {
                     isMuted.wrappedValue.toggle()
                 } label: {
                     Image(systemName: isMuted.wrappedValue ? "speaker.slash.fill" : "speaker.wave.1.fill")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(isMuted.wrappedValue ? StudioStyle.accentInk : Color.secondary)
-                        .frame(width: 24, height: 22)
-                        .background(isMuted.wrappedValue ? StudioStyle.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(isMuted.wrappedValue ? StudioStyle.dangerInk : StudioStyle.secondaryInk)
+                        .frame(width: 26, height: 24)
+                        .background(isMuted.wrappedValue ? StudioStyle.dangerInk.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(unavailableMessage != nil)
+                .disabled(!isActive)
                 .accessibilityLabel(muteAction)
                 .help(muteAction)
 
@@ -274,24 +335,17 @@ struct AudioMixerPanel: View {
                 Button {
                     volume.wrappedValue = 1
                 } label: {
-                    Text(gainLabel).font(.caption.monospacedDigit())
-                        .frame(minWidth: 32, alignment: .trailing)
+                    Text(gainLabel).font(.callout.monospacedDigit())
+                        .frame(minWidth: 37, minHeight: 24, alignment: .trailing)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .disabled(!isActive || volume.wrappedValue == 1)
+                .foregroundStyle(StudioStyle.secondaryInk)
+                .disabled(!isActive)
                 .accessibilityLabel("Reset \(title) gain to 100 percent")
                 .help("Reset gain to 100%")
             }
         }
-        .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(StudioStyle.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9))
-        .overlay {
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(StudioStyle.border.opacity(0.55), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
     }
 }
 

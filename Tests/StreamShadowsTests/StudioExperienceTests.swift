@@ -1,0 +1,244 @@
+import AppKit
+import ImageIO
+import Security
+import SwiftUI
+import XCTest
+@testable import StreamShadows
+
+final class StudioExperienceTests: XCTestCase {
+    private struct EmptyKeys: StreamKeyStorage, WidgetAddressStorage {
+        func loadStreamKey(for platform: StreamingPlatform) -> String { "" }
+        func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus { errSecSuccess }
+        func load(account: String) -> String { "" }
+        func save(_ key: String, account: String) -> OSStatus { errSecSuccess }
+        func delete(account: String) -> OSStatus { errSecSuccess }
+    }
+
+    @MainActor
+    private func studio(_ defaults: UserDefaults) -> StreamViewModel {
+        StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys(), browserKeychain: EmptyKeys())
+    }
+
+    @MainActor
+    func testFocusRestoresLayoutAndGuidesPersistInLocalSettings() throws {
+        let suite = "Studio-Layout-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        XCTAssertTrue(model.inspectorVisible)
+        XCTAssertTrue(model.visibleGuides.isEmpty)
+        model.runQuickAction(.guide(.safeArea))
+        model.toggleGuide(.thirds)
+        XCTAssertEqual(model.visibleGuides, [.safeArea, .thirds])
+        model.runQuickAction(.guides)
+        XCTAssertTrue(model.visibleGuides.isEmpty)
+        model.runQuickAction(.guides)
+        model.toggleGuide(.safeArea)
+        model.toggleGuide(.thirds)
+        XCTAssertTrue(model.visibleGuides.isEmpty)
+        model.guidesVisible = true
+        XCTAssertEqual(model.visibleGuides, [.thirds])
+        model.toggleGuide(.vertical)
+        model.toggleMixer()
+        model.toggleInspector()
+        model.runQuickAction(.focus)
+        XCTAssertTrue(model.isFocusPreview)
+        let restored = studio(defaults)
+        XCTAssertTrue(restored.mixerCollapsed)
+        XCTAssertFalse(restored.inspectorVisible)
+        XCTAssertFalse(restored.isFocusPreview)
+        XCTAssertEqual(restored.visibleGuides, [.vertical, .thirds])
+        restored.isFocusPreview = true
+        restored.runQuickAction(.output(.engine))
+        XCTAssertTrue(restored.inspectorVisible)
+        XCTAssertEqual(restored.inspectorTab, .output)
+        XCTAssertEqual(restored.outputSection, .engine)
+        restored.runQuickAction(.resetLayout)
+        XCTAssertFalse(restored.mixerCollapsed)
+        XCTAssertEqual(restored.inspectorTab, .sources)
+        XCTAssertFalse(restored.guidesVisible)
+        XCTAssertFalse(restored.isEncodingActive)
+    }
+
+    func testPreviewOverlaysRespectLetterboxAndPortraitPadding() {
+        let bounds = CGRect(x: 10, y: 20, width: 640, height: 640)
+        let landscape = PreviewGuide.fittedRect(image: CGSize(width: 1920, height: 1080), in: bounds)
+        XCTAssertEqual(landscape, CGRect(x: 10, y: 160, width: 640, height: 360))
+        let portrait = PreviewGuide.fittedRect(image: CGSize(width: 9, height: 16), in: landscape)
+        XCTAssertEqual(portrait, CGRect(x: 228.75, y: 160, width: 202.5, height: 360))
+        XCTAssertEqual(PreviewGuide.fittedRect(image: .zero, in: bounds), .zero)
+        XCTAssertEqual(PreviewGuide.fittedRect(image: CGSize(width: 9, height: 16), in: .zero), .zero)
+    }
+
+    func testPreviewPNGContainsOnlyTheCapturedPixels() throws {
+        let url = TestStorage.root.appendingPathComponent("\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 90, bitsPerComponent: 8, bytesPerRow: 640,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+        let frame = try XCTUnwrap(context.makeImage())
+        try PreviewExporter.write(frame, to: url)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let restored = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(restored.width, 160)
+        XCTAssertEqual(restored.height, 90)
+        context.clear(CGRect(x: 0, y: 0, width: 160, height: 90))
+        context.draw(restored, in: CGRect(x: 0, y: 0, width: 160, height: 90))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        XCTAssertTrue((0..<(160 * 90)).allSatisfy { i in
+            pixels[i * 4] == 255 && pixels[i * 4 + 1] == 0 && pixels[i * 4 + 2] == 0
+        })
+        XCTAssertThrowsError(try PreviewExporter.write(frame, to: url.appendingPathExtension("mov")))
+    }
+
+    @MainActor
+    func testPracticeSlateRequiresNoCaptureAndDoesNotLoadCustomLayers() throws {
+        let suite = "Studio-Practice-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        let old = try XCTUnwrap(model.scenes.firstIndex { $0.id == "starting" })
+        model.scenes[old].layers = [StudioLayer(kind: .browser, content: "")]
+        model.scenes[old].micAudioMuted = false
+        model.streamState = .starting
+        model.tryPracticeSlate()
+        XCTAssertNil(model.activeSceneID)
+        model.streamState = .idle
+        model.tryPracticeSlate()
+        XCTAssertNotEqual(model.activeSceneID, "starting")
+        XCTAssertEqual(model.layers.map(\.kind), [.text])
+        XCTAssertEqual(model.layers.first?.content, "Starting Soon")
+        XCTAssertTrue(model.systemAudioMuted && model.micAudioMuted)
+        XCTAssertFalse(model.isEncodingActive || model.hasCameraPermission || model.hasScreenPermission)
+        XCTAssertNil(model.captureSetupIssue)
+        XCTAssertFalse(model.hasSceneEdits)
+    }
+
+    @MainActor
+    func testSceneOrderKeepsBindingsAcrossCopiesRemovalAndRelaunch() throws {
+        let suite = "Studio-Order-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        model.applyScene(at: 0)
+        model.saveProfile(named: "Live")
+        model.duplicateScene("gameplay")
+        let copy = model.scenes[1]
+        XCTAssertNotEqual(copy.id, "gameplay")
+        XCTAssertEqual(model.activeSceneID, "gameplay")
+        model.renameScene(copy.id, to: "  Café  ")
+        model.moveScene(copy.id, by: -1)
+        model.moveScene(copy.id, by: -1)
+        XCTAssertEqual(model.scenes.first?.name, "Café")
+        model.applyScene(at: 0)
+        XCTAssertEqual(model.previousSceneID, "gameplay")
+        model.micAudioMuted.toggle()
+        XCTAssertTrue(model.hasSceneEdits)
+        model.saveCurrentLayoutToScene(copy.id)
+        let reopened = studio(defaults)
+        XCTAssertEqual(reopened.scenes.first?.id, copy.id)
+        XCTAssertEqual(reopened.activeSceneID, copy.id)
+        XCTAssertTrue(reopened.micAudioMuted)
+        XCTAssertFalse(reopened.hasSceneEdits)
+        let profile = try XCTUnwrap(reopened.profiles.first)
+        XCTAssertEqual(profile.sceneID, "gameplay")
+        reopened.applyProfile(profile)
+        XCTAssertEqual(reopened.activeSceneID, "gameplay")
+        reopened.removeScene("gameplay")
+        XCTAssertNil(reopened.profiles.first?.sceneID)
+        XCTAssertNil(reopened.activeSceneID)
+        for scene in reopened.scenes { reopened.removeScene(scene.id) }
+        XCTAssertEqual(reopened.scenes.count, 1)
+    }
+
+    @MainActor
+    func testQuickActionsFindScenesAndToolsWithoutIndexingSecretsOrStartingOutput() throws {
+        let suite = "Studio-Search-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        model.destinations = [.init(platform: .youtube, isEnabled: true, streamKey: "private-fixture")]
+        model.layers = [StudioLayer(kind: .text, content: "private-fixture")]
+        model.renameScene("gameplay", to: "Café")
+        let list = model.quickActions
+        XCTAssertEqual(Set(list.map(\.id)).count, list.count)
+        XCTAssertEqual(QuickAction.matches(" scene   CAFE ", in: list).first?.id, .scene("gameplay"))
+        XCTAssertEqual(QuickAction.matches("test encoder", in: list).first?.id, .tool(.preflight))
+        XCTAssertEqual(QuickAction.matches("ffmpeg", in: list).first?.id, .output(.engine))
+        XCTAssertTrue(QuickAction.matches("private-fixture", in: list).isEmpty)
+        model.showsCommands = true
+        model.runQuickAction(try XCTUnwrap(QuickAction.matches("go live", in: list).first).id)
+        XCTAssertEqual(model.studioTool, .preflight)
+        XCTAssertFalse(model.showsCommands)
+        XCTAssertFalse(model.isEncodingActive)
+        model.studioTool = nil
+        model.removeScene("gameplay")
+        model.runQuickAction(.scene("gameplay"))
+        XCTAssertNil(model.activeSceneID)
+    }
+
+    @MainActor
+    func testCommandFieldHandlesArrowReturnFilterAndEscape() async throws {
+        _ = NSApplication.shared
+        let suite = "Studio-Keyboard-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        let frame = CGRect(x: 0, y: 0, width: 900, height: 640)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+
+        func searchField(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap(searchField).first
+        }
+
+        func open() async throws -> NSTextView {
+            model.showsCommands = true
+            let host = NSHostingView(rootView: QuickActionsPanel(model: model).frame(width: frame.width, height: frame.height))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            let field = try XCTUnwrap(searchField(host))
+            XCTAssertTrue(window.makeFirstResponder(field))
+            return try XCTUnwrap(field.currentEditor() as? NSTextView)
+        }
+
+        let editor = try await open()
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        try await Task.sleep(for: .milliseconds(50))
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(model.studioTool, .performance)
+        XCTAssertFalse(model.showsCommands)
+        model.studioTool = nil
+
+        let search = try await open()
+        search.insertText("no such command", replacementRange: NSRange(location: 0, length: 0))
+        try await Task.sleep(for: .milliseconds(70))
+        search.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertNil(model.studioTool)
+        XCTAssertTrue(model.showsCommands)
+        search.insertText("folder", replacementRange: NSRange(location: 0, length: search.string.utf16.count))
+        try await Task.sleep(for: .milliseconds(70))
+        search.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(model.outputSection, .recording)
+        XCTAssertFalse(model.showsCommands)
+
+        let cancel = try await open()
+        cancel.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertFalse(model.showsCommands)
+        XCTAssertFalse(model.isEncodingActive)
+    }
+
+    func testLevelReadingsStayFiniteAtFullScaleAndSilenceIsExplicit() {
+        XCTAssertEqual(MeterReading(amplitude: 1).label, "0 dB")
+        XCTAssertEqual(MeterReading(amplitude: 0.5).label, "-6 dB")
+        XCTAssertEqual(MeterReading(amplitude: 30).label, "0 dB")
+        XCTAssertEqual(MeterReading(amplitude: 0.0001).label, "<−48 dB")
+        for value: Float in [0, -2, .nan, .infinity] {
+            XCTAssertEqual(MeterReading(amplitude: value).label, "−∞ dB")
+        }
+    }
+}

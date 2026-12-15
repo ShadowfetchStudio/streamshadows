@@ -131,6 +131,23 @@ final class StudioSnapshotTests: XCTestCase {
         ]
         try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-dark.png"))
+        model.showsCommands = true
+        try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 1000, height: 680),
+                         to: output.appendingPathComponent("studio-actions.png"))
+        model.showsCommands = false
+        model.isFocusPreview = true
+        model.selectedGuides = [.thirds, .safeArea, .vertical]
+        model.guidesVisible = true
+        try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 780),
+                         to: output.appendingPathComponent("studio-focus.png"))
+        model.isFocusPreview = false
+        model.guidesVisible = false
+        model.mixerCollapsed = true
+        model.micAudioMuted = true
+        try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-mixer.png"))
+        model.micAudioMuted = false
+        model.mixerCollapsed = false
         // A congested uplink: congestion control lowered the bitrate to keep the delay bounded.
         let multipleDestinations = model.destinations
         model.destinations = multipleDestinations.map { destination in
@@ -244,8 +261,9 @@ final class StudioSnapshotTests: XCTestCase {
                         size: CGSize, to url: URL) async throws {
         _ = NSApplication.shared
         let bounds = CGRect(origin: .zero, size: size)
+        model.inspectorTab = tab
         let root = model.studioTool == nil
-            ? AnyView(ContentView(viewModel: model, inspectorTab: tab))
+            ? AnyView(ContentView(viewModel: model))
             : AnyView(StudioTools(model: model))
         let content = root
             .frame(width: size.width, height: size.height)

@@ -98,6 +98,7 @@ public final class StreamViewModel: ObservableObject {
     @Published var fillScreen = false { didSet { storePreference(fillScreen, forKey: "fillScreen"); updateCompositorConfig() } }
     @Published var performanceMode = false { didSet { storePreference(performanceMode, forKey: "performanceMode"); updateCompositorConfig() } }
     @Published public var scenes: [ScenePreset] = ScenePreset.defaults
+    @Published var previousSceneID: String?
     @Published public var activeSceneID: String? {
         didSet {
             if let activeSceneID { defaults.set(activeSceneID, forKey: "activeSceneID") }
@@ -116,7 +117,18 @@ public final class StreamViewModel: ObservableObject {
     @Published var studioAppearance: StudioAppearance = .system { didSet { storePreference(studioAppearance.rawValue, forKey: "studioAppearance") } }
     @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox { didSet { storePreference(encoderPreference.rawValue, forKey: "encoderPreference") } }
     @Published public var latencyMode: StreamLatencyMode = .ultraLow { didSet { storePreference(latencyMode.rawValue, forKey: "streamLatencyMode") } }
-    @Published public var isFocusPreview: Bool = false
+    @Published public var isFocusPreview = false
+    @Published var inspectorHidden = false { didSet { storePreference(inspectorHidden, forKey: "inspectorHidden") } }
+    @Published var mixerCollapsed = false { didSet { storePreference(mixerCollapsed, forKey: "mixerCollapsed") } }
+    @Published var inspectorTab: InspectorTab = .sources
+    @Published var outputRequest = 0
+    var outputSection: OutputSection = .top
+    @Published var showsCommands = false
+    @Published var savingPreview = false
+    @Published var guidesVisible = false { didSet { storePreference(guidesVisible, forKey: "guidesVisible") } }
+    @Published var selectedGuides: Set<PreviewGuide> = [.thirds] {
+        didSet { storePreference(selectedGuides.map(\.rawValue).sorted(), forKey: "previewGuides") }
+    }
     @Published public var autoReconnectEnabled: Bool = true { didSet { storePreference(autoReconnectEnabled, forKey: "autoReconnectEnabled") } }
     @Published public var customFFmpegPath: String = "" { didSet { storePreference(customFFmpegPath, forKey: "customFFmpegPath"); refreshFFmpegDetection() } }
     @Published public var detectedFFmpegPath: String?
@@ -132,7 +144,9 @@ public final class StreamViewModel: ObservableObject {
     @Published public var recordingElapsedText: String = "00:00:00"
     @Published public var recordingFileSizeText: String = ""
     @Published public var lastRecordingURL: URL?
-    @Published var studioTool: StudioTool?
+    @Published var studioTool: StudioTool? {
+        didSet { if studioTool != nil && showsCommands { showsCommands = false } }
+    }
     @Published var lowStorageGB = 5 { didSet { storePreference(lowStorageGB, forKey: "lowStorageGB") } }
     @Published var recordingCapacity = ""
     @Published var schedule: RecordingSchedule?
@@ -232,9 +246,7 @@ public final class StreamViewModel: ObservableObject {
     static let protectedServerMarker = "keychain:ingest"
     let serverKeychain: any StreamKeyStorage
     private var isRequestingMicPermission = false
-    private var hasAutoPromptedMic = false
     private var isRequestingCameraPermission = false
-    private var hasAutoPromptedCamera = false
     private var spaceObserver: NSObjectProtocol?
     private var spaceRefreshTask: Task<Void, Never>?
     private var notificationObservers: [NSObjectProtocol] = []
@@ -287,7 +299,7 @@ public final class StreamViewModel: ObservableObject {
     public var captureSetupIssue: String? {
         if sourceMode == .slate { return nil }
         if sourceMode == .cameraOnly {
-            guard hasCameraPermission else { return "Grant Camera access in Sources to use Camera Only." }
+            guard hasCameraPermission else { return "Grant Camera access to preview video." }
             guard let selectedCameraID else { return "Connect a camera and select it in Sources." }
             guard captured.cameraID == selectedCameraID, captured.hasCameraFrame else {
                 return "Waiting for video from the selected camera."
@@ -295,7 +307,7 @@ public final class StreamViewModel: ObservableObject {
         } else {
             // The screen is the primary image in Screen + Cam. An unavailable
             // overlay should not interrupt an otherwise usable screen broadcast.
-            guard hasScreenPermission else { return "Grant Screen Recording access in Sources to capture your screen." }
+            guard hasScreenPermission else { return "Allow Screen Recording to capture a display or window." }
             switch screenTargetMode {
             case .display:
                 guard let selectedDisplayID else { return "Choose a connected display in Sources to capture." }
@@ -384,10 +396,12 @@ public final class StreamViewModel: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    let hadScreen = self.hasScreenPermission
+                    let previous = (self.hasScreenPermission, self.hasCameraPermission, self.hasMicPermission)
                     self.refreshPermissionStatus()
-                    if !hadScreen && self.hasScreenPermission {
+                    if previous != (self.hasScreenPermission, self.hasCameraPermission, self.hasMicPermission) {
                         await self.refreshAllDevices()
+                        self.reconfigureCameraCapture()
+                        self.reconfigureMicCapture()
                     } else if self.hasScreenPermission && self.sourceMode.usesScreen {
                         await self.refreshScreenSources()
                     }
@@ -529,7 +543,6 @@ public final class StreamViewModel: ObservableObject {
     public func requestCameraPermission() {
         guard !isRequestingCameraPermission else { return }
         isRequestingCameraPermission = true
-        hasAutoPromptedCamera = true
         Task {
             defer { isRequestingCameraPermission = false }
             let granted = await CaptureManager.requestCameraAccess()
@@ -538,6 +551,8 @@ public final class StreamViewModel: ObservableObject {
                 cameras = await Task.detached(priority: .userInitiated) { [captureManager] in captureManager.listCameras() }.value
                 chooseAvailableCamera()
                 reconfigureCameraCapture()
+            } else {
+                openSystemSettingsPrivacy("Privacy_Camera")
             }
         }
     }
@@ -545,7 +560,6 @@ public final class StreamViewModel: ObservableObject {
     public func requestMicPermission() {
         guard !isRequestingMicPermission else { return }
         isRequestingMicPermission = true
-        hasAutoPromptedMic = true
         Task {
             defer { isRequestingMicPermission = false }
             let granted = await CaptureManager.requestMicrophoneAccess()
@@ -554,6 +568,8 @@ public final class StreamViewModel: ObservableObject {
                 microphones = await Task.detached(priority: .userInitiated) { [captureManager] in captureManager.listMicrophones() }.value
                 chooseAvailableMicrophone()
                 reconfigureMicCapture()
+            } else {
+                openSystemSettingsPrivacy("Privacy_Microphone")
             }
         }
     }
@@ -604,6 +620,14 @@ public final class StreamViewModel: ObservableObject {
 
     private func discoverScreenSources() async {
         let physicalDisplays = CaptureManager.listConnectedDisplays()
+        // Enumerating SCShareableContent can itself open a permission prompt.
+        // Keep first launch and muted slates quiet until the user chooses Allow.
+        guard hasScreenPermission else {
+            updateDiscoveredDisplays(physicalDisplays)
+            windows = []
+            await reconfigureScreenCapture()
+            return
+        }
 
         do {
             let foundDisplays = try await captureManager.refreshDisplays()
@@ -851,7 +875,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     private func applyScreenSelection(forceRestart: Bool = false) async {
-        if sourceMode.usesScreen {
+        if sourceMode.usesScreen && hasScreenPermission {
             do {
                 switch screenTargetMode {
                 case .display:
@@ -916,19 +940,10 @@ public final class StreamViewModel: ObservableObject {
     private func reconfigureCameraCapture(forceRestart: Bool = false) {
         guard isBootstrapped else { return }
         if sourceMode.usesCamera, let camID = selectedCameraID {
-            let status = CaptureManager.cameraAuthorizationStatus()
-            if status == .notDetermined {
+            guard hasCameraPermission && CaptureManager.cameraAuthorizationStatus() == .authorized else {
                 captured.cameraID = nil
+                captured.hasCameraFrame = false
                 captureManager.stopCameraCapture()
-                if !hasAutoPromptedCamera {
-                    requestCameraPermission()
-                }
-                return
-            }
-            guard status == .authorized else {
-                captured.cameraID = nil
-                captureManager.stopCameraCapture()
-                statusBanner = "Grant Camera permission to use your webcam."
                 return
             }
             do {
@@ -953,14 +968,10 @@ public final class StreamViewModel: ObservableObject {
     private func reconfigureMicCapture(forceRestart: Bool = false) {
         guard isBootstrapped else { return }
         if micAudioEnabled, let micID = selectedMicID {
-            let status = CaptureManager.microphoneAuthorizationStatus()
-            if status == .notDetermined {
-                if !hasAutoPromptedMic {
-                    requestMicPermission()
-                }
+            guard hasMicPermission && CaptureManager.microphoneAuthorizationStatus() == .authorized else {
+                captureManager.stopMicrophoneCapture()
                 return
             }
-            guard status == .authorized else { return }
             do {
                 try captureManager.startMicrophoneCapture(deviceID: micID, forceRestart: forceRestart)
             } catch {
@@ -1226,6 +1237,13 @@ public final class StreamViewModel: ObservableObject {
         }
         loadRaw("qualityPreset", into: &qualityPreset)
         loadRaw("studioAppearance", into: &studioAppearance)
+        loadBool("inspectorHidden", into: &inspectorHidden)
+        loadBool("mixerCollapsed", into: &mixerCollapsed)
+        if let names = defaults.stringArray(forKey: "previewGuides") {
+            let guides = Set(names.compactMap(PreviewGuide.init))
+            if !guides.isEmpty { selectedGuides = guides }
+        }
+        loadBool("guidesVisible", into: &guidesVisible)
         loadRaw("encoderPreference", into: &encoderPreference)
         loadRaw("streamLatencyMode", into: &latencyMode)
         loadBool("autoReconnectEnabled", into: &autoReconnectEnabled)

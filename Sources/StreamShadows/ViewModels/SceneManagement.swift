@@ -62,7 +62,78 @@ extension StreamViewModel {
     }
     // MARK: - Scene Presets
 
+    var currentScene: ScenePreset? { scenes.first { $0.id == activeSceneID } }
+    var previousScene: ScenePreset? { scenes.first { $0.id == previousSceneID } }
+
+    var hasSceneEdits: Bool {
+        guard let saved = currentScene else { return !layers.isEmpty }
+        return (saved.layers ?? []) != layers || (saved.fillScreen ?? false) != fillScreen
+            || saved.sourceMode != sourceMode || (sourceMode.usesScreen && saved.screenTargetMode != screenTargetMode)
+            || saved.pipPosition != pipPosition || saved.pipSize != pipSize || saved.pipShape != pipShape
+            || saved.mirrorCamera != mirrorCamera || saved.systemAudioMuted != systemAudioMuted
+            || saved.micAudioMuted != micAudioMuted
+    }
+
+    // Editing the order changes the numbered shortcuts too. Profiles reference stable scene IDs.
+    func moveScene(_ id: String, by offset: Int) {
+        guard let index = scenes.firstIndex(where: { $0.id == id }),
+              (offset == 1 || offset == -1), scenes.indices.contains(index + offset) else { return }
+        scenes.swapAt(index, index + offset)
+        persistScenes()
+    }
+
+    func renameScene(_ id: String, to name: String) {
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, let index = scenes.firstIndex(where: { $0.id == id }) else { return }
+        scenes[index].name = label
+        persistScenes()
+    }
+
+    func duplicateScene(_ id: String) {
+        guard let index = scenes.firstIndex(where: { $0.id == id }) else { return }
+        let source = scenes[index]
+        var name = source.name + " Copy"
+        var number = 2
+        while scenes.contains(where: { $0.name == name }) {
+            name = source.name + " Copy \(number)"
+            number += 1
+        }
+        let copy = ScenePreset(id: UUID().uuidString, name: name, symbolName: source.symbolName,
+                               sourceMode: source.sourceMode, screenTargetMode: source.screenTargetMode,
+                               pipPosition: source.pipPosition, pipSize: source.pipSize, pipShape: source.pipShape,
+                               mirrorCamera: source.mirrorCamera, systemAudioMuted: source.systemAudioMuted,
+                               micAudioMuted: source.micAudioMuted, layers: source.layers, fillScreen: source.fillScreen)
+        scenes.insert(copy, at: index + 1)
+        persistScenes()
+        statusBanner = "Duplicated the saved layout as “\(name)”."
+    }
+
+    func removeScene(_ id: String) {
+        guard scenes.count > 1, let index = scenes.firstIndex(where: { $0.id == id }) else { return }
+        scenes.remove(at: index)
+        if previousSceneID == id { previousSceneID = nil }
+        if activeSceneID == id { activeSceneID = nil }
+        for i in profiles.indices where profiles[i].sceneID == id { profiles[i].sceneID = nil }
+        persistScenes()
+    }
+
+    /// First-run practice must not load private media, a previously saved browser widget
+    /// or an unmuted custom slate. It never starts an encoder or changes an active output.
+    func tryPracticeSlate() {
+        guard !isEncodingActive, layers.isEmpty, !shuttingDown else { return }
+        if let slate = scenes.first(where: {
+            $0.sourceMode == .slate && $0.systemAudioMuted && $0.micAudioMuted &&
+            $0.layers?.count == 1 && $0.layers?.first?.kind == .text &&
+            $0.layers?.first?.visible == true && $0.layers?.first?.content == "Starting Soon"
+        }) {
+            applyScene(slate)
+        } else {
+            addScene("Starting Soon", slate: true)
+        }
+    }
+
     public func applyScene(_ scene: ScenePreset) {
+        if let activeSceneID, scene.id != activeSceneID { previousSceneID = activeSceneID }
         // Stop screen/camera composition before a new slate loads its images or widgets.
         if scene.sourceMode == .slate { sourceMode = .slate }
         activeSceneID = scene.id
@@ -98,6 +169,8 @@ extension StreamViewModel {
         scenes[idx].mirrorCamera = mirrorCamera
         scenes[idx].systemAudioMuted = systemAudioMuted
         scenes[idx].micAudioMuted = micAudioMuted
+        if let activeSceneID, sceneID != activeSceneID { previousSceneID = activeSceneID }
+        else if previousSceneID == sceneID { previousSceneID = nil }
         activeSceneID = sceneID
         persistScenes()
         statusBanner = "Saved current layout to “\(scenes[idx].name)”."

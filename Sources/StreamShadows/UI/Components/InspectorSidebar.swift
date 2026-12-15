@@ -27,29 +27,15 @@ struct InspectorSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
+            Picker("Inspector", selection: $selectedTab) {
                 ForEach(InspectorTab.allCases) { tab in
-                    let selected = selectedTab == tab
-                    Button { selectedTab = tab } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: tab.symbol).font(.system(size: 14, weight: .medium))
-                            Text(tab.rawValue).font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(selected ? StudioStyle.accentInk : .secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(selected ? StudioStyle.accent.opacity(0.12) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(tab.rawValue) inspector")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    Text(tab.rawValue).tag(tab)
                 }
             }
-            .padding(6)
-            .background(StudioStyle.surface)
-            Divider()
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12).frame(height: 44)
+
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -59,15 +45,19 @@ struct InspectorSidebar: View {
                         case .destinations:
                             DestinationsPanel(viewModel: viewModel, revealedKeys: $revealedKeys)
                         case .output:
-                            outputSection.id("outputTop")
+                            outputSection.id(OutputSection.top)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
                 }
                 .id(selectedTab)
-                .onChange(of: outputRequest) {
-                    scroll.scrollTo("outputTop", anchor: .top)
+                .onChange(of: outputRequest, initial: true) {
+                    guard selectedTab == .output else { return }
+                    scroll.scrollTo(viewModel.outputSection, anchor: .top)
+                }
+                .onChange(of: selectedTab) { _, tab in
+                    if tab != .output { viewModel.outputSection = .top }
                 }
                 .onChange(of: viewModel.visiblePlatforms) { previous, current in
                     if selectedTab == .destinations, let added = current.first(where: { !previous.contains($0) }) {
@@ -93,19 +83,49 @@ struct InspectorSidebar: View {
 
     private var sourcesSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Mode selector
-            VStack(alignment: .leading, spacing: 6) {
-                sectionTitle("Stream mode", icon: "video.bubble")
-
-                ViewThatFits(in: .horizontal) {
-                    sourceModePicker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
-                    sourceModePicker.pickerStyle(.menu)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    sectionTitle("Source", icon: "rectangle.on.rectangle")
+                    Spacer()
+                    Button("Layers…") { viewModel.studioTool = .scenes }.buttonStyle(.borderless)
+                        .help("Edit text, images and browser layers")
                 }
-
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                    ForEach(StreamSourceMode.allCases) { mode in
+                        let selected = viewModel.sourceMode == mode
+                        Button { if !selected { viewModel.sourceMode = mode } } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: mode.symbolName).frame(width: 18)
+                                Text(mode.title).lineLimit(1)
+                            }
+                            .font(.callout.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .foregroundStyle(selected ? Color.white : .primary)
+                            .background(selected ? StudioStyle.startButton : StudioStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? .clear : StudioStyle.border, lineWidth: 1)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .help(mode == .slate ? "Switch to a title card and mute both sources" : "Switch to \(mode.title)")
+                    }
+                }
             }
 
-            // Screen or Single Window selection
-            if viewModel.sourceMode.usesScreen {
+            if viewModel.sourceMode == .slate {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionTitle("Slate", icon: "text.rectangle")
+                        Text("A title card uses your layers without a display or camera. Check the mixer before speaking.")
+                            .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                        Button("Edit Slate…") { viewModel.studioTool = .scenes }
+                    }
+                }
+            }
+
+            if viewModel.sourceMode.usesScreen && viewModel.hasScreenPermission {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -272,19 +292,12 @@ struct InspectorSidebar: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        if !viewModel.hasScreenPermission {
-                            Button("Grant Screen Recording Access") {
-                                viewModel.requestScreenPermission()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
                     }
                 }
             }
 
             // Camera selection (optional or primary)
-            if viewModel.sourceMode.usesCamera {
+            if viewModel.sourceMode.usesCamera && viewModel.hasCameraPermission {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 10) {
                         sectionTitle("Camera", icon: "video")
@@ -343,20 +356,22 @@ struct InspectorSidebar: View {
 
             // Permissions checklist
             GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionTitle("macOS permissions", icon: "lock.shield")
+                VStack(alignment: .leading, spacing: 11) {
+                    sectionTitle("Permissions", icon: "lock.shield")
 
                     permissionRow(
                         title: "Screen Recording",
                         granted: viewModel.hasScreenPermission,
                         action: { viewModel.requestScreenPermission() },
-                        settingsPane: "Privacy_ScreenCapture"
+                        settingsPane: "Privacy_ScreenCapture",
+                        previewAsks: viewModel.sourceMode.usesScreen
                     )
                     permissionRow(
                         title: "Camera",
                         granted: viewModel.hasCameraPermission,
                         action: { viewModel.requestCameraPermission() },
-                        settingsPane: "Privacy_Camera"
+                        settingsPane: "Privacy_Camera",
+                        previewAsks: viewModel.sourceMode == .cameraOnly
                     )
                     permissionRow(
                         title: "Microphone",
@@ -367,13 +382,6 @@ struct InspectorSidebar: View {
                 }
             }
         }
-    }
-
-    private var sourceModePicker: some View {
-        Picker("Stream mode", selection: $viewModel.sourceMode) {
-            ForEach(StreamSourceMode.allCases) { mode in Text(mode.title).tag(mode) }
-        }
-        .labelsHidden()
     }
 
     private func windowCard(for win: WindowOption) -> some View {
@@ -442,26 +450,28 @@ struct InspectorSidebar: View {
         title: String,
         granted: Bool,
         action: @escaping () -> Void,
-        settingsPane: String
+        settingsPane: String,
+        previewAsks: Bool = false
     ) -> some View {
         HStack {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(granted ? .green : .orange)
-            Text(title)
-                .font(.caption)
-            Spacer()
-            if !granted {
-                Button("Allow") { action() }
-                    .controlSize(.small)
-                    .accessibilityLabel("Allow \(title)")
-                Button("Settings") { viewModel.openSystemSettingsPrivacy(settingsPane) }
-                    .controlSize(.mini)
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Open \(title) settings")
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(granted ? StudioStyle.healthyInk : StudioStyle.secondaryInk)
+                .accessibilityHidden(true)
+            Text(title).font(.callout)
+            Spacer(minLength: 4)
+            if granted {
+                Text("Allowed").font(.callout).foregroundStyle(StudioStyle.secondaryInk)
             } else {
-                Text("Granted")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                if !previewAsks {
+                    Button("Allow", action: action).controlSize(.small)
+                        .accessibilityLabel("Allow \(title)")
+                }
+                Button { viewModel.openSystemSettingsPrivacy(settingsPane) } label: {
+                    Image(systemName: "gearshape").frame(width: 22, height: 20)
+                }
+                .buttonStyle(.borderless)
+                .help("Open \(title) in System Settings")
+                .accessibilityLabel("Open \(title) settings")
             }
         }
     }
@@ -481,7 +491,7 @@ struct InspectorSidebar: View {
                     if viewModel.isEncodingActive {
                         LabeledContent("Preset", value: viewModel.qualityPreset.rawValue)
                         LabeledContent("Encoder", value: viewModel.encoderPreference == .hardwareVideoToolbox ? "VideoToolbox" : "x264")
-                        Label("Stop streaming and recording to change the preset or encoder.", systemImage: "lock")
+                        Label("Stop streaming, recording and replay to change video settings.", systemImage: "lock")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         Picker("Preset", selection: $viewModel.qualityPreset) {
@@ -524,7 +534,7 @@ struct InspectorSidebar: View {
                         .font(.callout)
                         .padding(.top, 4)
                 }
-            }
+            }.id(OutputSection.video)
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
@@ -605,7 +615,7 @@ struct InspectorSidebar: View {
                         }
                     }
                 }
-            }
+            }.id(OutputSection.recording)
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
@@ -619,7 +629,7 @@ struct InspectorSidebar: View {
                     .labelsHidden()
                     .accessibilityLabel("Studio appearance")
                 }
-            }
+            }.id(OutputSection.appearance)
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
@@ -688,7 +698,7 @@ struct InspectorSidebar: View {
                         }
                     }
                 }
-            }
+            }.id(OutputSection.engine)
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
@@ -737,7 +747,7 @@ struct InspectorSidebar: View {
                     .padding(8)
                     .background(StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 7))
                 }
-            }
+            }.id(OutputSection.logs)
         }
     }
 }

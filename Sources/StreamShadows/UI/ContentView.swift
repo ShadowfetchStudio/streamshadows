@@ -3,25 +3,18 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var viewModel: StreamViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var inspectorTab: InspectorTab
-    @State private var outputRequest = 0
     @State private var slowSaveURL: URL?
     @State private var confirmForceStop = false
-
-    init(viewModel: StreamViewModel, inspectorTab: InspectorTab = .sources) {
-        self.viewModel = viewModel
-        _inspectorTab = State(initialValue: inspectorTab)
-    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            BroadcastStrip(viewModel: viewModel, openInspector: openInspector)
+            BroadcastStrip(viewModel: viewModel, openInspector: viewModel.openInspector)
             Divider()
             GeometryReader { bounds in
                 HStack(spacing: 0) {
-                    VStack(spacing: 14) {
+                    VStack(spacing: 0) {
                         if let banner = viewModel.statusBanner {
                             notice(banner, isError: false, dismiss: viewModel.dismissStatusBanner)
                         }
@@ -32,21 +25,28 @@ struct ContentView: View {
                             notice(message, isError: true, dismiss: viewModel.dismissRecordingError)
                         }
                         monitor
-                        AudioMixerPanel(viewModel: viewModel)
+                        if !viewModel.isFocusPreview {
+                            SceneShelf(model: viewModel)
+                            AudioMixerPanel(viewModel: viewModel)
+                        }
                     }
-                    .padding(bounds.size.width < 1050 ? 12 : 18)
+                    .padding(.horizontal, bounds.size.width < 1050 ? 12 : 16)
+                    .padding(.bottom, bounds.size.width < 1050 ? 10 : 14)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioStyle.canvas)
 
-                    if !viewModel.isFocusPreview {
+                    if viewModel.inspectorVisible {
                         Divider()
-                        InspectorSidebar(viewModel: viewModel, selectedTab: $inspectorTab, outputRequest: outputRequest)
+                        InspectorSidebar(viewModel: viewModel, selectedTab: $viewModel.inspectorTab, outputRequest: viewModel.outputRequest)
                             .frame(width: min(390, max(312, bounds.size.width * 0.29)))
                     }
                 }
             }
         }
         .background(StudioStyle.canvas)
+        .allowsHitTesting(!viewModel.showsCommands)
+        .accessibilityHidden(viewModel.showsCommands)
+        .overlay { if viewModel.showsCommands { QuickActionsPanel(model: viewModel) } }
         .disabled(viewModel.shuttingDown)
         .sheet(isPresented: Binding(get: { viewModel.studioTool != nil }, set: { if !$0 { viewModel.studioTool = nil } })) {
             StudioTools(model: viewModel)
@@ -82,39 +82,60 @@ struct ContentView: View {
 
     private func headerContents(compact: Bool) -> some View {
         HStack(spacing: compact ? 8 : 12) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(
-                    LinearGradient(colors: [StudioStyle.accent, StudioStyle.accentInk],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
-                .accessibilityHidden(true)
-            if !compact {
-                Text("StreamShadows").font(.system(size: 20, weight: .semibold))
-                    .tracking(-0.4).fixedSize()
+            HStack(spacing: 3) {
+                Button { viewModel.studioTool = .preflight } label: {
+                    Label("Studio", systemImage: "switch.2")
+                        .font(.body.weight(.medium)).frame(height: 30)
+                        .padding(.horizontal, 9).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Studio tools and preflight")
+                if !compact {
+                    Divider().frame(height: 16)
+                    StudioIconButton(title: "Recording Library", symbol: "film.stack", shortcut: "⌘⇧O") {
+                        viewModel.studioTool = .library
+                    }
+                    StudioIconButton(title: "Replay and Schedule", symbol: "clock.arrow.circlepath",
+                                     selected: viewModel.replayActive || viewModel.schedule != nil) {
+                        viewModel.studioTool = .recording
+                    }
+                }
             }
-            Button { viewModel.studioTool = .preflight } label: {
-                Image(systemName: "slider.horizontal.3").accessibilityLabel("Studio tools")
-            }.help("Studio tools and recording library")
+            .padding(.horizontal, 5).padding(.vertical, 2)
+            .modifier(ControlSurface(shape: Capsule()))
+            .fixedSize()
+            Button { viewModel.showsCommands.toggle() } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").font(.body.weight(.medium))
+                    if !compact {
+                        Text("Quick Actions").font(.callout)
+                        KeyCap(text: "⌘K")
+                    }
+                }
+                .padding(.horizontal, 10).frame(height: 34)
+                .background(.primary.opacity(0.055), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .accessibilityLabel("Quick Actions").help("Search commands and scenes (⌘K)").buttonStyle(.plain)
+            Spacer(minLength: 2)
             statusPill
             if viewModel.streamState.isLive {
                 Text(viewModel.elapsedTimeText)
                     .font(.system(.body, design: .monospaced).weight(.medium))
                     .accessibilityLabel("Stream duration \(viewModel.elapsedTimeText)")
             }
-            Spacer(minLength: 8)
             if let schedule = viewModel.schedule, !schedule.running {
                 Button { viewModel.studioTool = .recording } label: {
-                    Label(schedule.start.formatted(date: .omitted, time: .shortened), systemImage: "clock.badge.checkmark")
-                        .labelStyle(.titleAndIcon).font(.caption.monospacedDigit()).fixedSize()
+                    if compact {
+                        Image(systemName: "clock.badge.checkmark")
+                    } else {
+                        Label(schedule.start.formatted(date: .omitted, time: .shortened), systemImage: "clock.badge.checkmark")
+                            .labelStyle(.titleAndIcon).font(.callout.monospacedDigit()).fixedSize()
+                    }
                 }
                 .help("Recording scheduled for \(schedule.start.formatted())")
                 .accessibilityLabel("Scheduled recording starts \(schedule.start.formatted())")
             }
 
+            Divider().frame(height: 22)
             if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
                 recordingStatus(compact: compact)
                 Button(action: viewModel.togglePauseRecording) {
@@ -130,10 +151,15 @@ struct ContentView: View {
                     .help("Saving is taking longer than expected. Stop only if FFmpeg is stuck.")
             } else {
                 Button(action: viewModel.toggleRecording) {
-                    Label(recordButtonTitle, systemImage: viewModel.recordingState.isActive ? "stop.circle.fill" : "record.circle").fixedSize()
+                    HStack(spacing: 6) {
+                        Image(systemName: viewModel.recordingState.isActive ? "stop.circle.fill" : "record.circle")
+                            .foregroundStyle(StudioStyle.dangerInk)
+                        Text(recordButtonTitle)
+                    }.fixedSize()
                 }
                 .disabled(viewModel.recordingState == .stopping ||
                           (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
+                .tint(Color.primary)
                 .help(recordingHelp)
             }
 
@@ -144,32 +170,31 @@ struct ContentView: View {
                     .foregroundStyle(.white)
             }
             .buttonStyle(.borderedProminent)
+            .fixedSize()
             .tint(viewModel.streamState.isActive ? StudioStyle.stopButton : StudioStyle.startButton)
             .disabled(viewModel.streamState == .stopping)
             .help(viewModel.streamState.isActive ? "Stop streaming (⌘⇧L)" :
                   viewModel.streamSetupIssue ?? "Start streaming (⌘⇧L)")
+            StudioIconButton(title: viewModel.inspectorVisible ? "Hide Inspector" : "Show Inspector",
+                             symbol: "sidebar.right", selected: viewModel.inspectorVisible, shortcut: "⌘⌥I") {
+                viewModel.toggleInspector()
+            }
         }
         .buttonStyle(.bordered)
         .controlSize(compact ? .regular : .large)
         .lineLimit(1)
-        .fontWeight(.semibold)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(StudioStyle.surface)
-    }
-
-    private func openInspector(_ tab: InspectorTab) {
-        if tab == .output && inspectorTab == .output { outputRequest += 1 }
-        inspectorTab = tab
-        viewModel.isFocusPreview = false
+        .fontWeight(.medium)
+        .padding(.horizontal, compact ? 12 : 16)
+        .frame(height: 56)
+        .background(StudioStyle.canvas)
     }
 
     private func streamAction() {
         if !viewModel.streamState.isActive, let issue = viewModel.streamSetupIssue {
             if viewModel.detectedFFmpegPath == nil {
-                openInspector(.output)
+                viewModel.openOutput(.engine)
             } else {
-                openInspector(viewModel.captureSetupIssue == nil ? .destinations : .sources)
+                viewModel.openInspector(viewModel.captureSetupIssue == nil ? .destinations : .sources)
             }
             viewModel.statusBanner = issue
         } else {
@@ -199,12 +224,13 @@ struct ContentView: View {
             Text(viewModel.recordingState.isPaused ? "Paused" : "REC")
                 .fontWeight(.bold)
             Text(viewModel.recordingElapsedText)
-            if !viewModel.recordingFileSizeText.isEmpty && (!compact || viewModel.schedule == nil) {
+            if !viewModel.recordingFileSizeText.isEmpty && !compact {
                 Text(viewModel.recordingFileSizeText)
                     .foregroundStyle(.secondary)
             }
         }
-        .font(.caption.monospacedDigit())
+        .font(.callout.monospacedDigit())
+        .fixedSize()
         .accessibilityElement(children: .combine)
         .help(viewModel.recordingCapacity)
     }
@@ -248,8 +274,8 @@ struct ContentView: View {
         return HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(label)
-                .font(.caption2.weight(.bold))
-                .tracking(0.6)
+                .font(.system(size: 11, weight: .bold))
+                .tracking(0.45)
         }
         .fixedSize()
         .padding(.horizontal, 9)
@@ -261,66 +287,64 @@ struct ContentView: View {
 
     private var monitor: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "rectangle.inset.filled")
-                    .foregroundStyle(StudioStyle.accentInk)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Preview").font(.caption).foregroundStyle(.secondary)
-                    Text(viewModel.activeSourceSummary)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .accessibilityAddTraits(.isHeader)
-                }
+            HStack(spacing: 7) {
+                sourceMenu
                 if viewModel.replayActive || viewModel.replaySaving {
                     replayControl.buttonStyle(.bordered).controlSize(.small)
                 }
-                if viewModel.recordingState.isRecording {
-                    monitorBadge("REC", color: StudioStyle.dangerInk)
-                } else if viewModel.recordingState.isPaused {
-                    monitorBadge("PAUSED", color: StudioStyle.warningInk)
-                }
                 Spacer(minLength: 4)
-                HStack(spacing: 12) {
-                    Button { openInspector(.output) } label: {
-                        Text(verbatim: "\(viewModel.qualityPreset.resolution) · \(viewModel.qualityPreset.fps) fps")
+                Button { viewModel.openInspector(.output) } label: {
+                    Text(verbatim: "\(viewModel.qualityPreset.resolution) · \(viewModel.qualityPreset.fps) fps")
+                        .font(.callout.monospacedDigit()).foregroundStyle(StudioStyle.secondaryInk)
+                        .fixedSize().frame(height: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open output preset settings")
+                .help("Selected studio preset · \(viewModel.encoderPreference.title)")
+                Divider().frame(height: 16)
+                HStack(spacing: 1) {
+                    Button { viewModel.guidesVisible.toggle() } label: {
+                        Image(systemName: "grid").font(.system(size: 14, weight: .medium))
+                            .frame(width: 25, height: 30).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Open output preset settings")
-                    .help("Selected studio preset · \(viewModel.encoderPreference.title)")
-                    Divider().frame(height: 15)
-                    Button(action: viewModel.togglePreviewPaused) {
-                        Image(systemName: viewModel.isPreviewManuallyPaused ? "play.circle.fill" : "pause.circle")
-                            .foregroundStyle(viewModel.isPreviewManuallyPaused ? .orange : .secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(viewModel.isPreviewManuallyPaused ? "Resume live preview" : "Pause live preview")
-                    .help(viewModel.isPreviewManuallyPaused ? "Resume Live Preview" : "Pause Preview (saves GPU while streaming)")
-                    Button {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-                            viewModel.isFocusPreview.toggle()
+                    .accessibilityLabel(viewModel.guidesVisible ? "Hide guides" : "Show guides")
+                    .help("Toggle preview guides (⌘⇧G)")
+                    Menu {
+                        ForEach(PreviewGuide.allCases) { guide in
+                            Toggle(isOn: Binding(get: { viewModel.visibleGuides.contains(guide) },
+                                                 set: { _ in viewModel.toggleGuide(guide) })) {
+                                Label(guide.title, systemImage: guide.symbol)
+                            }
                         }
+                        Divider()
+                        Text("Preview only · excluded from video and snapshots")
                     } label: {
-                        Image(systemName: "sidebar.right")
-                            .foregroundStyle(viewModel.isFocusPreview ? StudioStyle.accentInk : .secondary)
+                        Image(systemName: "chevron.down").font(.caption.bold()).frame(width: 16, height: 30)
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(viewModel.isFocusPreview ? "Show inspector sidebar" : "Focus preview")
-                    .help(viewModel.isFocusPreview ? "Show Inspector (⌘⇧F)" : "Focus Preview — hide inspector (⌘⇧F)")
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Choose preview guides").help("Choose preview guides")
                 }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(viewModel.guidesVisible ? StudioStyle.accentInk : Color.primary)
+                .background(viewModel.guidesVisible ? StudioStyle.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                StudioIconButton(title: "Save Preview as PNG", symbol: "camera", shortcut: "⌘⇧E",
+                                 action: viewModel.exportPreview)
+                    .disabled(viewModel.captureSetupIssue != nil || viewModel.savingPreview)
+                StudioIconButton(title: viewModel.isPreviewManuallyPaused ? "Resume Preview" : "Pause Preview",
+                                 symbol: viewModel.isPreviewManuallyPaused ? "play.fill" : "pause.fill",
+                                 selected: viewModel.isPreviewManuallyPaused, action: viewModel.togglePreviewPaused)
+                StudioIconButton(title: viewModel.isFocusPreview ? "Exit Focus" : "Focus Preview",
+                                 symbol: viewModel.isFocusPreview ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                                 shortcut: "⌘⇧F", action: toggleFocus)
             }
-            .padding(.horizontal, 13)
-            .frame(height: 44)
-
+            .frame(height: 42)
             ZStack {
                 StudioStyle.monitor
                 PreviewPicture(preview: viewModel.previewDisplay, viewModel: viewModel) {
-                    openInspector(.sources)
+                    viewModel.openInspector(.sources)
                 }
                 .background(PreviewWindowObserver(viewModel: viewModel))
+                .onTapGesture(count: 2, perform: toggleFocus)
                 if viewModel.isPreviewManuallyPaused {
                     VStack(spacing: 8) {
                         Label("PREVIEW PAUSED", systemImage: "pause.circle.fill")
@@ -348,244 +372,79 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false)
+            }
+        }
+    }
 
-            sourceToolbar
-                .padding(.horizontal, 12)
-                .frame(height: 41)
+    private func toggleFocus() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            viewModel.isFocusPreview.toggle()
+        }
+    }
 
+    private var sourceMenu: some View {
+        Menu {
+            Picker("Mode", selection: $viewModel.sourceMode) {
+                ForEach(StreamSourceMode.allCases) { mode in Label(mode.title, systemImage: mode.symbolName).tag(mode) }
+            }.pickerStyle(.inline)
             Divider()
-
-            sceneStrip
-                .padding(.horizontal, 12)
-                .frame(height: 42)
-                .background(StudioStyle.surfaceSubtle)
-        }
-        .background(StudioStyle.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(StudioStyle.border, lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-    }
-
-    private var sceneStrip: some View {
-        HStack(spacing: 6) {
-            Button { viewModel.studioTool = .scenes } label: {
-                Label("Scenes", systemImage: "square.stack.3d.up")
-            }.buttonStyle(.plain).help("Manage scenes and overlays")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .labelStyle(.titleAndIcon)
-
-            ViewThatFits(in: .horizontal) {
-                sceneButtons(limit: 5)
-                sceneButtons(limit: 3)
-                sceneButtons(limit: 1)
-            }
-            Spacer(minLength: 0)
-
-            if let activeID = viewModel.activeSceneID,
-               let activeScene = viewModel.scenes.first(where: { $0.id == activeID }) {
-                Button {
-                    viewModel.saveCurrentLayoutToScene(activeID)
-                } label: {
-                    Label("Save", systemImage: "square.and.arrow.down")
-                        .font(.caption2.weight(.medium))
+            if viewModel.sourceMode.usesScreen && viewModel.hasScreenPermission {
+                Picker("Capture", selection: Binding(get: { viewModel.screenTargetMode }, set: viewModel.selectScreenTargetMode)) {
+                    ForEach(ScreenCaptureTargetMode.allCases) { target in Text(target.title).tag(target) }
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Save current source, PiP, and mute settings into “\(activeScene.name)”")
-            }
-        }
-    }
-
-    private func sceneButtons(limit: Int) -> some View {
-        HStack(spacing: 6) {
-            ForEach(Array(viewModel.scenes.prefix(limit).enumerated()), id: \.element.id) { index, scene in
-                let isActive = viewModel.activeSceneID == scene.id
-                Button {
-                    viewModel.applyScene(scene)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: scene.symbolName)
-                            .font(.caption2)
-                        Text(scene.name)
-                            .font(.caption.weight(isActive ? .semibold : .medium))
-                            .lineLimit(1)
-                        if isActive {
-                            Image(systemName: "checkmark").font(.caption2.bold())
+                if viewModel.screenTargetMode == .display {
+                    ForEach(viewModel.displays) { display in
+                        Button { viewModel.selectDisplay(display.id) } label: {
+                            Label(display.name, systemImage: viewModel.selectedDisplayID == display.id ? "checkmark" : "display")
                         }
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        isActive ? StudioStyle.accent.opacity(0.16) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6)
-                    )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(isActive ? StudioStyle.accent.opacity(0.7) : .clear, lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-                    .foregroundStyle(isActive ? StudioStyle.accentInk : .primary)
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button("Save Current Layout to “\(scene.name)”") {
-                        viewModel.saveCurrentLayoutToScene(scene.id)
-                    }
-                }
-                .accessibilityLabel("Scene \(scene.name)")
-                .accessibilityAddTraits(isActive ? .isSelected : [])
-                .help("Switch to \(scene.name) (⌘\(index + 1)) · Right-click to save current layout")
-            }
-            if viewModel.scenes.count > limit {
-                Menu {
-                    ForEach(viewModel.scenes.dropFirst(limit)) { scene in
-                        Button(scene.name) { viewModel.applyScene(scene) }
-                    }
-                } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("More scenes") }
-                .menuStyle(.borderlessButton).fixedSize()
-            }
-        }
-    }
-
-    private func monitorBadge(_ text: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 5, height: 5)
-            Text(text)
-                .font(.caption2.weight(.bold))
-                .tracking(0.5)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
-        .background(color.opacity(0.14), in: Capsule())
-        .foregroundStyle(color)
-    }
-
-    private var sourceToolbar: some View {
-        HStack(spacing: 8) {
-            Menu {
-                ForEach(StreamSourceMode.allCases) { mode in
-                    Button { viewModel.sourceMode = mode } label: {
-                        Label(mode.title, systemImage: viewModel.sourceMode == mode ? "checkmark" : mode.symbolName)
-                    }
-                }
-            } label: {
-                Label(viewModel.sourceMode.title, systemImage: viewModel.sourceMode.symbolName)
-                    .font(.caption.weight(.semibold))
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Switch stream mode")
-
-            if viewModel.sourceMode.usesScreen {
-                Divider().frame(height: 14)
-                Button(action: viewModel.toggleScreenTargetMode) {
-                    Label(viewModel.screenTargetMode.title, systemImage: viewModel.screenTargetMode == .display ? "display" : "macwindow")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Switch between full screen and single window (⌘⇧T)")
-                sourcePicker
-                if viewModel.sourceMode == .screenWithCameraPiP {
-                    Menu {
-                        ForEach(PiPPosition.allCases) { pos in
-                            Button { viewModel.pipPosition = pos } label: {
-                                Label(pos.title, systemImage: viewModel.pipPosition == pos ? "checkmark" : "rectangle.inset.bottomright.filled")
-                            }
-                        }
-                    } label: {
-                        Label(viewModel.pipPosition.title, systemImage: "pip.enter")
-                            .font(.caption)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .accessibilityLabel("Picture-in-Picture corner")
-                    .help("Change camera Picture-in-Picture corner")
-                }
-                Spacer(minLength: 0)
-                Button {
-                    Task { await viewModel.refreshScreenSources() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .controlSize(.small)
-                .disabled(viewModel.refreshingScreenSources)
-                .accessibilityLabel("Refresh capture sources")
-                .help("Refresh displays and windows (⌘⇧U)")
-            } else if viewModel.sourceMode == .slate {
-                Spacer()
-                Button("Edit Layers…") { viewModel.studioTool = .scenes }
-            } else {
-                Divider().frame(height: 14)
-                if !viewModel.cameras.isEmpty {
-                    Picker("Camera", selection: Binding(
-                        get: { viewModel.selectedCameraID ?? "" },
-                        set: { viewModel.selectCamera($0.isEmpty ? nil : $0) }
-                    )) {
-                        ForEach(viewModel.cameras) { cam in
-                            Text(cam.name).tag(cam.id)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .frame(maxWidth: 240)
-                    .help("Choose which camera to capture")
                 } else {
-                    Text("No camera detected")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    ForEach(viewModel.windows) { window in
+                        Button { viewModel.selectWindow(window.id) } label: {
+                            Label(window.pickerLabel, systemImage: viewModel.selectedWindowID == window.id ? "checkmark" : "macwindow")
+                        }
+                    }
                 }
-                Spacer(minLength: 0)
-                Button {
-                    viewModel.mirrorCamera.toggle()
-                } label: {
-                    Label("Mirror", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                }
-                .buttonStyle(.bordered)
-                .tint(viewModel.mirrorCamera ? StudioStyle.accent : nil)
-                .controlSize(.small)
-                .accessibilityLabel("Mirror camera horizontally")
-                .accessibilityValue(viewModel.mirrorCamera ? "On" : "Off")
-                .help("Flip camera horizontally")
+                Button("Refresh Sources") { Task { await viewModel.refreshScreenSources() } }
+                    .disabled(viewModel.refreshingScreenSources)
             }
+            if viewModel.sourceMode.usesCamera && viewModel.hasCameraPermission {
+                Picker("Camera", selection: Binding(get: { viewModel.selectedCameraID }, set: viewModel.selectCamera)) {
+                    if viewModel.selectedCameraID == nil { Text("Select a camera").tag(nil as String?) }
+                    ForEach(viewModel.cameras) { device in Text(device.name).tag(Optional(device.id)) }
+                }
+                Toggle("Mirror Camera", isOn: $viewModel.mirrorCamera)
+                if viewModel.sourceMode == .screenWithCameraPiP {
+                    Picker("Corner", selection: $viewModel.pipPosition) {
+                        ForEach(PiPPosition.allCases) { position in Text(position.title).tag(position) }
+                    }
+                }
+            }
+            if viewModel.sourceMode == .slate {
+                Button("Edit Layers…") { viewModel.studioTool = .scenes }
+            }
+            Divider()
+            Button("Show Sources") { viewModel.openInspector(.sources) }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: viewModel.sourceMode.symbolName)
+                    .foregroundStyle(StudioStyle.accentInk)
+                Text(viewModel.activeSourceSummary).font(.headline)
+                    .lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .frame(height: 30)
+            .contentShape(Rectangle())
         }
-    }
-
-    @ViewBuilder
-    private var sourcePicker: some View {
-        if viewModel.screenTargetMode == .display && !viewModel.displays.isEmpty {
-            Picker("Screen", selection: Binding(get: { viewModel.selectedDisplayID }, set: viewModel.selectDisplay)) {
-                if viewModel.selectedDisplayID == nil {
-                    Text("Choose a display…").tag(nil as CGDirectDisplayID?)
-                }
-                ForEach(viewModel.displays) { display in
-                    Text("\(display.name) (\(display.subtitleLabel))").tag(Optional(display.id))
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(maxWidth: 250)
-            .help("Choose which screen to capture")
-        } else if viewModel.screenTargetMode == .window {
-            Picker("Window", selection: Binding(get: { viewModel.selectedWindowID }, set: viewModel.selectWindow)) {
-                Text(viewModel.windows.isEmpty ? "No windows found…" : "Choose a window…").tag(nil as CGWindowID?)
-                ForEach(viewModel.windows) { window in
-                    Text(window.isOnScreen ? window.pickerLabel : "[Other Space] \(window.pickerLabel)")
-                        .tag(Optional(window.id))
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(maxWidth: 260)
-            .help("Choose which window to capture")
-        }
+        .menuStyle(.borderlessButton).menuIndicator(.visible)
+        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 220, alignment: .leading)
+        .foregroundStyle(Color.primary)
+        .accessibilityLabel("Preview source, \(viewModel.activeSourceSummary)")
+        .help("Change capture source · \(viewModel.sourceMode.title)")
     }
 
     private func notice(_ message: String, isError: Bool, dismiss: @escaping () -> Void) -> some View {
@@ -602,13 +461,14 @@ struct ContentView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Dismiss message")
         }
-        .padding(10)
+        .padding(9)
         .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 8))
         .overlay {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(isError ? Color.red.opacity(0.55) : StudioStyle.border)
                 .allowsHitTesting(false)
         }
+        .padding(.top, 6)
     }
 }
 
@@ -621,25 +481,39 @@ private struct PreviewPicture: View {
         let issue = viewModel.captureSetupIssue
         if issue == nil, let image = preview.value {
             PreviewLayerView(image: image, accessibilityLabel: "\(viewModel.sourceMode.title) preview")
-        } else {
-            VStack(spacing: 11) {
-                Image(systemName: viewModel.sourceMode == .cameraOnly ? "video.slash" : "display")
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(Color(red: 0.51, green: 0.95, blue: 0.83))
-                    .frame(width: 53, height: 48)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11))
-                    .accessibilityHidden(true)
-                Text(issue ?? "Waiting for the first preview frame.")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 360)
-                HStack {
-                    recoveryActions
+                .overlay {
+                    if viewModel.guidesVisible {
+                        PreviewGrid(guides: viewModel.visibleGuides, image: CGSize(width: image.width, height: image.height))
+                    }
                 }
-                .controlSize(.small)
+        } else {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.14, green: 0.18, blue: 0.26), StudioStyle.monitor],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                VStack(spacing: 10) {
+                    let screen = viewModel.sourceMode.usesScreen && !viewModel.hasScreenPermission
+                    let camera = viewModel.sourceMode == .cameraOnly && !viewModel.hasCameraPermission
+                    Image(systemName: camera ? "video" : "rectangle.on.rectangle")
+                        .font(.system(size: 34, weight: .medium))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(Color(red: 0.55, green: 0.77, blue: 1))
+                        .accessibilityHidden(true)
+                    Text(screen ? "Share your screen" : camera ? "Connect your camera" : "Preview")
+                        .font(.title2.weight(.semibold)).foregroundStyle(.white)
+                    Text(screen ? "Allow screen recording to preview a display or window." :
+                         camera ? "Allow camera access to preview video." : issue ?? "Waiting for the first frame…")
+                        .font(.body).foregroundStyle(.white.opacity(0.8))
+                        .multilineTextAlignment(.center).frame(maxWidth: 390)
+                    HStack(spacing: 10) {
+                        recoveryActions
+                        if !viewModel.isEncodingActive, viewModel.layers.isEmpty, screen || camera {
+                            Button("Try a Muted Slate", action: viewModel.tryPracticeSlate)
+                                .help("Preview a Starting Soon card without sharing your screen or camera")
+                        }
+                    }.padding(.top, 5)
+                }
+                .padding(12)
             }
-            .padding(12)
             .environment(\.colorScheme, .dark)
         }
     }
@@ -647,9 +521,9 @@ private struct PreviewPicture: View {
     @ViewBuilder
     private var recoveryActions: some View {
         if viewModel.sourceMode.usesScreen && !viewModel.hasScreenPermission {
-            Button("Grant Screen Recording", action: viewModel.requestScreenPermission)
+            Button("Allow Screen Recording", action: viewModel.requestScreenPermission).buttonStyle(.borderedProminent)
         } else if viewModel.sourceMode == .cameraOnly && !viewModel.hasCameraPermission {
-            Button("Grant Camera Access", action: viewModel.requestCameraPermission)
+            Button("Allow Camera", action: viewModel.requestCameraPermission).buttonStyle(.borderedProminent)
         } else if viewModel.sourceMode == .cameraOnly && viewModel.selectedCameraID == nil {
             Button("Open Sources", action: onOpenSources)
         } else if viewModel.sourceMode.usesScreen && viewModel.screenTargetMode == .display &&

@@ -122,9 +122,27 @@ struct StreamShadowsApp: App {
                 }
             }
             CommandMenu("Studio") {
+                Button("Quick Actions…") { viewModel.showsCommands.toggle() }
+                    .keyboardShortcut("k")
+                    .disabled(viewModel.studioTool != nil || viewModel.shuttingDown)
+                Divider()
                 ForEach(StudioTool.allCases) { tool in
                     Button(tool.rawValue + "…") { viewModel.studioTool = tool }
+                        .keyboardShortcut(tool.menuShortcut)
                 }
+                Divider()
+                Button(viewModel.inspectorVisible ? "Hide Inspector" : "Show Inspector", action: viewModel.toggleInspector)
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                Button(viewModel.mixerCollapsed || viewModel.isFocusPreview ? "Expand Mixer" : "Collapse Mixer",
+                       action: viewModel.toggleMixer)
+                    .keyboardShortcut("m", modifiers: [.command, .control])
+                Button("Reset Workspace Layout") { viewModel.runQuickAction(.resetLayout) }
+                Divider()
+                Button(viewModel.guidesVisible ? "Hide Preview Guides" : "Show Preview Guides") { viewModel.guidesVisible.toggle() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Save Preview as PNG…", action: viewModel.exportPreview)
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(viewModel.captureSetupIssue != nil || viewModel.savingPreview)
             }
             CommandMenu("Broadcast") {
                 Button(viewModel.replayActive ? "Stop Replay Buffer" : "Start Replay Buffer", action: viewModel.toggleReplay)
@@ -182,7 +200,7 @@ struct StreamShadowsApp: App {
 
                 Divider()
 
-                Button(viewModel.isFocusPreview ? "Show Inspector" : "Focus Preview") {
+                Button(viewModel.isFocusPreview ? "Exit Focus" : "Focus Preview") {
                     viewModel.isFocusPreview.toggle()
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
@@ -266,6 +284,16 @@ struct StreamShadowsApp: App {
             NSApp.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+}
+
+private extension StudioTool {
+    var menuShortcut: KeyboardShortcut? {
+        switch self {
+        case .preflight: KeyboardShortcut("b", modifiers: [.command, .shift])
+        case .library: KeyboardShortcut("o", modifiers: [.command, .shift])
+        default: nil
+        }
     }
 }
 
