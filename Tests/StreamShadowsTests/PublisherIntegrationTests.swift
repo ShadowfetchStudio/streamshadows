@@ -301,6 +301,13 @@ final class PublisherIntegrationTests: XCTestCase {
                 NSLocalizedDescriptionKey: "Receiver did not observe disconnect: \(url.lastPathComponent). \(diagnostic)"
             ])
         }
+        // FFmpeg reports a final I/O error on normal RTMP disconnect. Preserve
+        // other diagnostics to distinguish fixture errors from publisher failures.
+        if process.terminationStatus != 0 || diagnostic.split(separator: "\n").contains(where: {
+            !$0.contains("Error during demuxing: Input/output error")
+        }) {
+            print("LOCAL receiver", url.lastPathComponent, process.terminationStatus, diagnostic.prefix(800))
+        }
         // FFmpeg's receiver accepts the wrong names and only logs a warning.
         XCTAssertFalse(diagnostic.contains("Unexpected stream"), diagnostic)
         XCTAssertFalse(diagnostic.contains("App field"), diagnostic)
@@ -334,6 +341,9 @@ final class PublisherIntegrationTests: XCTestCase {
         let compositor = FrameCompositor()
         let mixer = AudioMixer()
         let recDone = expectation(description: "recording finalized")
+        streamer.onLogLine = { line in
+            if EncoderDiagnostics.priority(of: line) != nil { print("LOCAL encoder", line.prefix(500)) }
+        }
         let streamDone = expectation(description: "publisher closed")
         let failedPlatform = restoreDestination ? nil : offline ?? disconnect
         let failure = failedPlatform.map { expectation(description: "\($0.displayName) failure reported") }
