@@ -779,7 +779,6 @@ public final class RTMPStreamer: @unchecked Sendable {
                                        data: packet.payload, timestampMs: packet.timestampMs), owner: owner)
         lock.withLock {
             guard process === owner else { return }
-            if packet.avccHeader != nil { hasWrittenFirstVideoPacket = true }
             if let prev = latestPipelineLatencyMs {
                 latestPipelineLatencyMs = prev * 0.75 + packet.encodeLatencyMs * 0.25
             } else {
@@ -836,7 +835,7 @@ public final class RTMPStreamer: @unchecked Sendable {
                         retryNs = 15_000_000
                     } else {
                         var preview = liveTimeline
-                        retryNs = pacer.waitNs(mediaMs: preview.map(timestamp), now: now)
+                        retryNs = pacer.waitNs(mediaMs: preview.map(timestamp, for: candidate.kind), now: now)
                     }
                     return retryNs == 0
                 }
@@ -869,7 +868,7 @@ public final class RTMPStreamer: @unchecked Sendable {
             let writeStart = DispatchTime.now().uptimeNanoseconds
             if let timestampMs = packet.timestampMs {
                 // Only this serial queue touches the timeline; gaps left by skipped packets close here.
-                let sentMs = liveTimeline.map(timestampMs)
+                let sentMs = liveTimeline.map(timestampMs, for: packet.kind)
                 packet.data.withUnsafeBytes { raw in
                     if let base = raw.baseAddress {
                         Self.writePacket(to: handle, video: packet.kind == .video, milliseconds: sentMs,
@@ -880,7 +879,11 @@ public final class RTMPStreamer: @unchecked Sendable {
                 pacer.sent(mediaMs: sentMs, now: completed)
                 if packet.kind == .video {
                     lock.withLock {
-                        if process === owner { sendMetrics.sentVideo(mediaMs: sentMs, now: completed) }
+                        guard process === owner else { return }
+                        // An enqueued keyframe can still expire while waiting
+                        // for the pipe. Start audio only after writing video.
+                        hasWrittenFirstVideoPacket = true
+                        sendMetrics.sentVideo(mediaMs: sentMs, now: completed)
                     }
                 }
             } else {

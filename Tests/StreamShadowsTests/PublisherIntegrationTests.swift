@@ -103,6 +103,55 @@ final class PublisherIntegrationTests: XCTestCase {
         return (result.streams, max(videoEnd, audioEnd) - first)
     }
 
+    func testHardwareReplayAcceptsAudioAfterStartupDelay() throws {
+        let publisher = RTMPStreamer()
+        let replay = ReplayBuffer(seconds: 30)
+        let finished = expectation(description: "Cold-start replay drained both tracks")
+        publisher.onTerminated = { code, issue in
+            XCTAssertEqual(code, 0)
+            XCTAssertNil(issue)
+            finished.fulfill()
+        }
+        try publisher.startReplay(preset: .p720_30, encoder: .hardwareVideoToolbox,
+                                  customFFmpegPath: executable("ffmpeg")) {
+            replay.append($0, preamble: $1)
+        }
+        let pool = FrameBufferPool()
+        let frame = pool.acquire(byteCount: 1280 * 720 * 4)
+        defer { frame.recycle() }
+        memset(frame.pointer, 0x40, frame.byteCount)
+        let pcm = Data(count: 960 * 2 * 2)
+        frame.retain()
+        publisher.writeVideoFrame(frame)
+        // Delay the first audio block past the publisher's gap threshold.
+        Thread.sleep(forTimeInterval: 0.245)
+        for _ in 0..<55 {
+            publisher.writeAudioFrame(pcm)
+            frame.retain()
+            publisher.writeVideoFrame(frame)
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        publisher.stopAndWait()
+        wait(for: [finished], timeout: 5)
+        let snapshot = replay.snapshot()
+        let first = try XCTUnwrap(snapshot.groups.first)
+        XCTAssertTrue(first.packets.first?.isKeyframe == true)
+        XCTAssertEqual(first.start, 0)
+        var media = first.header
+        for group in snapshot.groups {
+            for tag in group.packets { media.append(tag.data) }
+        }
+        let url = TestStorage.root.appendingPathComponent("\(UUID()).flv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try media.write(to: url)
+        let result = try probeMedia(url, live: true)
+        for track in result.tracks where ["h264", "aac"].contains(track.codec_name) {
+            XCTAssertGreaterThan(Int(track.nb_read_frames ?? "") ?? 0, 4)
+        }
+        try MediaCommand.run(executable("ffmpeg"), ["-v", "error", "-xerror", "-i", url.path,
+                                                   "-map", "0:v", "-map", "0:a", "-f", "null", "-"])
+    }
+
     func testShortReplaySavesCompleteKeyframesWhileBufferContinues() throws {
         let binary = try executable("ffmpeg")
         let output = TestStorage.root.appendingPathComponent(UUID().uuidString)

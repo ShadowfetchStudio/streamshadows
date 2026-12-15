@@ -11,6 +11,7 @@ Build 29 for Apple silicon and macOS 14 or later.
 - Save shorter highlights from a running replay buffer, set an automatic stop for a recording, and search, filter and sort recordings and recoverable files.
 - Switch between portrait and landscape presets, see peak levels in dB and use the compact mixer while recording or streaming.
 - Keep distinct video timestamps when two hardware-encoded frames arrive in the same millisecond. Reconnected destinations and saved replays now skip audio that predates their first video frame.
+- Start the stream clock on the first delivered video frame and allow enough time for AAC to start after an encoder delay. A busy destination can resume audio while it waits for the next video keyframe.
 
 [Release verification](docs/RELEASE-3.1.0-AUDIT.md)
 

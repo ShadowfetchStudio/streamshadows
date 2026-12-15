@@ -167,22 +167,39 @@ private final class OutputRoute: @unchecked Sendable {
     func wait(until deadline: DispatchTime) { _ = completion.wait(timeout: deadline) }
 }
 
+/// Losing video breaks the chain of H.264 reference frames. Once a route
+/// has started, fresh AAC can keep flowing while we wait for another IDR.
+/// Late audio alone never invalidates a subsequent video frame.
+enum FLVSendState {
+    case starting, sending, recovering
+
+    mutating func accept(_ packet: FLVPacket, available: Bool) -> Bool {
+        guard available else {
+            if packet.type == 9 && self == .sending { self = .recovering }
+            return false
+        }
+        if packet.isKeyframe { self = .sending }
+        return self == .sending || (self == .recovering && packet.type == 8)
+    }
+}
+
 private final class RouteWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.shadowfetch.streamshadows.copy", qos: .userInitiated)
     private let process = Process()
     private let input = Pipe()
     private let slots: DispatchSemaphore
     private let budget: DispatchTimeInterval
-    private var segment: FLVSegment // writer queue
-    private var awaitingKey = false // submitting route queue
-    private var stale = false // writer queue
+    // Admission and delivery each see different losses. Keep their states
+    // independent and confined to the submitting and writing queues.
+    private var admission = FLVSendState.starting
+    private var delivery = FLVSendState.starting
+    private var segment: FLVSegment?
 
     init(binary: String, endpoint: PublishingEndpoint, args: [String], latency: StreamLatencyMode,
          preamble: Data, first: FLVPacket, completion: DispatchGroup,
          progress: @escaping @Sendable () -> Void, ended: @escaping @Sendable () -> Void) throws {
         slots = DispatchSemaphore(value: latency.multistreamFIFOQueueSize)
         budget = .milliseconds(latency.liveSendBudgetMs)
-        segment = FLVSegment(start: first.timestamp)
         process.executableURL = URL(fileURLWithPath: binary)
         process.environment = RTMPStreamer.encoderEnvironment(ProcessInfo.processInfo.environment)
         process.standardInput = input
@@ -212,16 +229,17 @@ private final class RouteWriter: @unchecked Sendable {
     }
 
     func push(_ packet: FLVPacket) {
-        if awaitingKey && !packet.isKeyframe { return }
-        guard slots.wait(timeout: .now()) == .success else { awaitingKey = true; return }
-        awaitingKey = false
+        let acquired = slots.wait(timeout: .now()) == .success
+        guard admission.accept(packet, available: acquired) else {
+            if acquired { slots.signal() }
+            return
+        }
         let deadline = DispatchTime.now() + budget
         queue.async {
             defer { self.slots.signal() }
-            if DispatchTime.now() > deadline { self.stale = true; return }
-            if self.stale && !packet.isKeyframe { return }
-            self.stale = false
-            guard let data = self.segment.media(packet) else { return }
+            guard self.delivery.accept(packet, available: DispatchTime.now() <= deadline) else { return }
+            if self.segment == nil { self.segment = FLVSegment(start: packet.timestamp) }
+            guard let data = self.segment?.media(packet) else { return }
             try? self.input.fileHandleForWriting.write(contentsOf: data)
         }
     }

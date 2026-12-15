@@ -268,15 +268,26 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertEqual(controller.currentKbps, 4_500)
     }
 
+    func testAudioStartsWithAFullFrameOfAACPriming() throws {
+        var clock = LiveAudioClock()
+        let first = try XCTUnwrap(clock.timestampMs(now: 0, originNs: 0))
+        // FLV is on a millisecond clock. Allow only the smallest whole
+        // millisecond that covers the encoder's 1,024-sample delay at 48 kHz.
+        XCTAssertGreaterThanOrEqual(first * 48, 1_024)
+        XCTAssertLessThan(first * 48, 1_024 + 48)
+        let second = try XCTUnwrap(clock.timestampMs(now: 20 * ms, originNs: 0))
+        XCTAssertEqual(second - first, 20)
+    }
+
     func testAudioClockFollowsTheVideoClockAcrossLostChunks() {
         var clock = LiveAudioClock()
         let origin: UInt64 = 5_000 * ms
-        XCTAssertEqual(clock.timestampMs(now: origin + 41 * ms, originNs: origin), 20 + 21)
-        XCTAssertEqual(clock.timestampMs(now: origin + 61 * ms, originNs: origin), 40 + 21)
+        XCTAssertEqual(clock.timestampMs(now: origin + 41 * ms, originNs: origin), 20 + 22)
+        XCTAssertEqual(clock.timestampMs(now: origin + 61 * ms, originNs: origin), 40 + 22)
         // Two chunks lost: still within tolerance, the sequence continues without a jump.
-        XCTAssertEqual(clock.timestampMs(now: origin + 121 * ms, originNs: origin), 60 + 21)
+        XCTAssertEqual(clock.timestampMs(now: origin + 121 * ms, originNs: origin), 60 + 22)
         // A long gap resynchronizes to the clock instead of compressing the timeline.
-        XCTAssertEqual(clock.timestampMs(now: origin + 2_001 * ms, originNs: origin), 1_980 + 21)
+        XCTAssertEqual(clock.timestampMs(now: origin + 2_001 * ms, originNs: origin), 1_980 + 22)
         // A burst far ahead of the clock is dropped so timestamps stay monotonic.
         var ahead = LiveAudioClock()
         var last: UInt64 = 0
@@ -292,26 +303,73 @@ final class LiveSendQueueTests: XCTestCase {
         XCTAssertGreaterThan(dropped, 0)
     }
 
+    func testTimelineAnchorsToFirstSurvivingVideoPacket() {
+        var timeline = LiveTimeline()
+        XCTAssertEqual(timeline.map(0, for: .header), 0)
+        // The initial keyframe expired, so the first usable one arrived
+        // 895 ms into capture. Its first AAC packet must not predate it.
+        XCTAssertEqual(timeline.map(895, for: .video), 0)
+        XCTAssertEqual(timeline.map(902, for: .audio), 22)
+        XCTAssertEqual(timeline.map(916, for: .video), 21)
+        XCTAssertEqual(timeline.map(922, for: .audio), 42)
+        XCTAssertEqual(timeline.map(938, for: .video), 43)
+        XCTAssertEqual(timeline.map(982, for: .audio), 87)
+        XCTAssertEqual(timeline.offsetMs, 895)
+    }
+
+    func testAudioFirstGapProtectsAACAndLateVideoTimestamps() {
+        var timeline = LiveTimeline()
+        XCTAssertEqual(timeline.map(0, for: .video), 0)
+        // A cold encoder delayed the first audio block by more than 200 ms.
+        // Closing that delay to 20 ms used to yield an AAC timestamp of −1.
+        XCTAssertEqual(timeline.map(242, for: .audio), 22)
+        XCTAssertEqual(timeline.offsetMs, 220)
+        XCTAssertEqual(timeline.map(217, for: .video), 1)
+        XCTAssertEqual(timeline.map(232, for: .video), 12)
+        XCTAssertEqual(timeline.map(262, for: .audio), 42)
+        XCTAssertEqual(timeline.map(262, for: .video), 42)
+        XCTAssertEqual(timeline.map(282, for: .audio), 62)
+    }
+
+    func testVideoFirstGapKeepsAudioChunksSeparatedAndPacerPreviewIndependent() {
+        var timeline = LiveTimeline()
+        XCTAssertEqual(timeline.map(0, for: .video), 0)
+        XCTAssertEqual(timeline.map(22, for: .audio), 22)
+        XCTAssertEqual(timeline.map(42, for: .audio), 42)
+        var preview = timeline
+        XCTAssertEqual(preview.map(542, for: .video), 62)
+        XCTAssertEqual(timeline.offsetMs, 0)
+        XCTAssertEqual(timeline.map(542, for: .video), 62)
+        XCTAssertEqual(timeline.map(522, for: .audio), 62)
+        XCTAssertEqual(timeline.map(542, for: .audio), 82)
+        XCTAssertEqual(timeline.map(580, for: .video), 100)
+        XCTAssertEqual(timeline.map(622, for: .audio), 142)
+        XCTAssertEqual(timeline.offsetMs, 480)
+    }
+
     func testSentTimelineNeverJumpsAheadAfterSkippedContent() {
         var timeline = LiveTimeline()
         // Normal interleaved audio (20 ms) and video (33 ms) pass through unchanged.
-        let steady: [UInt64] = [0, 20, 33, 40, 60, 66, 80, 99, 100]
-        XCTAssertEqual(steady.map { timeline.map($0) }, steady)
+        let steady: [(UInt64, LiveOutgoingPacket.Kind)] = [
+            (0, .video), (22, .audio), (33, .video), (42, .audio),
+            (62, .audio), (66, .video), (82, .audio), (100, .video)
+        ]
+        XCTAssertEqual(steady.map { timeline.map($0.0, for: $0.1) }, steady.map(\.0))
         // 1.5 s of stale content was skipped: sending resumes one step later, not 1.5 s later,
         // so an ingest server never sees seconds of media arrive in an instant.
-        XCTAssertEqual(timeline.map(1_600), 120)
-        XCTAssertEqual(timeline.map(1_620), 140)
-        XCTAssertEqual(timeline.map(1_633), 153)   // Video keeps its spacing to the audio, so A/V sync holds.
+        XCTAssertEqual(timeline.map(1_600, for: .audio), 120)
+        XCTAssertEqual(timeline.map(1_620, for: .audio), 140)
+        XCTAssertEqual(timeline.map(1_633, for: .video), 153)   // Video keeps its spacing to the audio, so A/V sync holds.
         XCTAssertEqual(timeline.offsetMs, 1_480)
         // A second skip adds to the offset; the timeline stays monotonic and continuous.
-        XCTAssertEqual(timeline.map(5_000), 173)
-        XCTAssertEqual(timeline.map(5_020), 193)
+        XCTAssertEqual(timeline.map(5_000, for: .audio), 173)
+        XCTAssertEqual(timeline.map(5_020, for: .audio), 193)
         // Over any stretch, sent media time can only advance as fast as capture time.
         var paced = LiveTimeline()
         var previous: UInt64 = 0
         for capture in stride(from: UInt64(0), through: 60_000, by: 20) {
             let gapped = capture < 10_000 ? capture : capture + 3_000   // 3 s skipped at 10 s.
-            let sent = paced.map(gapped)
+            let sent = paced.map(gapped, for: .video)
             XCTAssertLessThanOrEqual(sent, previous + 20)
             previous = sent
         }

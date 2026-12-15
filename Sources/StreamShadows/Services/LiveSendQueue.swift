@@ -26,22 +26,43 @@ struct LiveOutgoingPacket: Sendable {
 /// Skipped packets keep their capture timestamps, so without this the stream time jumps ahead by the
 /// skipped span the moment sending resumes. Ingest servers such as YouTube measure media time against
 /// arrival time and report that jump as "sending data faster than realtime". Closing each gap delivers
-/// one second of media per second; audio and video move by the same offset, so they stay in sync.
+/// one second of media per second. Both tracks share the gap offset, with a lower bound per track.
 struct LiveTimeline {
     /// Larger than any normal spacing (20 ms audio chunks, a few skipped 30 fps frames).
     static let maxGapMs: UInt64 = 200
     /// Spacing kept across a closed gap: one audio chunk.
-    static let stepMs: UInt64 = 20
+    static let stepMs = LiveAudioClock.chunkMs
     private(set) var offsetMs: UInt64 = 0
-    private var lastSentMs: UInt64?
+    private var lastVideoMs: UInt64?
+    private var lastAudioMs: UInt64?
 
-    mutating func map(_ timestampMs: UInt64) -> UInt64 {
-        var out = timestampMs >= offsetMs ? timestampMs - offsetMs : 0
-        if let last = lastSentMs, out > last + Self.maxGapMs {
-            offsetMs += out - (last + Self.stepMs)
-            out = last + Self.stepMs
+    mutating func map(_ timestampMs: UInt64, for kind: LiveOutgoingPacket.Kind) -> UInt64 {
+        // An audio callback can arrive before a delayed hardware frame, or
+        // vice versa. A gap closed by one track must not rewind the other.
+        let minimum: UInt64
+        switch kind {
+        case .header: return timestampMs
+        case .video: minimum = lastVideoMs.map { $0 + 1 } ?? 0
+        case .audio: minimum = lastAudioMs.map { $0 + Self.stepMs } ?? LiveAudioClock.primingOffsetMs
         }
-        lastSentMs = max(lastSentMs ?? out, out)
+
+        // The first queued IDR can expire while VideoToolbox starts. Anchor
+        // the muxer to the first frame that actually reaches its input.
+        if lastVideoMs == nil && lastAudioMs == nil && kind == .video {
+            offsetMs = timestampMs
+        }
+        var out = timestampMs >= offsetMs ? timestampMs - offsetMs : 0
+        if lastVideoMs != nil || lastAudioMs != nil {
+            let last = max(lastVideoMs ?? 0, lastAudioMs ?? 0)
+            if out > last + Self.maxGapMs {
+                // The first AAC frame needs 22 ms even if the preceding
+                // video packet is at zero and the normal step is only 20 ms.
+                out = max(last + Self.stepMs, minimum)
+                offsetMs = timestampMs - out
+            }
+        }
+        out = max(out, minimum)
+        if kind == .video { lastVideoMs = out } else { lastAudioMs = out }
         return out
     }
 }
@@ -354,8 +375,10 @@ struct AdaptiveBitrateController {
 /// leave a gap instead of shifting every later chunk earlier (which drifts A/V and grows player buffers).
 struct LiveAudioClock {
     static let chunkMs: UInt64 = 20
-    /// AAC's 1024-sample priming delay; keeps the first encoded audio timestamp non-negative.
-    static let primingOffsetMs: UInt64 = 21
+    /// AAC primes with 1,024 samples at 48 kHz (21⅓ ms). Round up to the
+    /// millisecond clock. Rounding down lets FFmpeg emit a negative first
+    /// audio timestamp after the low-latency muxer has already sent video.
+    static let primingOffsetMs: UInt64 = (1_024 * 1_000 + 48_000 - 1) / 48_000
     private var nextIndex: UInt64?
 
     /// Returns `nil` when the chunk would run more than three chunks ahead of the clock; dropping it keeps

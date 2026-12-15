@@ -188,6 +188,29 @@ final class Studio3Tests: XCTestCase {
         XCTAssertThrowsError(try beforeCredentials.feed(handshake + media))
     }
 
+    func testRouteBackpressureKeepsFreshAudioWhileWaitingForAKeyframe() {
+        let key = FLVPacket.fixture(timestamp: 0)
+        let audio = FLVPacket.fixture(timestamp: 21, keyframe: false)
+        var bytes = FLVPacket.fixture(timestamp: 33).data
+        bytes[11] = 0x27 // Inter-coded AVC frame
+        let delta = FLVPacket(data: bytes)
+        var route = FLVSendState.starting
+        XCTAssertFalse(route.accept(key, available: false))
+        XCTAssertFalse(route.accept(audio, available: true))
+        XCTAssertFalse(route.accept(delta, available: true))
+        XCTAssertTrue(route.accept(key, available: true))
+        XCTAssertFalse(route.accept(audio, available: false))
+        XCTAssertTrue(route.accept(delta, available: true))
+        XCTAssertFalse(route.accept(delta, available: false))
+        XCTAssertTrue(route.accept(audio, available: true))
+        XCTAssertFalse(route.accept(delta, available: true))
+        XCTAssertFalse(route.accept(key, available: false))
+        XCTAssertTrue(route.accept(audio, available: true))
+        XCTAssertFalse(route.accept(delta, available: true))
+        XCTAssertTrue(route.accept(key, available: true))
+        XCTAssertTrue(route.accept(delta, available: true))
+    }
+
     func testReconnectAndReplayIgnorePrerollWithoutShiftingNewAudio() throws {
         // At 963 ms the next two delivered AAC packets had already started.
         // A newly connected output should begin with the next complete frame.
