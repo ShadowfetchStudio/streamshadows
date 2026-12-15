@@ -105,3 +105,11 @@ STREAMSHADOWS_ENDURANCE_SECONDS=3600 STREAMSHADOWS_ENDURANCE_SESSION_SECONDS=360
 ## Coverage boundaries
 
 Loopback checks establish local encoding, delivery and recovery after a receiver goes away. A real platform account, public delivery, camera or microphone hardware, ScreenCaptureKit permission prompts, Gatekeeper on a clean Mac and a fullscreen game session require separate verification. Check the release audit for the packaged-app and manual session results. Command-line resource samples describe XCTest and media helpers. They cannot establish the interactive app's idle draw, its actual GPU load, or gaming frame time in a simultaneous game session.
+
+## 3.5 regression checks
+
+- On a disposable profile, open ⌘K, search for reconnect and press Return. Verify Broadcast opens without starting a stream. Open Shortcuts, press ⌘F and search for “library rename”. Verify Return appears and clearing restores all groups. Check the immediate global stop warning with preflight on and off.
+- In Library, select a finished file and press Return, then cancel. Verify Space previews it. Repeat on an interrupted take and check both actions are unavailable. Deny access to a test folder. A refresh must succeed before the scan failure disappears.
+- Run `scripts/benchmark-library.sh` with tag v3.4.0 available. Compare three optimized runs of eight incremental searches across 5,000 synthetic files. Expect 26,233 cumulative matches each time. Measure locally without a wall-clock assertion in CI.
+- Run MixerMeterTests, MediaQuitTests, SettingsDiscoveryTests and WorkflowTests. Exercise interrupted saves with synthetic stores only. Confirm URLs containing login fields cannot produce a publishing endpoint.
+- Inspect the macOS accessibility tree as you change the Quick Actions query from empty to “settings”. The first row should identify General Settings. Press Down and verify the selected command is Broadcast Settings. The old index-based identity left the Preflight label attached to the first row.

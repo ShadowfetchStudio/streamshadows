@@ -46,13 +46,19 @@ struct QuickActionsPanel: View {
                         ScrollView {
                             LazyVStack(spacing: 2) {
                                 ForEach(Array(actions.enumerated()), id: \.element.id) { index, item in
-                                    row(item, selected: selection == index).id(index)
+                                    // Keep accessibility and scroll identity attached to the
+                                    // command even when filtering replaces the first row.
+                                    row(item, selected: selection == index).id(item.id)
                                 }
                             }.padding(9)
                         }
                         .frame(height: 330)
-                        .onChange(of: selection) { proxy.scrollTo(selection) }
-                        .onChange(of: query) { proxy.scrollTo(0, anchor: .top) }
+                        .onChange(of: selection) {
+                            if actions.indices.contains(selection) { proxy.scrollTo(actions[selection].id) }
+                        }
+                        .onChange(of: query) {
+                            if let first = actions.first { proxy.scrollTo(first.id, anchor: .top) }
+                        }
                     }
                 }
                 Divider()
