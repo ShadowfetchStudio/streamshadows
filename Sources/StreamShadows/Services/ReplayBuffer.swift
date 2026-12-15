@@ -52,6 +52,10 @@ final class ReplayBuffer: @unchecked Sendable {
             proc.standardError = FileHandle.nullDevice
             proc.standardOutput = FileHandle.nullDevice
             try proc.run()
+            // The clip stays in memory and can be saved again. A muxer that failed or was
+            // killed leaves an unplayable file that the library would list as interrupted.
+            var muxed = false
+            defer { if !muxed { try? FileManager.default.removeItem(at: stage) } }
             let timeout = DispatchWorkItem {
                 if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
             }
@@ -76,6 +80,8 @@ final class ReplayBuffer: @unchecked Sendable {
             }
             proc.waitUntilExit()
             guard proc.terminationStatus == 0 else { throw ReplayError.saveFailed }
+            // A complete file that cannot be moved into place stays recoverable from the library.
+            muxed = true
             return try output.finalize(staging: stage)
         }
 

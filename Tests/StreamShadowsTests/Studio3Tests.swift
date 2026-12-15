@@ -409,6 +409,27 @@ final class Studio3Tests: XCTestCase {
         XCTAssertEqual(try RecordingLibrary.scan(dir).count, 2)
     }
 
+    /// A replay whose encoder fails must not leave a hidden staging file behind. The library
+    /// would list it as an interrupted recording that cannot be repaired.
+    func testFailedReplaySaveRemovesItsStagingFile() throws {
+        let dir = try folder()
+        let tools = try folder()
+        let encoder = tools.appendingPathComponent("failing-encoder")
+        // Write part of the input to the output path, as a disk-full or killed muxer would, then fail.
+        try Data("#!/bin/sh\nfor last; do :; done\ncat > \"$last\"\nexit 1\n".utf8).write(to: encoder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: encoder.path)
+        let packets = [FLVPacket.fixture(timestamp: 0), .fixture(timestamp: 600, keyframe: false),
+                       .fixture(timestamp: 1_200, keyframe: false)]
+        let group = ReplayBuffer.Group(header: Data("FLV".utf8), start: 0, packets: packets,
+                                       bytes: packets.reduce(0) { $0 + $1.data.count })
+        let clip = ReplayBuffer.Clip(groups: [group])
+        XCTAssertEqual(clip.duration, 1)
+        let id = UUID()
+        XCTAssertThrowsError(try clip.save(in: dir, binary: encoder.path, id: id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ReplayBuffer.Clip.stagingURL(in: dir, id: id).path))
+        XCTAssertTrue(try RecordingLibrary.scan(dir).isEmpty)
+    }
+
     func testStorageReservesRoomForFinalization() {
         let gb: Int64 = 1_000_000_000
         func estimate(_ free: Int64) -> StorageEstimate {
