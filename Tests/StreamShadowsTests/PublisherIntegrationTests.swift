@@ -781,14 +781,14 @@ final class PublisherIntegrationTests: XCTestCase {
             XCTAssertEqual(Darwin.write(gateFD, &newline, 1), 1)
         }
         let paused = try reader(named: "paused", body: """
+            : > ready
             IFS= read -r step < advance || exit 1
-            /bin/dd bs=8192 count=1 > first.mkv 2>/dev/null
-            /bin/dd iflag=fullblock bs=4096 count=400 >> first.mkv 2>/dev/null
+            /bin/dd iflag=fullblock bs=65536 count=25 > first.mkv 2>/dev/null || exit 1
             : > blocked
             IFS= read -r step < advance || exit 1
             exec /bin/cat >> first.mkv
             """)
-        let restarted = try reader(named: "restarted", body: "exec /bin/cat > second.mkv")
+        let restarted = try reader(named: "restarted", body: ": > restarted-ready\nexec /bin/cat > second.mkv")
         let publisher = RTMPStreamer()
         let pool = FrameBufferPool()
         let target = StreamDestinationConfig(platform: .youtube, isEnabled: true, ingestURL: "rtmp://127.0.0.1/live", streamKey: "fixture")
@@ -848,7 +848,18 @@ final class PublisherIntegrationTests: XCTestCase {
             finishCallback.wait()
         }
         defer { finishCallback.signal(); publisher.stopAndWait() }
+        // Separate process launch from the media age test. For the first
+        // reader the gate still prevents consumption of the Matroska header.
+        func waitForReader(_ name: String) throws {
+            let marker = folder.appendingPathComponent(name)
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !FileManager.default.fileExists(atPath: marker.path), ContinuousClock.now < deadline {
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), name)
+        }
         try start(paused)
+        try waitForReader("ready")
         sendVideo()
         // Six genuine capture slots following the first picture, delivered together
         // before the child can consume the header.
@@ -861,7 +872,8 @@ final class PublisherIntegrationTests: XCTestCase {
         while publisher.currentPipelineLatencyMs == nil, ProcessInfo.processInfo.systemUptime < firstPictureDeadline {
             Thread.sleep(forTimeInterval: 0.005)
         }
-        XCTAssertNotNil(publisher.currentPipelineLatencyMs, "First picture did not finish writing")
+        let firstLatency = try XCTUnwrap(publisher.currentPipelineLatencyMs, "First picture did not finish writing")
+        print("PCM startup picture latency (ms)", firstLatency)
         sendVideo()
         let blocked = folder.appendingPathComponent("blocked")
         let deadline = ProcessInfo.processInfo.systemUptime + 5
@@ -886,6 +898,7 @@ final class PublisherIntegrationTests: XCTestCase {
         // Restart the same instance while its previous termination handler is still on the stack.
         publisher.onTerminated = nil
         try start(restarted)
+        try waitForReader("restarted-ready")
         sendVideo()
         publisher.writeAudioFrame(pcm(333)) // Exercise the API-compatible inferred timestamp.
         try waitForMarker(333, in: "second.mkv")
