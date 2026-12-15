@@ -10,6 +10,7 @@ struct PublishingEndpoint: Sendable {
     let tcURL: Field
     let key: Field
     private let login: String
+    var usesLogin: Bool { !login.isEmpty }
 
     struct Field: Sendable {
         let bytes: Data

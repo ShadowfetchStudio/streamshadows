@@ -236,6 +236,13 @@ final class Studio3Tests: XCTestCase {
         XCTAssertEqual(timings.peakMs, 6)
     }
 
+    func testPreflightRejectsAnExecutableThatProducesNoMedia() throws {
+        let executable = try folder().appendingPathComponent("empty-encoder")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        XCTAssertThrowsError(try PreflightCheck.testEncoder(binary: executable.path, encoder: .softwareX264, preset: .p720_30))
+    }
+
     func testReleaseValidationRejectsDowngradesAndChangedBytes() throws {
         let bytes = Data("sample".utf8)
         let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
