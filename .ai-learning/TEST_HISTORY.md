@@ -1,5 +1,11 @@
 # Test history
 
+## 3.3.0 build 32 · 2026-12-15
+
+239 extended tests passed in 4353.05 s with no skips. Mixed media passed in 3603.8 s across 57 cycles. A subsequent Settings test fixture correction affected only two reference images and test code. Nine snapshot and accessibility tests passed again. Both installed bundles passed signature, hardware and software encoder checks. See [review](../docs/RELEASE-3.3.0-AUDIT.md) for environment, latency, exact hashes, before and after measurements and limits.
+
+## Earlier runs
+
 All runs: `swift test -c release --scratch-path <scratch>` on Darwin 27.2.0, Xcode 27.1, Swift 6.4, FFmpeg/ffprobe from `~/.local/bin`, default environment (no `STREAMSHADOWS_*` opt-ins, system temp folder).
 
 | Date | Commit | Executed | Skipped | Failed | Swift warnings | Wall time |

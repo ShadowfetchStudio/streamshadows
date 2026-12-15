@@ -1,5 +1,11 @@
 # Session handoff
 
+## 2026-12-15 · 3.3.0 build 32
+
+Release source 0474168, Settings reference correction 7eea23b. Both active installations matched the signed ZIP. Preserve dist/rollback-before-3.3.0 as private rollback material. No data migration. See [audit](../docs/RELEASE-3.3.0-AUDIT.md) and [release](https://github.com/ShadowfetchStudio/streamshadows/releases/tag/v3.3.0). Follow up on first-launch delay and repeated memory measurements, real assistive technology, physical devices and older macOS. GitHub Actions intentionally skipped for the local release.
+
+## Previous session
+
 **Last session:** 2026-12-15, Claude, flagship upgrade cycle 2 → 3.2.0 (build 31). Committed locally only: nothing pushed, tagged, released or installed. `dist/` untouched; nothing written to /Applications or the Dock.
 
 ## Done (commits after bee1ea1)
