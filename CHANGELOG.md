@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.2.0
+
+Build 31 for Apple silicon and macOS 14 or later.
+
+- A proper Settings window (⌘,) with General, Broadcast, Shortcuts and Updates. Appearance moved there from the inspector.
+- The window now has a standard toolbar for Studio tools, Library, Replay and Schedule, Quick Actions and the inspector. The transport bar says LIVE and REC in words, keeps Record and Go Live together and uses Liquid Glass on macOS 26.
+- Ending a broadcast that has been live for 10 seconds or more asks first, from the window, the menus and the menu bar. Global shortcuts still stop at once. You can turn this off in Settings → Broadcast.
+- When your Mac sleeps, a recording pauses instead of recording a frozen gap. After wake, a reconnecting stream gets all its attempts again and capture restarts if it stopped.
+- Quitting no longer waits forever when a recording drive stalls. After 15 seconds you can quit without waiting; the unfinished take stays recoverable in Library. Quitting also cancels a recovery in progress.
+- Starting a stream no longer freezes the window while FFmpeg launches. Canceling a start that is still launching stops it cleanly.
+- Library can move recordings and interrupted takes to the Trash, after asking. Recoveries can be canceled. Originals are never changed.
+- A browser layer whose page crashes reloads once by itself.
+- Leftover update folders from an interrupted update are removed at launch, and update downloads use less CPU.
+- File, View and Help menus gained Library, recordings folder, inspector, mixer, focus, guides and help items. Fixed-size fonts were replaced with system text styles.
+- New `scripts/install.sh` builds, signs and installs the app in place.
+
 ## 3.1.1
 
 Build 30 for Apple silicon and macOS 14 or later.

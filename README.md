@@ -2,7 +2,7 @@
 
 StreamShadows is a native macOS studio for recording and livestreaming on Apple silicon. Share a display, a single window, a camera, or a layered scene. Send one live feed to up to 17 destinations and keep a local MP4, MKV, or MOV recording.
 
-[**Download for Mac**](https://github.com/ShadowfetchStudio/streamshadows/releases/latest) · [What's new in 3.1](#studio-31) · [First broadcast](#starting-a-broadcast) · [Keyboard shortcuts](#keyboard-shortcuts)
+[**Download for Mac**](https://github.com/ShadowfetchStudio/streamshadows/releases/latest) · [What's new in 3.2](#whats-new-in-32) · [First broadcast](#starting-a-broadcast) · [Keyboard shortcuts](#keyboard-shortcuts)
 
 ![StreamShadows with a live preview, connection readings, scenes and the audio mixer in dark mode](docs/images/studio-dark.png)
 
@@ -18,31 +18,40 @@ StreamShadows is a native macOS studio for recording and livestreaming on Apple 
 2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
 3. Open StreamShadows. [Choose a source](docs/images/studio-setup.png) and allow the permissions you need. You can also click **Try a Muted Slate** to explore the studio without sharing your screen or camera. After enabling screen recording in System Settings, quit and reopen the app.
 
-To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.1.1-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
+To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.2.0-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
 
 Use a trusted FFmpeg build. StreamShadows connects to the server and supplies your stream key. FFmpeg sees a temporary loopback address and placeholder values for the key, server path and query. Prefer RTMPS to encrypt the connection. Avoid usernames and passwords in custom server addresses because FFmpeg still receives those login fields in its command line.
 
 ### First launch
 
-Downloaded builds are signed but not yet notarized by Apple, so macOS blocks the first launch. Unzip, move StreamShadows.app to Applications and open it. When macOS says it can't verify the app, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to StreamShadows. After that it opens normally. Check the download first with `shasum -a 256 StreamShadows-3.1.1-mac-arm64.zip` against `SHA256SUMS` on the release page. StreamShadows requires an Apple silicon Mac with macOS 14 or later. [Building from source](#build-install--run) skips this step.
+Downloaded builds are signed but not yet notarized by Apple, so macOS blocks the first launch. Unzip, move StreamShadows.app to Applications and open it. When macOS says it can't verify the app, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to StreamShadows. After that it opens normally. Check the download first with `shasum -a 256 StreamShadows-3.2.0-mac-arm64.zip` against `SHA256SUMS` on the release page. StreamShadows requires an Apple silicon Mac with macOS 14 or later. [Building from source](#build-install--run) skips this step.
 
-## Studio 3.1
+## What's new in 3.2
+
+- **Settings window.** Press **⌘,** for General (appearance, layout, guides, performance mode), Broadcast (preflight review, stop confirmation, automatic reconnect, hiding the app from capture), Shortcuts and Updates.
+- **Toolbar and transport bar.** The window toolbar holds the Studio tools, Library, Replay and Schedule, Quick Actions and the inspector. The transport bar shows **LIVE**, **REC** and timers in words and keeps Record and Go Live together. On macOS 26 it uses Liquid Glass; earlier systems, Reduce Transparency and Increase Contrast get a solid surface.
+- **Safe stop.** Ending a broadcast that has been live for 10 seconds or more asks first and names the destinations that will see it end. Canceling a start or a reconnect never asks, and global shortcuts stop at once. Turn the question off under **Settings → Broadcast**.
+- **Sleep and wake.** A recording pauses when the Mac sleeps, so the file has no frozen gap; resume with **⌘⇧P**. A reconnecting stream gets its full set of attempts again after wake, and capture restarts if it stopped.
+- **Quitting never hangs.** If a recording drive stalls, quitting waits at most two minutes and offers **Quit Without Waiting** after 15 seconds. The unfinished take stays recoverable in Library.
+- **Library.** Move recordings and interrupted takes to the Trash (with confirmation, never permanent), and cancel a recovery at any time. The original file is never changed.
+
+## Studio tools
 
 Press **⌘K** to open [Quick Actions](docs/images/studio-actions.png). Type a scene, tool, or platform name. Use ↑ and ↓ to choose a result, Return to run it, or Escape to close. Searching for a service opens its [connection settings](docs/images/studio-connection.png) without enabling it. Searching for “go live” opens Preflight.
 
-Open **Studio** at the top left or use the Studio menu in the menu bar. If [several messages](docs/images/studio-recovery.png) arrive together, choose **View All** to review them individually.
+Open **Studio** in the toolbar or use the Studio menu in the menu bar. If [several messages](docs/images/studio-recovery.png) arrive together, choose **View All** to review them individually.
 
 | Tool | What you can do |
 | --- | --- |
 | [Preflight](docs/images/studio-preflight.png) | Check capture, audio, connection settings and total upload rate. [Fix setup issues](docs/images/studio-review.png) directly from the list. **Test Encoder** runs a local H.264/AAC encode with synthetic video and audio. |
-| [Workspace](docs/images/studio-workspace.png) | Use ⌘, to choose an appearance, change the layout, configure guides or require preflight before going live. |
+| Settings (⌘,) | Choose an appearance, change the layout, configure guides, require preflight before going live, ask before ending a broadcast, and manage shortcuts and updates. |
 | [Scenes](docs/images/studio-scenes.png) | Add and arrange layers, create a [muted slate](docs/images/studio-slate.png), or save and reorder layouts. The first nine scenes get numbered shortcuts in their displayed order. |
 | [Profiles](docs/images/studio-profiles.png) | Save, rename, replace and apply profiles for output settings, crop, mixer, replay length, platforms and scene. Apply while idle. Each service keeps its current server and key. |
 | [Recording](docs/images/studio-recording.png) | Schedule a recording, set an automatic stop for the current take, choose a low-storage warning, or start a 30, 60, 90 or 120 second replay buffer. |
-| [Library](docs/images/studio-library.png) | Search and sort recordings, replays and interrupted takes. Press Space on a completed file for Quick Look or drag it into an editor. Right-click to rename or copy its path. Use Recover Copy for interrupted files. |
+| [Library](docs/images/studio-library.png) | Search and sort recordings, replays and interrupted takes. Press Space on a completed file for Quick Look or drag it into an editor. Right-click to rename, copy its path or move it to the Trash (Delete also works). Use Recover Copy for interrupted files; Cancel Recovery stops it safely. |
 | [Performance](docs/images/studio-performance.png) | Check missed frames, render time, encoder drops and upload history. Performance mode limits the preview to 12 fps and 640 pixels on the long side. |
-| [Shortcuts](docs/images/studio-shortcuts.png) | See in-app shortcuts and enable optional global controls for recording, pause, replay, live, microphone and scenes. |
-| Updates | Check for a new release or opt in to updating on quit. Automatic updates check GitHub at launch and verify the archive hash, bundle ID, version and Apple signing team. The in-app updater keeps the previous bundle as a hidden backup. |
+| Shortcuts (Settings) | See in-app shortcuts and enable optional global controls for recording, pause, replay, live, microphone and scenes. |
+| Updates (Settings) | Check for a new release or opt in to updating on quit. Automatic updates check GitHub at launch and verify the archive hash, bundle ID, version and Apple signing team. The in-app updater keeps the previous bundle as a hidden backup. |
 
 ### Compose your picture
 
@@ -125,7 +134,7 @@ Run the local media checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. 
 | Shortcut | Action |
 | --- | --- |
 | `⌘K` | Search Quick Actions |
-| `⌘,` | Open Workspace settings |
+| `⌘,` | Open Settings |
 | `⌘⇧B` | Review Preflight |
 | `⌘⇧O` | Open the recording Library |
 | `⌘F` / `Space` | Search the Library / preview the selected file in Quick Look |
@@ -136,7 +145,7 @@ Run the local media checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. 
 | `⌘Z` / `⌘⇧Z` | Undo or redo a layer edit in Scenes |
 | `⌘⇧R` | Start / Stop Recording |
 | `⌘⇧P` | Pause / Resume Recording |
-| `⌘⇧L` | Go Live / Stop Stream |
+| `⌘⇧L` | Go Live / Stop Stream (asks first after 10 s live) |
 | `⌘⇧M` | Mute / Unmute Microphone |
 | `⌘⇧T` | Switch between full-screen and single-window capture |
 | `⌘⇧D` | Cycle connected displays |
@@ -144,8 +153,9 @@ Run the local media checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. 
 | `⌘⇧F` | Toggle Focus Preview |
 | `⌘1`–`⌘9` | Switch between saved scene presets |
 | `⌘⇧S` | Save instant replay |
+| `⌫` | Move the selected Library item to the Trash (asks first) |
 
-Global shortcuts use ⌘⌥⇧ with R, P, S, M, L or 1–9. Enable them under Studio → Shortcuts. The live shortcut follows your Workspace preflight setting. Stopping an active stream always takes effect immediately.
+Global shortcuts use ⌘⌥⇧ with R, P, S, M, L or 1–9. Enable them under Settings → Shortcuts. The live shortcut follows your preflight setting. Stopping an active stream with a global shortcut always takes effect immediately.
 
 ## Requirements
 
@@ -177,6 +187,12 @@ To test both H.264 encoders and AAC without opening the studio, use the command 
 
 ```bash
 dist/StreamShadows.app/Contents/MacOS/StreamShadows --check-encoder
+```
+
+To build Release, sign it and install it at `/Applications/StreamShadows.app` in one step, quit StreamShadows and run the install script. It swaps the app in place, so a Dock icon keeps working, keeps the previous copy until the new one is in place, and refuses to replace a running copy unless you pass `--force`. Set `INSTALL_DIR` to install somewhere else. It never touches your settings, Keychain items or recordings.
+
+```bash
+./scripts/install.sh
 ```
 
 Run the test suite with Swift Package Manager.
