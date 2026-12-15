@@ -282,8 +282,12 @@ final class StudioSnapshotTests: XCTestCase {
         model.destinations = multipleDestinations
         model.qualityPreset = .p1080_60
         model.fillScreen = false
+        // The earlier window render installed a Settings scene callback. It
+        // clears studioTool before an offscreen render can select its pane.
+        model.openSettingsHandler = nil
         for tool in [StudioTool.preflight, .performance, .shortcuts, .workspace] {
             model.studioTool = tool
+            XCTAssertEqual(model.studioTool, tool)
             let size = SettingsTab(tool: tool).map { CGSize(width: 560, height: $0 == .shortcuts ? 760 : 520) } ?? StudioTools.size
             try await render(model, tab: .sources, appearance: .dark, size: size,
                              to: output.appendingPathComponent("studio-\(tool.rawValue.lowercased()).png"))
