@@ -1,0 +1,140 @@
+{
+  "revision": "de145726c50103ba01aac77d5568c08660de4b73",
+  "preset": "720p30",
+  "encoder": "libx264",
+  "receivers": 2,
+  "method": "Generated moving video and PCM in one release XCTest process with two local RTMP receivers and one recorder. Durations and timestamps are from ffprobe. The end gap compares each track’s maximum presentation timestamp plus packet duration. Each output is checked for strictly increasing decode timestamps by track.",
+  "summary": {
+    "cycles": 1,
+    "elapsedSeconds": 811.59,
+    "decodedFiles": 3,
+    "nonIncreasingDTS": 0,
+    "firstReceiverKiBP95Ms": 148.68,
+    "firstReceiverKiBMaxMs": 148.68,
+    "endGapP95Ms": 21.645,
+    "endGapMaxMs": 21.645,
+    "droppedVideo": 63,
+    "firstReceiverVideoFrames": 20106,
+    "dropRatioPercent": 0.3133,
+    "medianReceiverFPS": 27.882,
+    "minReceiverFPS": 27.882,
+    "peakMediaPerCycleMiB": 809.54,
+    "familyCPUPercent": 84.9,
+    "peakMiB": 195.9,
+    "childPeakMiB": 100.8,
+    "lastResidentMiB": 53.0
+  },
+  "cycles": [
+    {
+      "cycle": 1,
+      "elapsedSeconds": 811.59,
+      "familyCPUPercent": 84.9,
+      "residentMiB": 53.0,
+      "peakMiB": 195.9,
+      "childPeakMiB": 100.8,
+      "firstReceiverKiBSeconds": 0.14868,
+      "droppedVideo": 63,
+      "outputs": [
+        {
+          "file": "record.mp4",
+          "bytes": 343391002,
+          "durationSeconds": 720.488021,
+          "videoFrames": 21614,
+          "audioFrames": 33772,
+          "videoEnd": 720.48802,
+          "audioEnd": 720.466375,
+          "endGapMs": 21.645,
+          "nonIncreasingDTS": 0
+        },
+        {
+          "file": "youtube.flv",
+          "bytes": 252738331,
+          "durationSeconds": 721.109,
+          "videoFrames": 20106,
+          "audioFrames": 33802,
+          "videoEnd": 721.088,
+          "audioEnd": 721.109,
+          "endGapMs": 21.0,
+          "nonIncreasingDTS": 0
+        },
+        {
+          "file": "x.flv",
+          "bytes": 252738331,
+          "durationSeconds": 721.109,
+          "videoFrames": 20106,
+          "audioFrames": 33802,
+          "videoEnd": 721.088,
+          "audioEnd": 721.109,
+          "endGapMs": 21.0,
+          "nonIncreasingDTS": 0
+        }
+      ]
+    }
+  ],
+  "receiverTagIntervals": [
+    {
+      "file": "youtube.flv",
+      "bytes": 252738331,
+      "unparsedBytes": 0,
+      "video": {
+        "samples": 20106,
+        "firstMs": 0,
+        "lastMs": 721055,
+        "nonIncreasing": 0,
+        "p95IntervalMs": 46,
+        "maxIntervalMs": 223,
+        "intervalsOver200ms": 2
+      },
+      "audio": {
+        "samples": 33802,
+        "firstMs": 1,
+        "lastMs": 721088,
+        "nonIncreasing": 0,
+        "p95IntervalMs": 22,
+        "maxIntervalMs": 22,
+        "intervalsOver200ms": 0
+      },
+      "keyframes": {
+        "samples": 1160,
+        "firstMs": 0,
+        "lastMs": 720123,
+        "nonIncreasing": 0,
+        "p95IntervalMs": 1033,
+        "maxIntervalMs": 1142,
+        "intervalsOver200ms": 985
+      }
+    },
+    {
+      "file": "x.flv",
+      "bytes": 252738331,
+      "unparsedBytes": 0,
+      "video": {
+        "samples": 20106,
+        "firstMs": 0,
+        "lastMs": 721055,
+        "nonIncreasing": 0,
+        "p95IntervalMs": 46,
+        "maxIntervalMs": 223,
+        "intervalsOver200ms": 2
+      },
+      "audio": {
+        "samples": 33802,
+        "firstMs": 1,
+        "lastMs": 721088,
+        "nonIncreasing": 0,
+        "p95IntervalMs": 22,
+        "maxIntervalMs": 22,
+        "intervalsOver200ms": 0
+      },
+      "keyframes": {
+        "samples": 1160,
+        "firstMs": 0,
+        "lastMs": 720123,
+        "nonIncreasing": 0,
+        "p95IntervalMs": 1033,
+        "maxIntervalMs": 1142,
+        "intervalsOver200ms": 985
+      }
+    }
+  ]
+}
