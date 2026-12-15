@@ -1,5 +1,7 @@
 # StreamShadows media QA
 
+The [3.1.0 release audit](RELEASE-3.1.0-AUDIT.md) covers native controls, responsive studio layouts, camera and layer editing, recording, replay, media delivery and signed upgrades. See [Studio 3 checks](DEVELOPMENT.md#studio-3-checks) to reproduce the tests.
+
 The [3.0.0 release audit](RELEASE-3.0.0-AUDIT.md) covers the signed build, multi-destination delivery, audio and video timing, interrupted-file recovery and upgrade checks. See [Development](DEVELOPMENT.md#studio-3-checks) to reproduce the local checks.
 
 ## Historical results for 1.5.0

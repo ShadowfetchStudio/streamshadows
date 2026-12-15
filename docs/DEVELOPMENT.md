@@ -20,6 +20,8 @@ An explicit FFmpeg path must point to an executable file. Clear the path to resu
 | --- | --- |
 | App lifecycle, menu bar, keyboard commands | `StreamShadowsApp.swift` |
 | Studio, inspector, meters and mixer | `UI/ContentView.swift`, `UI/StudioStyle.swift`, `UI/Components/` |
+| Workspace, preview guides and commands | `ViewModels/StudioWorkspace.swift`, `ViewModels/QuickActions.swift`, `UI/Components/QuickActionsPanel.swift` |
+| Preview editing and camera placement | `UI/Components/PreviewDragArea.swift`, `UI/Components/CameraPlacement.swift`, `UI/Components/LayerCanvas.swift`, `ViewModels/LayerHistory.swift` |
 | Source selection, permissions, destination settings and transport state | `ViewModels/StreamViewModel.swift`, `Models/StreamModels.swift` |
 | Screen, camera, microphone and composition | `Services/CaptureManager.swift`, `Services/FrameCompositor.swift`, `Services/AudioMixer.swift` |
 | Capture timing and FFmpeg inputs | `Services/TimestampedCapture.swift`, `Services/RawCaptureInputs.swift` |
@@ -56,15 +58,21 @@ For a full signed build on the release Mac, run `./scripts/verify-release-local.
 
 The `--check-encoder` command runs before SwiftUI starts and uses an automatically detected FFmpeg executable. It runs the same local H.264/AAC test as Studio → Preflight, once each for VideoToolbox and software x264 at 720p30. The command exits unsuccessfully if either fails. It skips app preferences, Keychain, capture devices and network destinations.
 
-With a signed 2.8.0 bundle under `dist/rollback-before-3.0.0/StreamShadows.app` or at `STREAMSHADOWS_TEST_OLD_APP`, the local script also rehearses the signed upgrade. To verify the live GitHub download after publishing, run `STREAMSHADOWS_VERIFY_GITHUB_VERSION=3.0.0 swift test -c release --filter testPublicUpdateMatchesApprovedVersion`. This opt-in test downloads the public archive, checks its signature and removes the staged copy. It never replaces an installed app.
+Set `STREAMSHADOWS_DIST_DIR` to stage the app, ZIP and checksum away from your usual `dist/` build. The build, packaging and verification scripts honor the same directory. With a previous signed release in `dist/`, verification checks its archive and checksum, then uses a temporary copy to rehearse upgrading. It determines the previous version from the ordered headings in `CHANGELOG.md`. Set `STREAMSHADOWS_TEST_OLD_APP` to exercise a specific signed bundle instead.
 
-`swift test -c release --filter StudioSnapshotTests` renders 15 reference views of the studio into offscreen windows, normalizes backing scale and compares the full window and 16 regions with the committed PNGs. After intentional changes run `UPDATE_STUDIO_IMAGES=1 swift test -c release --filter testGenerateStudioScreenshots`, inspect the changed images and rerun with the variable unset. Keep fixture values synthetic.
+To verify the public download after publishing, run `STREAMSHADOWS_VERIFY_GITHUB_VERSION=3.1.0 swift test -c release --filter testPublicUpdateMatchesApprovedVersion`. This opt-in test downloads the GitHub ZIP, verifies its digest, checksum file, bundle ID, signature and version, and removes the staged copy. It never replaces an installed app.
+
+`swift test -c release --filter StudioSnapshotTests` renders 26 reference views of the studio into offscreen windows, normalizes backing scale and compares the full window and 16 regions with the committed PNGs. After intentional changes run `UPDATE_STUDIO_IMAGES=1 swift test -c release --filter testGenerateStudioScreenshots`, inspect the changed images and rerun with the variable unset. Keep fixture values synthetic.
+
+`swift test -c release --filter StudioExperienceTests` exercises command search with a native field editor, camera drops and repeated layer drags with AppKit mouse events, guide persistence, PNG output, profile migration, replay trimming, scheduling and library filters. The capture suite also checks actual camera pixels against the preview hit targets in landscape and portrait.
+
+Keep the guide overlay and editing controls outside `FrameCompositor`. The clean frame is shared with preview export. The camera uses the compositor's rounded pixel bounds, flipped to SwiftUI's top-left coordinate system. Layer positions are normalized within the space left after accounting for the rendered artwork. Save undo entries only for the open editor. Reset them on scene changes and on changes to browser-layer membership so an undo cannot resurrect an address removed from Keychain.
 
 The primary process produces local FLV for multistream. The app fans out complete H.264 and AAC tags. A new copy-only worker receives the FLV header, codec configuration and the next keyframe. Its queue and timeout are independent of all other workers. The single-destination path samples the remote socket by port pair so unrelated traffic and the local FFmpeg socket do not affect bitrate control. A separate, opt-in replay encoder uses the same parser and holds keyframe groups in memory.
 
 The media tests read packet timestamps with ffprobe. Each `TIMELINE` line gives the latest presentation time plus duration for H.264 and AAC. Non-increasing decode timestamps on either track fail the check. For a continuous source, compare the audio and video end times to check drift. The live video frame count divided by nominal frame rate measures frame coverage, which can fall during load or source interruptions.
 
-For a signed upgrade rehearsal, point `STREAMSHADOWS_TEST_OLD_APP` at a 2.8.0 bundle and `STREAMSHADOWS_TEST_NEW_ZIP` at the 3.0.0 archive, then run `swift test -c release --filter testUpgradeFixture`. The test copies the old app to a temporary folder before replacement, then verifies both the installed copy and its rollback bundle.
+For a standalone upgrade rehearsal, point `STREAMSHADOWS_TEST_OLD_APP` at a signed older bundle and `STREAMSHADOWS_TEST_NEW_ZIP` at the 3.1.0 archive, then run `swift test -c release --filter testUpgradeFixture`. The test copies the older app to a temporary folder, verifies the replacement against the version in `Resources/Info.plist` and validates both the rollback copy and the original bundle.
 
 ## Hardware pacing and diagnostics
 
@@ -108,8 +116,8 @@ Quit after finalizing any active recording or stream. Keep a copy of the signed 
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v3.0.0
-(cd dist && shasum -a 256 -c StreamShadows-3.0.0-mac-arm64.zip.sha256)
+./scripts/package-release.sh v3.1.0
+(cd dist && shasum -a 256 -c StreamShadows-3.1.0-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 
