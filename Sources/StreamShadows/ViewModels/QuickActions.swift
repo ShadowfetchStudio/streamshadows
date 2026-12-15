@@ -93,7 +93,7 @@ extension StreamViewModel {
                         keywords: "portrait landscape format resolution preset fps bitrate stream encoder"),
             QuickAction(id: .output(.recording), title: "Recording Settings", symbol: "record.circle", group: "Output",
                         keywords: "mp4 mkv mov directory folder format countdown track"),
-            QuickAction(id: .output(.appearance), title: "Appearance", symbol: "circle.lefthalf.filled", group: "Output",
+            QuickAction(id: .output(.appearance), title: "Appearance", symbol: "circle.lefthalf.filled", group: "Settings",
                         keywords: "theme light dark system"),
             QuickAction(id: .output(.engine), title: "FFmpeg Engine", symbol: "cpu", group: "Output",
                         keywords: "path binary custom install"),
@@ -144,6 +144,7 @@ extension StreamViewModel {
         switch action {
         case .tool(let tool): studioTool = tool
         case .inspector(let tab): openInspector(tab)
+        case .output(.appearance) where openSettingsHandler != nil: showSettings(.general)
         case .output(let section): openOutput(section)
         case .destination(let platform):
             guard !streamState.isActive else { return }

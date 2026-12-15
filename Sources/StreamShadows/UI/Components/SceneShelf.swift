@@ -67,12 +67,12 @@ struct SceneShelf: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: scene.symbolName)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.body.weight(.medium))
                 Text(scene.name).font(.callout.weight(active ? .semibold : .medium))
                     .lineLimit(1).minimumScaleFactor(0.94).truncationMode(.tail)
                 if active {
                     Image(systemName: edited ? "pencil" : "checkmark")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.subheadline.weight(.bold))
                 }
             }
             .padding(.horizontal, 8).frame(maxWidth: active ? 145 : 156, minHeight: 32)

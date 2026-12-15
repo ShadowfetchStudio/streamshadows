@@ -131,18 +131,47 @@ struct StreamShadowsApp: App {
         }
         .defaultSize(width: 1220, height: 780)
         .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
-                    viewModel.studioTool = .updates
+                    viewModel.showSettings(.updates)
                     Task { await viewModel.updater.check() }
                 }
             }
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
+            CommandGroup(replacing: .newItem) {
+                Button("Show Recording Library") {
                     viewModel.revealStudio?()
-                    viewModel.studioTool = .workspace
-                }.keyboardShortcut(",")
+                    viewModel.studioTool = .library
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                Button("Open Recordings Folder", action: viewModel.openRecordingsFolder)
+                Button("Show Last Recording in Finder") {
+                    if let url = viewModel.lastRecordingURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+                .disabled(viewModel.lastRecordingURL == nil)
+            }
+            CommandGroup(before: .toolbar) {
+                Button(viewModel.inspectorVisible ? "Hide Inspector" : "Show Inspector", action: viewModel.toggleInspector)
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                Button(viewModel.mixerCollapsed || viewModel.isFocusPreview ? "Expand Mixer" : "Collapse Mixer",
+                       action: viewModel.toggleMixer)
+                    .keyboardShortcut("m", modifiers: [.command, .control])
+                Button(viewModel.isFocusPreview ? "Exit Focus" : "Focus Preview") {
+                    viewModel.isFocusPreview.toggle()
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button(viewModel.guidesVisible ? "Hide Preview Guides" : "Show Preview Guides") { viewModel.guidesVisible.toggle() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                Button(viewModel.isPreviewManuallyPaused ? "Resume Preview" : "Pause Preview", action: viewModel.togglePreviewPaused)
+                Button("Reset Workspace Layout") { viewModel.runQuickAction(.resetLayout) }
+                Divider()
+            }
+            CommandGroup(replacing: .help) {
+                Link("StreamShadows Help", destination: URL(string: "https://github.com/ShadowfetchStudio/streamshadows#readme")!)
+                Link("Release Notes", destination: URL(string: "https://github.com/ShadowfetchStudio/streamshadows/blob/main/CHANGELOG.md")!)
+                Divider()
+                Button("Keyboard Shortcuts") { viewModel.showSettings(.shortcuts) }
             }
             CommandMenu("Studio") {
                 Button("Quick Actions…") {
@@ -152,7 +181,7 @@ struct StreamShadowsApp: App {
                     .keyboardShortcut("k")
                     .disabled(viewModel.studioTool != nil || viewModel.shuttingDown)
                 Divider()
-                ForEach(StudioTool.allCases) { tool in
+                ForEach(StudioTool.allCases.filter { SettingsTab(tool: $0) == nil && $0 != .library }) { tool in
                     Button(tool.rawValue + "…") {
                         viewModel.revealStudio?()
                         viewModel.studioTool = tool
@@ -160,15 +189,6 @@ struct StreamShadowsApp: App {
                         .keyboardShortcut(tool.menuShortcut)
                 }
                 Divider()
-                Button(viewModel.inspectorVisible ? "Hide Inspector" : "Show Inspector", action: viewModel.toggleInspector)
-                    .keyboardShortcut("i", modifiers: [.command, .option])
-                Button(viewModel.mixerCollapsed || viewModel.isFocusPreview ? "Expand Mixer" : "Collapse Mixer",
-                       action: viewModel.toggleMixer)
-                    .keyboardShortcut("m", modifiers: [.command, .control])
-                Button("Reset Workspace Layout") { viewModel.runQuickAction(.resetLayout) }
-                Divider()
-                Button(viewModel.guidesVisible ? "Hide Preview Guides" : "Show Preview Guides") { viewModel.guidesVisible.toggle() }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
                 Button("Save Preview as PNG…", action: viewModel.exportPreview)
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(viewModel.captureSetupIssue != nil || viewModel.savingPreview)
@@ -194,8 +214,8 @@ struct StreamShadowsApp: App {
 
                 Divider()
 
-                Button(viewModel.streamState.isActive ? "Stop Stream" : viewModel.reviewBeforeLive ? "Review Before Going Live…" : "Go Live") {
-                    viewModel.toggleStream()
+                Button(viewModel.streamState.isActive ? "Stop Stream…" : viewModel.reviewBeforeLive ? "Review Before Going Live…" : "Go Live") {
+                    if viewModel.requestStreamToggle() { viewModel.revealStudio?() }
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!viewModel.streamState.isActive && !viewModel.canStartStream)
@@ -227,12 +247,6 @@ struct StreamShadowsApp: App {
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
 
-                Divider()
-
-                Button(viewModel.isFocusPreview ? "Exit Focus" : "Focus Preview") {
-                    viewModel.isFocusPreview.toggle()
-                }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
 
                 Divider()
 
@@ -243,6 +257,10 @@ struct StreamShadowsApp: App {
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command])
                 }
             }
+        }
+
+        Settings {
+            SettingsView(model: viewModel)
         }
 
         MenuBarExtra {
@@ -257,7 +275,7 @@ struct StreamShadowsApp: App {
         if viewModel.hasNoLiveOutput {
             Label("NO OUTPUT", systemImage: "exclamationmark.triangle.fill")
         } else if viewModel.streamState.isLive {
-            Label("SENDING", systemImage: "dot.radiowaves.left.and.right")
+            Label("LIVE", systemImage: "dot.radiowaves.left.and.right")
         } else if viewModel.recordingState.isRecording {
             Label("REC", systemImage: "record.circle.fill")
         } else if viewModel.recordingState.isPaused {
@@ -296,8 +314,8 @@ struct StreamShadowsApp: App {
             }
         }
 
-        Button(viewModel.streamState.isActive ? "Stop Stream (\(viewModel.elapsedTimeText))" : viewModel.reviewBeforeLive ? "Review Before Going Live…" : "Go Live") {
-            viewModel.toggleStream()
+        Button(viewModel.streamState.isActive ? "Stop Stream (\(viewModel.elapsedTimeText))…" : viewModel.reviewBeforeLive ? "Review Before Going Live…" : "Go Live") {
+            if viewModel.requestStreamToggle() { viewModel.revealStudio?() }
         }
         .disabled(!viewModel.streamState.isActive && !viewModel.canStartStream)
 

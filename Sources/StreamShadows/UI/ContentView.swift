@@ -4,6 +4,8 @@ struct ContentView: View {
     @ObservedObject var viewModel: StreamViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    @SceneStorage("inspectorTab") private var storedInspectorTab = InspectorTab.sources.rawValue
     @State private var slowSaveURL: URL?
     @State private var confirmForceStop = false
 
@@ -42,6 +44,24 @@ struct ContentView: View {
                 NSApp.activate()
                 openWindow(id: "main")
             }
+            viewModel.openSettingsHandler = { [openSettings] in
+                NSApp.activate()
+                openSettings()
+            }
+            // Restore the window's last inspector tab; the default carries no choice.
+            if storedInspectorTab != InspectorTab.sources.rawValue, let tab = InspectorTab(rawValue: storedInspectorTab) {
+                viewModel.inspectorTab = tab
+            }
+        }
+        .onChange(of: viewModel.inspectorTab) { _, tab in storedInspectorTab = tab.rawValue }
+        .toolbar { studioToolbar }
+        .navigationTitle("StreamShadows")
+        .navigationSubtitle(windowSubtitle)
+        .confirmationDialog("End the broadcast?", isPresented: $viewModel.confirmingStreamStop) {
+            Button("End Broadcast", role: .destructive, action: viewModel.confirmStreamStop)
+            Button("Keep Streaming", role: .cancel) {}
+        } message: {
+            Text(stopMessage)
         }
         .allowsHitTesting(!viewModel.showsCommands)
         .accessibilityHidden(viewModel.showsCommands)
@@ -81,45 +101,11 @@ struct ContentView: View {
 
     private func headerContents(compact: Bool) -> some View {
         HStack(spacing: compact ? 8 : 12) {
-            HStack(spacing: 3) {
-                Button { viewModel.studioTool = .preflight } label: {
-                    Label("Studio", systemImage: "switch.2")
-                        .font(.body.weight(.medium)).frame(height: 30)
-                        .padding(.horizontal, 9).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Studio tools and preflight")
-                if !compact {
-                    Divider().frame(height: 16)
-                    StudioIconButton(title: "Recording Library", symbol: "film.stack", shortcut: "⌘⇧O") {
-                        viewModel.studioTool = .library
-                    }
-                    StudioIconButton(title: "Replay and Schedule", symbol: "clock.arrow.circlepath",
-                                     selected: viewModel.replayActive || viewModel.schedule != nil) {
-                        viewModel.studioTool = .recording
-                    }
-                }
-            }
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .modifier(ControlSurface(shape: Capsule()))
-            .fixedSize()
-            Button { viewModel.showsCommands.toggle() } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass").font(.body.weight(.medium))
-                    if !compact {
-                        Text("Quick Actions").font(.callout)
-                        KeyCap(text: "⌘K")
-                    }
-                }
-                .padding(.horizontal, 10).frame(height: 34)
-                .background(.primary.opacity(0.055), in: Capsule())
-                .contentShape(Capsule())
-            }
-            .accessibilityLabel("Quick Actions").help("Search commands and scenes (⌘K)").buttonStyle(.plain)
-            Spacer(minLength: 2)
             statusPill
             if viewModel.streamState.isLive {
                 Text(viewModel.elapsedTimeText)
-                    .font(.system(.body, design: .monospaced).weight(.medium))
-                    .accessibilityLabel("Stream duration \(viewModel.elapsedTimeText)")
+                    .font(.body.monospacedDigit().weight(.medium))
+                    .accessibilityLabel("Live for \(viewModel.elapsedTimeText)")
             }
             if let schedule = viewModel.schedule {
                 let time = schedule.running ? schedule.end : schedule.start
@@ -136,7 +122,23 @@ struct ContentView: View {
                 .accessibilityLabel("\(action) at \(time.formatted())")
             }
 
-            Divider().frame(height: 22)
+            Spacer(minLength: 8)
+            transportControls(compact: compact)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(compact ? .regular : .large)
+        .lineLimit(1)
+        .fontWeight(.medium)
+        .padding(.horizontal, compact ? 12 : 16)
+        .frame(height: 56)
+        .background(StudioStyle.canvas)
+    }
+
+    /// Record and Go Live sit together on one floating surface: Liquid Glass on
+    /// macOS 26 and later, an opaque surface on earlier systems and with
+    /// Reduce Transparency or Increase Contrast.
+    private func transportControls(compact: Bool) -> some View {
+        HStack(spacing: compact ? 6 : 8) {
             if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
                 recordingStatus(compact: compact)
                 Button(action: viewModel.togglePauseRecording) {
@@ -176,18 +178,67 @@ struct ContentView: View {
             .disabled(viewModel.streamState == .stopping)
             .help(viewModel.streamState.isActive ? "Stop streaming (⌘⇧L)" :
                   viewModel.streamSetupIssue ?? (viewModel.reviewBeforeLive ? "Review before going live (⌘⇧L)" : "Start streaming (⌘⇧L)"))
-            StudioIconButton(title: viewModel.inspectorVisible ? "Hide Inspector" : "Show Inspector",
-                             symbol: "sidebar.right", selected: viewModel.inspectorVisible, shortcut: "⌘⌥I") {
-                viewModel.toggleInspector()
-            }
+            .accessibilityLabel(streamButtonTitle)
         }
-        .buttonStyle(.bordered)
-        .controlSize(compact ? .regular : .large)
-        .lineLimit(1)
-        .fontWeight(.medium)
-        .padding(.horizontal, compact ? 12 : 16)
-        .frame(height: 56)
-        .background(StudioStyle.canvas)
+        .padding(.leading, compact ? 8 : 12).padding(.trailing, 4).padding(.vertical, 4)
+        .modifier(ControlSurface(shape: Capsule()))
+        .fixedSize()
+    }
+
+    @ToolbarContentBuilder
+    private var studioToolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Menu {
+                ForEach([StudioTool.preflight, .performance, .scenes, .profiles, .recording, .library]) { tool in
+                    Button { viewModel.studioTool = tool } label: { Label(tool.rawValue + "…", systemImage: tool.icon) }
+                }
+                Divider()
+                SettingsLink { Label("Settings…", systemImage: "gearshape") }
+            } label: {
+                Label("Studio", systemImage: "switch.2")
+            }
+            .help("Studio tools: Preflight, Scenes, Profiles, Replay and Library")
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { viewModel.studioTool = .library } label: {
+                Label("Library", systemImage: "film.stack")
+            }
+            .help("Recording Library (⌘⇧O)")
+            Button { viewModel.studioTool = .recording } label: {
+                Label("Replay and Schedule", systemImage: "clock.arrow.circlepath")
+            }
+            .help(viewModel.replayActive ? "Replay buffer is on. Open replay and schedule." : "Replay buffer and scheduled recording")
+            Button { viewModel.showsCommands.toggle() } label: {
+                Label("Quick Actions", systemImage: "magnifyingglass")
+            }
+            .help("Search commands and scenes (⌘K)")
+            Button(action: viewModel.toggleInspector) {
+                Label(viewModel.inspectorVisible ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
+            }
+            .help("Show or hide the inspector (⌘⌥I)")
+        }
+    }
+
+    private var windowSubtitle: String {
+        switch viewModel.streamState {
+        case .live: return viewModel.recordingState.isRecording ? "Live and recording" : "Live · \(viewModel.activeSourceSummary)"
+        case .starting: return "Connecting…"
+        case .reconnecting: return "Reconnecting…"
+        default:
+            if viewModel.recordingState.isRecording { return "Recording · \(viewModel.activeSourceSummary)" }
+            if viewModel.recordingState.isPaused { return "Recording paused" }
+            return viewModel.activeSourceSummary
+        }
+    }
+
+    private var stopMessage: String {
+        let names = viewModel.destinations.filter(\.isEnabled).map(\.platform.displayName)
+        let audience = names.isEmpty ? "Your destinations" : names.joined(separator: ", ")
+        var text = "\(audience) will see the stream end after \(viewModel.elapsedTimeText)."
+        if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
+            text += " Your local recording keeps going."
+        }
+        return text
     }
 
     private func streamAction() {
@@ -199,7 +250,7 @@ struct ContentView: View {
             }
             viewModel.statusBanner = issue
         } else {
-            viewModel.toggleStream()
+            viewModel.requestStreamToggle()
         }
     }
 
@@ -252,33 +303,20 @@ struct ContentView: View {
         return viewModel.captureSetupIssue ?? "Record locally (⌘⇧R)"
     }
 
-    private var streamButtonTitle: String {
-        switch viewModel.streamState {
-        case .idle, .error:
-            if viewModel.streamSetupIssue != nil { return "Set Up Stream" }
-            return viewModel.reviewBeforeLive ? "Review Live…" : "Go Live"
-        case .starting: return "Cancel Start"
-        case .live: return "Stop Stream"
-        case .reconnecting: return "Cancel Retry"
-        case .stopping: return "Stopping…"
-        }
-    }
+    private var streamButtonTitle: String { viewModel.streamButtonTitle }
 
     private var statusPill: some View {
-        let (label, color): (String, Color) = {
-            switch viewModel.streamState {
-            case .idle: return ("OFFLINE", .secondary)
-            case .starting: return viewModel.hasNoLiveOutput ? ("NO OUTPUT", .orange) : ("CONNECTING", .orange)
-            case .live: return viewModel.hasNoLiveOutput ? ("NO OUTPUT", .orange) : ("SENDING", .red)
-            case .reconnecting(let attempt, let limit): return ("RECONNECT \(attempt)/\(limit)", .orange)
-            case .stopping: return ("STOPPING", .orange)
-            case .error: return ("ERROR", .red)
-            }
-        }()
+        let status = viewModel.streamStatus
+        let label = status.text
+        let color: Color = switch status.tone {
+        case .idle: .secondary
+        case .attention: .orange
+        case .live: .red
+        }
         return HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
+            Circle().fill(color).frame(width: 7, height: 7)
             Text(label)
-                .font(.system(size: 11, weight: .bold))
+                .font(.subheadline.weight(.bold))
                 .tracking(0.45)
         }
         .fixedSize()
@@ -286,7 +324,7 @@ struct ContentView: View {
         .padding(.vertical, 5)
         .background(color.opacity(0.12), in: Capsule())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Stream status: \(label)")
+        .accessibilityLabel("Stream status: \(label.capitalized)")
     }
 
     private var monitor: some View {
@@ -308,7 +346,7 @@ struct ContentView: View {
                 Divider().frame(height: 16)
                 HStack(spacing: 1) {
                     Button { viewModel.guidesVisible.toggle() } label: {
-                        Image(systemName: "grid").font(.system(size: 14, weight: .medium))
+                        Image(systemName: "grid").font(.body.weight(.medium))
                             .frame(width: 25, height: 30).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -367,7 +405,8 @@ struct ContentView: View {
                     ZStack {
                         Color.black.opacity(0.68)
                         VStack(spacing: 2) {
-                            Text("\(remaining)").font(.system(size: 56, weight: .bold, design: .rounded))
+                            // Large enough to read across a room; scales with the window, not Dynamic Type.
+                            Text("\(remaining)").font(.system(size: 56, weight: .bold, design: .rounded)).monospacedDigit()
                             Text("Recording starts in…").font(.headline)
                         }
                         .foregroundStyle(.white)
@@ -385,7 +424,7 @@ struct ContentView: View {
     }
 
     private func toggleFocus() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) {
             viewModel.isFocusPreview.toggle()
         }
     }
@@ -477,15 +516,14 @@ private struct PreviewPicture: View {
             StudioStyle.monitor
         } else {
             ZStack {
-                LinearGradient(colors: [Color(red: 0.14, green: 0.18, blue: 0.26), StudioStyle.monitor],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                StudioStyle.monitor
                 VStack(spacing: 10) {
                     let screen = viewModel.sourceMode.usesScreen && !viewModel.hasScreenPermission
                     let camera = viewModel.sourceMode == .cameraOnly && !viewModel.hasCameraPermission
                     Image(systemName: camera ? "video" : "rectangle.on.rectangle")
-                        .font(.system(size: 34, weight: .medium))
+                        .font(.largeTitle.weight(.medium))
                         .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(Color(red: 0.55, green: 0.77, blue: 1))
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(screen ? "Share your screen" : camera ? "Connect your camera" : "Preview")
                         .font(.title2.weight(.semibold)).foregroundStyle(.white)

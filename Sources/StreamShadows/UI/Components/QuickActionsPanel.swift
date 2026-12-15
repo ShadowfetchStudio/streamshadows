@@ -81,7 +81,7 @@ struct QuickActionsPanel: View {
     private func row(_ item: QuickAction, selected: Bool) -> some View {
         Button { model.runQuickAction(item.id) } label: {
             HStack(spacing: 10) {
-                Image(systemName: item.symbol).font(.system(size: 15, weight: .medium))
+                Image(systemName: item.symbol).font(.title3.weight(.medium))
                     .foregroundStyle(StudioStyle.accentInk).frame(width: 25)
                 Text(item.title).font(.body.weight(.medium)).lineLimit(1)
                 Spacer()

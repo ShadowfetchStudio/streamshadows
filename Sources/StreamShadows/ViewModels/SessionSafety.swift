@@ -1,8 +1,39 @@
 import AppKit
 import Foundation
 
+/// The transport bar's state in words. Color only reinforces it, so VoiceOver
+/// and people who cannot tell red from orange get the same information.
+struct StreamStatus: Equatable {
+    enum Tone { case idle, attention, live }
+    let text: String
+    let tone: Tone
+}
+
 /// Stop confirmation and sleep/wake handling for live and recording sessions.
 extension StreamViewModel {
+    var streamStatus: StreamStatus {
+        switch streamState {
+        case .idle: StreamStatus(text: "OFFLINE", tone: .idle)
+        case .starting: StreamStatus(text: hasNoLiveOutput ? "NO OUTPUT" : "CONNECTING", tone: .attention)
+        case .live: hasNoLiveOutput ? StreamStatus(text: "NO OUTPUT", tone: .attention) : StreamStatus(text: "LIVE", tone: .live)
+        case .reconnecting(let attempt, let limit): StreamStatus(text: "RECONNECT \(attempt)/\(limit)", tone: .attention)
+        case .stopping: StreamStatus(text: "STOPPING", tone: .attention)
+        case .error: StreamStatus(text: "ERROR", tone: .live)
+        }
+    }
+
+    var streamButtonTitle: String {
+        switch streamState {
+        case .idle, .error:
+            if streamSetupIssue != nil { return "Set Up Stream" }
+            return reviewBeforeLive ? "Review Live…" : "Go Live"
+        case .starting: return "Cancel Start"
+        case .live: return "Stop Stream"
+        case .reconnecting: return "Cancel Retry"
+        case .stopping: return "Stopping…"
+        }
+    }
+
     /// A broadcast that has been live at least this long asks before stopping
     /// from the window or menus. Shorter sessions, a pending start and a
     /// reconnect stop immediately. Global shortcuts always stop immediately.

@@ -32,8 +32,15 @@ struct StudioTools: View {
             VStack(alignment: .leading, spacing: 18) {
                 section("Broadcast", tools: [.preflight, .performance])
                 section("Production", tools: [.scenes, .profiles, .recording, .library])
-                section("Settings", tools: [.workspace, .shortcuts, .updates])
                 Spacer()
+                SettingsLink {
+                    Label("Settings…", systemImage: "gearshape")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).frame(height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("App settings, shortcuts and updates (⌘,)")
             }
             .padding(.horizontal, 12).padding(.vertical, 20)
             .frame(width: 182).background(StudioStyle.surface)
@@ -173,7 +180,7 @@ private struct ProfileEditor: View {
     }
 }
 
-private struct ShortcutSettings: View {
+struct ShortcutSettings: View {
     @ObservedObject var model: StreamViewModel
     var body: some View {
         ScrollView {

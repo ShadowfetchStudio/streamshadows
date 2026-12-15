@@ -356,7 +356,7 @@ private struct DuckingBadgeView: View {
         if meters.value.isDucking {
             ViewThatFits(in: .horizontal) {
                 Text("DUCK")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .tracking(0.4)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)

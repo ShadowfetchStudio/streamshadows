@@ -170,7 +170,23 @@ public final class StreamViewModel: ObservableObject {
     @Published public var recordingFileSizeText: String = ""
     @Published public var lastRecordingURL: URL?
     @Published var studioTool: StudioTool? {
-        didSet { if studioTool != nil && showsCommands { showsCommands = false } }
+        didSet {
+            if studioTool != nil && showsCommands { showsCommands = false }
+            // Settings-type tools open the Settings window when the app has one.
+            if let tool = studioTool, let tab = SettingsTab(tool: tool), let openSettingsHandler {
+                studioTool = nil
+                settingsTab = tab
+                openSettingsHandler()
+            }
+        }
+    }
+    @Published var settingsTab: SettingsTab = .general
+    /// Set by the studio window; opens the Settings scene.
+    var openSettingsHandler: (() -> Void)?
+
+    func showSettings(_ tab: SettingsTab) {
+        settingsTab = tab
+        openSettingsHandler?()
     }
     @Published var lowStorageGB = 5 { didSet { storePreference(lowStorageGB, forKey: "lowStorageGB") } }
     @Published var recordingCapacity = ""

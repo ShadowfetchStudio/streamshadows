@@ -54,7 +54,7 @@ struct LevelMeterView: View {
                 }
             }.frame(height: 9)
             Text(isMuted ? "Muted" : reading.label)
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.subheadline.weight(.medium).monospacedDigit())
                 .foregroundStyle(isMuted ? StudioStyle.dangerInk : reading.ink)
                 .lineLimit(1).frame(width: 49, alignment: .trailing)
         }

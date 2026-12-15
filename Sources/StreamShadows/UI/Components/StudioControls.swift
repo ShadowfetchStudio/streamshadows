@@ -40,7 +40,7 @@ struct StudioIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+            Image(systemName: symbol).font(.body.weight(.medium))
                 .foregroundStyle(selected ? StudioStyle.accentInk : Color.primary)
                 .frame(width: 32, height: 30)
                 .background(selected ? StudioStyle.accent.opacity(0.16) : Color.primary.opacity(hovering ? 0.09 : 0),
@@ -59,7 +59,7 @@ struct StudioIconButton: View {
 struct KeyCap: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 11, weight: .medium, design: .rounded))
+        Text(text).font(.system(.subheadline, design: .rounded).weight(.medium))
             .foregroundStyle(StudioStyle.secondaryInk)
             .padding(.horizontal, 5).frame(height: 18)
             .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
