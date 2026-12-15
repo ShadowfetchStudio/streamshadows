@@ -13,3 +13,9 @@
 
 ## Next
 Start with `KNOWN_ISSUES.md` #1 (server addresses with a key in the path stored in plain preferences; needs an owner decision) and #2 (quit can wait without a bound on the recorder).
+
+## 3.1.1 local release package (2026-12-15, Claude)
+- Version set to 3.1.1, build 30 in `Resources/Info.plist`; CHANGELOG "Unreleased" became "## 3.1.1"; README gained a "First launch" section.
+- Default suite: 210 executed, 12 skipped, 0 failed, 0 Swift warnings.
+- Built with `STREAMSHADOWS_DIST_DIR` in a scratch folder (repo `dist/` untouched), signed "Apple Development: Created via API (3RCC44MNJ5)", team MJ53Q33F9P, not notarized (`spctl` rejects). Artifacts: `/Volumes/NVME1TB/AI-Workspace/output/releases/StreamShadows/3.1.1/`.
+- Not pushed, tagged or published. No release audit doc (`docs/RELEASE-3.1.1-AUDIT.md`) was written.

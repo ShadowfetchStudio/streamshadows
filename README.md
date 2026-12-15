@@ -18,11 +18,13 @@ StreamShadows is a native macOS studio for recording and livestreaming on Apple 
 2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
 3. Open StreamShadows. [Choose a source](docs/images/studio-setup.png) and allow the permissions you need. You can also click **Try a Muted Slate** to explore the studio without sharing your screen or camera. After enabling screen recording in System Settings, quit and reopen the app.
 
-To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.1.0-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
+To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.1.1-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
 
 Use a trusted FFmpeg build. StreamShadows connects to the server and supplies your stream key. FFmpeg sees a temporary loopback address and placeholder values for the key, server path and query. Prefer RTMPS to encrypt the connection. Avoid usernames and passwords in custom server addresses because FFmpeg still receives those login fields in its command line.
 
-The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
+### First launch
+
+Downloaded builds are signed but not yet notarized by Apple, so macOS blocks the first launch. Unzip, move StreamShadows.app to Applications and open it. When macOS says it can't verify the app, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to StreamShadows. After that it opens normally. Check the download first with `shasum -a 256 StreamShadows-3.1.1-mac-arm64.zip` against `SHA256SUMS` on the release page. StreamShadows requires an Apple silicon Mac with macOS 14 or later. [Building from source](#build-install--run) skips this step.
 
 ## Studio 3.1
 

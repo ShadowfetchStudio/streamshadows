@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.1.1
+
+Build 30 for Apple silicon and macOS 14 or later.
 
 - Every custom server address is now stored in Keychain and hidden in logs. An address with a stream key pasted into it, such as `rtmp://host/app/<key>`, was previously saved in plain preferences. Existing addresses move on first launch. Versions 3.1.0 and earlier will not see a moved address and will need it entered again.
 - If saving a replay fails, StreamShadows now deletes the incomplete file. Previously the Library listed it as an interrupted recording that could not be recovered, and the next launch reported it.

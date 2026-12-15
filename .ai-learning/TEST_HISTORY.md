@@ -6,6 +6,7 @@ All runs: `swift test -c release --scratch-path <scratch>` on Darwin 27.2.0, Xco
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | 2026-12-15 | 841c555 (3.1.0 baseline) | 208 | 12 | 1 | 0 | 3 min 57 s |
 | 2026-12-15 | 34dc5e6 (after fixes) | 209 | 12 | 0 | 0 | 3 min 15 s |
+| 2026-12-15 | 964c2a2 + 3.1.1 version bump | 210 | 12 | 0 | 0 | 4 min 07 s |
 
 Baseline failure: `Studio3Tests.testRecoverInterruptedMultiTrackRecordingsInEveryContainer` (XCTUnwrap at line 455). Cause: the scanned URL had the temp-folder symlink resolved (`/private/var/...`), so `==` against the test-built `/var/...` URL failed. This was a test defect, not an app defect, and it is hidden when `STREAMSHADOWS_TEST_DIRECTORY` points to a non-symlinked folder, as `verify-release-local.sh` does. Fixed in 2e338df.
 
