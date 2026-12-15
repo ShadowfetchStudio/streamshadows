@@ -1,0 +1,9 @@
+# Learnings
+
+- **Temp-path symlinks change URL equality.** On this Mac (Darwin 27.2.0) `FileManager.contentsOfDirectory(at:)` returned `/private/var/folders/...` for a folder created under `FileManager.default.temporaryDirectory` (`/var/folders/...`). Comparing those URLs with `==` fails. The app already compares by `lastPathComponent`; tests must do the same or resolve symlinks first. `scripts/verify-release-local.sh` sets `STREAMSHADOWS_TEST_DIRECTORY` under `.build/`, which hides this; plain `swift test` uses the system temp folder and exposes it.
+- **`swift build --build-tests -c release` followed by `swift test --skip-build` failed** with "unable to resolve Swift module dependency ... 'StreamShadows'" under the Xcode 27.1 build system. Run `swift test -c release` directly (it builds with testability).
+- **zsh does not word-split unquoted variables.** When reproducing FFmpeg commands in Bash-tool shells (zsh), use arrays (`extra=(-movflags ...)`; `"${extra[@]}"`).
+- **Fake encoders make failure paths testable without media.** A `#!/bin/sh` script that copies stdin to its last argument and exits 1 reproduces a failed or killed muxer deterministically (see `testFailedReplaySaveRemovesItsStagingFile`). `testPreflightRejectsAnExecutableThatProducesNoMedia` uses the same idea.
+- **Staging files are user-visible state.** Anything named `.streamshadows-<UUID>.<mp4|mkv|mov>` in the recordings folder is shown by the Library as "Interrupted" and triggers the launch banner. Only leave one behind when it holds recoverable media.
+- **Full default suite is about 4 minutes** of wall time on this Mac and spawns many FFmpeg children; run it alone, not alongside other encoder work.
+- The test log contains CoreData/Contacts XPC errors (`com.apple.contactsd.persistence`). They come from the host environment, not from StreamShadows, and do not fail tests.

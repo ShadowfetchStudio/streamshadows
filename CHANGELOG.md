@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- If saving a replay fails, StreamShadows now deletes the incomplete file. Previously the Library listed it as an interrupted recording that could not be recovered, and the next launch reported it.
+
 ## 3.1.0
 
 Build 29 for Apple silicon and macOS 14 or later.
