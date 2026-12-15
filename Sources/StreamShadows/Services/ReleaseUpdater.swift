@@ -42,9 +42,19 @@ struct AppRelease: Decodable, Sendable {
     private static func request(_ url: URL, limit: Int) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         request.setValue("StreamShadows-macOS", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        // Do not load cookies, send account credentials or fill the user's
+        // on-disk URL cache with a release archive. Enforce the size while reading.
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https",
-              data.count <= limit else { throw UpdateIssue.download }
+              response.expectedContentLength <= Int64(limit) else { throw UpdateIssue.download }
+        var data = Data()
+        data.reserveCapacity(min(limit, 4_000_000))
+        for try await byte in bytes {
+            guard data.count < limit else { throw UpdateIssue.download }
+            data.append(byte)
+        }
         return data
     }
 
@@ -98,8 +108,13 @@ struct StagedUpdate: Sendable {
     }
 
     static func extract(_ bytes: Data, for current: URL, version: String) throws -> Self {
-        let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                  appropriateFor: current, create: true)
+        // Stage privately beside the app. A replacement stays on the same volume
+        // and a read-only or translocated install fails before announcing success.
+        let folder = current.deletingLastPathComponent().appendingPathComponent(".StreamShadows-update-\(UUID())", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch { throw UpdateIssue.installation }
         let result = Self(folder: folder, version: version)
         do {
             let zip = folder.appendingPathComponent("update.zip")
@@ -146,6 +161,7 @@ final class ReleaseUpdater: ObservableObject {
     func check(onLaunch: Bool = false) async {
         guard !closing, !busy, staged == nil, !onLaunch || automatic else { return }
         busy = true
+        available = nil
         status = "Checking GitHub…"
         do {
             let latest = try await AppRelease.latest()
@@ -158,7 +174,7 @@ final class ReleaseUpdater: ObservableObject {
             }
         } catch { status = "Could not check GitHub. \(error.localizedDescription)" }
         busy = false
-        if automatic && available != nil { await prepare() }
+        if automatic && available != nil && !closing { await prepare() }
     }
 
     func prepare() async {

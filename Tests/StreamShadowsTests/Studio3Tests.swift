@@ -263,13 +263,31 @@ final class Studio3Tests: XCTestCase {
         let directory = try folder()
         let current = directory.appendingPathComponent("StreamShadows.app")
         try FileManager.default.copyItem(at: URL(fileURLWithPath: previous), to: current)
-        let staged = StagedUpdate(folder: try folder(), version: "3.0.0")
-        try MediaCommand.run("/usr/bin/ditto", ["-x", "-k", archive, staged.folder.path])
+        let staged = try StagedUpdate.extract(Data(contentsOf: URL(fileURLWithPath: archive)), for: current, version: "3.0.0")
+        defer { staged.discard() }
         try staged.install(over: current, installed: "2.8.0")
         try StagedUpdate.validate(current, version: "3.0.0")
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let backup = try XCTUnwrap(files.first { $0.lastPathComponent.hasPrefix(".StreamShadows-2.8.0-") })
         try StagedUpdate.validate(backup, version: "2.8.0")
+    }
+
+    /// Explicitly opt into checking the public download, including its checksum,
+    /// signature and exact version. No application is opened or installed.
+    func testPublicUpdateMatchesApprovedVersion() async throws {
+        guard let expected = ProcessInfo.processInfo.environment["STREAMSHADOWS_VERIFY_GITHUB_VERSION"] else {
+            throw XCTSkip("Set STREAMSHADOWS_VERIFY_GITHUB_VERSION for a public release check.")
+        }
+        let directory = try folder()
+        let current = directory.appendingPathComponent("StreamShadows.app")
+        let latest = try await AppRelease.latest()
+        XCTAssertEqual(latest.tag_name, "v" + expected)
+        guard latest.version == expected else { return }
+        let staged = try await latest.stage(for: current, installed: "0.0.0")
+        defer { staged.discard() }
+        XCTAssertEqual(staged.version, expected)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+        try StagedUpdate.validate(staged.app, version: expected)
     }
 
     func testLibraryRenamePreservesExtensionAndNeverOverwrites() throws {
