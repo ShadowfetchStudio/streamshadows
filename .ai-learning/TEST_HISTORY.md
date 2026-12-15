@@ -1,5 +1,9 @@
 # Test history
 
+## 2026-12-15 · Guided setup
+
+3.4.0 passed 241 extended tests locally in 878.44 s including signed update rehearsal, 28 visual references and two new regression tests. Secure editor focus verified on a fresh QA profile. Installed first window measured 0.81 s. See [evidence](PRODUCT_EXCELLENCE.md).
+
 ## 3.3.0 build 32 · 2026-12-15
 
 239 extended tests passed in 4353.05 s with no skips. Mixed media passed in 3603.8 s across 57 cycles. A subsequent Settings test fixture correction affected only two reference images and test code. Nine snapshot and accessibility tests passed again. Both installed bundles passed signature, hardware and software encoder checks. See [review](../docs/RELEASE-3.3.0-AUDIT.md) for environment, latency, exact hashes, before and after measurements and limits.

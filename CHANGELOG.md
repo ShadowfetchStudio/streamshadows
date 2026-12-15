@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.4.0
+
+Build 33 for Apple silicon and macOS 14 or later.
+
+- Set Up Stream and the Broadcast menu take you to the missing prerequisite. A missing key or server opens its service directly. No setup action enables a service or starts a broadcast on its own.
+- Preflight lists all incomplete destinations together. Choose a service to edit its connection or use the primary action for the first blocker.
+- Turning on an incomplete destination opens its secure editor. A configured destination stays compact.
+- Encoder checks now belong to the tested FFmpeg path, encoder and preset. Changing any of those settings hides the old result.
+
+[Product review and verification](.ai-learning/PRODUCT_EXCELLENCE.md)
+
 ## 3.3.0
 
 Build 32 for Apple silicon and macOS 14 or later.

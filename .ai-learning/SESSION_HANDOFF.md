@@ -1,5 +1,9 @@
 # Session handoff
 
+## 2026-12-15 · Guided setup
+
+3.4.0 build 33 installed in Applications and dist. Guided setup from aa87c6a. Rollback in dist/rollback-before-3.4.0. Use [the weighted scorecard](PRODUCT_EXCELLENCE.md) for future changes. Continue with controlled idle and accessibility measurements.
+
 ## 2026-12-15 · 3.3.0 build 32
 
 Release source 0474168, Settings reference correction 7eea23b. Both active installations matched the signed ZIP. Preserve dist/rollback-before-3.3.0 as private rollback material. No data migration. See [audit](../docs/RELEASE-3.3.0-AUDIT.md) and [release](https://github.com/ShadowfetchStudio/streamshadows/releases/tag/v3.3.0). Follow up on first-launch delay and repeated memory measurements, real assistive technology, physical devices and older macOS. GitHub Actions intentionally skipped for the local release.

@@ -2,6 +2,10 @@
 
 Read `.ai-learning/` first: `SESSION_HANDOFF.md` for the latest state, `KNOWN_ISSUES.md` and `IMPROVEMENT_BACKLOG.md` for open work, `ARCHITECTURE.md` for the media pipeline. Human-facing build and release details live in `docs/DEVELOPMENT.md` and `docs/QA.md`.
 
+## Product review
+
+Use the 100-point [ShadowCode standard](.ai-learning/PRODUCT_EXCELLENCE.md). Add measured workflow evidence, limitations and lessons to that record. Feature count earns no points.
+
 ## Build and test
 
 ```bash
