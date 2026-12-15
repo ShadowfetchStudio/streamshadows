@@ -10,6 +10,35 @@ final class Studio3Tests: XCTestCase {
         return url
     }
 
+    func testThreeAudioTracksDecodeInAllContainers() throws {
+        let binary = try XCTUnwrap(RTMPStreamer.detectFFmpegPath())
+        let dir = try folder()
+        for format in RecordingFormat.allCases {
+            let url = dir.appendingPathComponent("take." + format.fileExtension)
+            let recorder = LocalRecorder()
+            let pool = FrameBufferPool()
+            try recorder.start(outputURL: url, format: format, preset: .p720_30, encoder: .softwareX264,
+                               customFFmpegPath: binary, separateAudio: true)
+            for _ in 0..<16 {
+                let frame = pool.acquire(byteCount: 1280 * 720 * 4)
+                memset(frame.pointer, 0, frame.byteCount)
+                recorder.writeVideoFrame(frame)
+                let desktop = Data(repeating: 31, count: 3840)
+                recorder.writeAudioFrame(desktop, captureTimeNs: DispatchTime.now().uptimeNanoseconds,
+                                         stems: [desktop, Data(count: 3840)])
+                usleep(20_000)
+            }
+            recorder.stopAndWait(timeout: 10)
+            for index in 0...2 {
+                let audio = dir.appendingPathComponent("\(format.rawValue)-\(index).raw")
+                try MediaCommand.run(binary, ["-v", "error", "-i", url.path, "-map", "0:a:\(index)", "-f", "s16le", audio.path])
+                let bytes = try Data(contentsOf: audio)
+                XCTAssertGreaterThan(bytes.count, 10_000)
+                XCTAssertEqual(bytes.allSatisfy { $0 == 0 }, index == 2)
+            }
+        }
+    }
+
     func testStorageReservesRoomForFinalization() {
         let gb: Int64 = 1_000_000_000
         func estimate(_ free: Int64) -> StorageEstimate {

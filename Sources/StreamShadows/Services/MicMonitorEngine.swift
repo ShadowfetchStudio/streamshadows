@@ -21,7 +21,7 @@ final class MicMonitorEngine: @unchecked Sendable {
         }
     }
 
-    func play(interleavedStereo samples: [Float], gain: Float) {
+    func play(interleavedStereo samples: [Float], gain: Float, limit: Bool = true) {
         guard gain > 0.0001, !samples.isEmpty else { return }
         let frameCount = samples.count / 2
         guard frameCount > 0 else { return }
@@ -39,8 +39,8 @@ final class MicMonitorEngine: @unchecked Sendable {
         }
         pcmBuffer.frameLength = AVAudioFrameCount(frameCount)
         for i in 0..<frameCount {
-            left[i] = AudioMixer.softClip(samples[i * 2] * gain)
-            right[i] = AudioMixer.softClip(samples[i * 2 + 1] * gain)
+            left[i] = limit ? AudioMixer.softClip(samples[i * 2] * gain) : samples[i * 2]
+            right[i] = limit ? AudioMixer.softClip(samples[i * 2 + 1] * gain) : samples[i * 2 + 1]
         }
         scheduledBuffers += 1
         lock.unlock()

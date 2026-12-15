@@ -31,7 +31,7 @@ enum TimestampedCapture {
         return out
     }
 
-    private static func containerHeader(width: Int, height: Int, fps: Int, codecID: String, codecPrivate: [UInt8]) -> Data {
+    private static func containerHeader(width: Int, height: Int, fps: Int, codecID: String, codecPrivate: [UInt8], separateAudio: Bool = false) -> Data {
         let ebml = element(0x4286, [1]) + element(0x42F7, [1]) + element(0x42F2, [4])
             + element(0x42F3, [8]) + element(0x4282, Array("matroska".utf8))
             + element(0x4287, [4]) + element(0x4285, [2])
@@ -42,22 +42,26 @@ enum TimestampedCapture {
             + element(0x86, Array(codecID.utf8)) + element(0x63A2, codecPrivate)
             + element(0x23E383, number(1_000_000_000 / UInt64(max(1, fps)))) + element(0xE0, dimensions)
         let frequency = withUnsafeBytes(of: Double(48_000).bitPattern.bigEndian) { Array($0) }
-        let audio = element(0xD7, [2]) + element(0x73C5, [2]) + element(0x83, [2])
+        var tracks = element(0xAE, video)
+        for index: UInt8 in 2...(separateAudio ? 4 : 2) {
+            let audio = element(0xD7, [index]) + element(0x73C5, [index]) + element(0x83, [2])
             + element(0x86, Array("A_PCM/INT/LIT".utf8))
             + element(0xE1, element(0xB5, frequency) + element(0x9F, [2]) + element(0x6264, [16]))
+            tracks += element(0xAE, audio)
+        }
         var result = element(0x1A45DFA3, ebml)
         result += number(0x18538067) + [0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
-        result += element(0x1549A966, info) + element(0x1654AE6B, element(0xAE, video) + element(0xAE, audio))
+        result += element(0x1549A966, info) + element(0x1654AE6B, tracks)
         return Data(result)
     }
 
-    static func header(preset: VideoQualityPreset) -> Data {
+    static func header(preset: VideoQualityPreset, separateAudio: Bool = false) -> Data {
         func little(_ value: Int32) -> [UInt8] { withUnsafeBytes(of: value.littleEndian) { Array($0) } }
         let bitmap = little(40) + little(Int32(preset.width)) + little(-Int32(preset.height))
             + [1, 0, 32, 0] + little(0) + little(Int32(preset.width * preset.height * 4))
             + [UInt8](repeating: 0, count: 16)
         return containerHeader(width: preset.width, height: preset.height, fps: preset.fps,
-                               codecID: "V_MS/VFW/FOURCC", codecPrivate: bitmap)
+                               codecID: "V_MS/VFW/FOURCC", codecPrivate: bitmap, separateAudio: separateAudio)
     }
 
     /// NV12 is a top-down Y plane followed by interleaved UV, identified by its FourCC.
@@ -73,7 +77,7 @@ enum TimestampedCapture {
         containerHeader(width: width, height: height, fps: fps, codecID: "V_MPEG4/ISO/AVC", codecPrivate: Array(avcC))
     }
 
-    static func packetPrefix(video: Bool, milliseconds: UInt64, bytes: Int, keyframe: Bool = true) -> Data {
+    static func packetPrefix(video: Bool, milliseconds: UInt64, bytes: Int, keyframe: Bool = true, audioIndex: UInt8 = 0) -> Data {
         let tsLen = max(1, (64 - milliseconds.leadingZeroBitCount + 7) / 8)
         let blockPayloadLen = bytes + 4
         var blockVintLen = 1
@@ -104,7 +108,7 @@ enum TimestampedCapture {
             for s in stride(from: (blockVintLen - 1) * 8, through: 0, by: -8) {
                 ptr[i] = UInt8(truncatingIfNeeded: bVint >> s); i += 1
             }
-            ptr[i] = video ? 0x81 : 0x82
+            ptr[i] = video ? 0x81 : 0x82 + audioIndex
             ptr[i + 1] = 0
             ptr[i + 2] = 0
             ptr[i + 3] = (!video || keyframe) ? 0x80 : 0x00

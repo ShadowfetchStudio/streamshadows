@@ -19,6 +19,8 @@ public struct AudioMixerSettings: Sendable {
     public var audioDuckingAmount: Float = 0.0
     /// Routes processed microphone audio to the default output device for headphone monitoring.
     public var micMonitoringEnabled: Bool = false
+    var mixMonitoringEnabled = false
+    var separateAudio = false
 
     public var masterMuted: Bool = false
     public var masterVolume: Float = 1.0
@@ -192,6 +194,7 @@ public final class AudioMixer: @unchecked Sendable {
 
     public var onMixedPCMFrame: (@Sendable (Data) -> Void)?
     /// The first stereo sample in each 20 ms block, on the video capture uptime clock.
+    var onRecordingFrame: (@Sendable (Data, UInt64, [Data]) -> Void)?
     var onTimestampedPCMFrame: (@Sendable (Data, UInt64) -> Void)?
     public var onLevelsUpdated: (@Sendable (AudioLevels) -> Void)?
 
@@ -230,7 +233,7 @@ public final class AudioMixer: @unchecked Sendable {
         }
         lock.unlock()
         let shouldMonitor = newSettings.micMonitoringEnabled && newSettings.micAudioEnabled && !newSettings.micAudioMuted
-        micMonitor.setEnabled(shouldMonitor)
+        micMonitor.setEnabled(shouldMonitor || newSettings.mixMonitoringEnabled)
     }
 
     public func start() {
@@ -439,7 +442,7 @@ public final class AudioMixer: @unchecked Sendable {
             let processedMic: [Float]
             if micGain > 0 {
                 processedMic = applyMicProcessing(micChunkScratch, gateThreshold: cfg.micNoiseGateThreshold)
-                if cfg.micMonitoringEnabled {
+                if cfg.micMonitoringEnabled && !cfg.mixMonitoringEnabled {
                     micMonitor.play(interleavedStereo: processedMic, gain: micGain)
                 }
             } else {
@@ -467,9 +470,25 @@ public final class AudioMixer: @unchecked Sendable {
             latestMasterPeak = min(currentMasterPeak, 1.0)
             lock.unlock()
 
+            if cfg.mixMonitoringEnabled {
+                let samples = pcmData.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
+                micMonitor.play(interleavedStereo: samples, gain: 1, limit: false)
+            }
             // Only emit PCM to FFmpeg when actively streaming
             if cfg.isStreaming && lock.withLock({ micRevision == micInputRevision && systemRevision == systemInputRevision }) {
-                onTimestampedPCMFrame?(pcmData, firstSlotNs + UInt64(slot) * 20_000_000)
+                let timestamp = firstSlotNs + UInt64(slot) * 20_000_000
+                onTimestampedPCMFrame?(pcmData, timestamp)
+                if let onRecordingFrame {
+                    var stems: [Data] = []
+                    if cfg.separateAudio {
+                        // Preserve faders, mutes and ducking, including master mute, in the editing tracks.
+                        stems = [Self.mixToInt16PCM(systemSamples: sysChunkScratch, micSamples: processedMic,
+                                                   systemGain: effectiveSysGain, micGain: 0, masterGain: masterGain).0,
+                                 Self.mixToInt16PCM(systemSamples: sysChunkScratch, micSamples: processedMic,
+                                                   systemGain: 0, micGain: micGain, masterGain: masterGain).0]
+                    }
+                    onRecordingFrame(pcmData, timestamp, stems)
+                }
                 onMixedPCMFrame?(pcmData)
             }
         }

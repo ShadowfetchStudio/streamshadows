@@ -114,6 +114,7 @@ public final class LocalRecorder: @unchecked Sendable {
     private var pauseTime: UInt64 = 0
     private var isStopping = true
     private var isPaused = false
+    private var separateAudio = false
     private var lastErrorLine: String?
 
     private var pendingVideoFrames: Int = 0
@@ -196,7 +197,7 @@ public final class LocalRecorder: @unchecked Sendable {
         encoder: VideoEncoderPreference,
         format: RecordingFormat,
         outputPath: String,
-        highQuality: Bool = false
+        highQuality: Bool = false, separateAudio: Bool = false
     ) -> [String] {
         let recordBitrateKbps = preset.recordingVideoBitrateKbps(highQuality: highQuality)
 
@@ -207,7 +208,7 @@ public final class LocalRecorder: @unchecked Sendable {
         ]
         args += [
             "-f", "matroska", "-nofind_stream_info", "-i", "pipe:0",
-            "-map", "0:v:0", "-map", "0:a:0",
+            "-map", "0:v:0", "-map", separateAudio ? "0:a" : "0:a:0",
             "-af", "aresample=async=1:min_hard_comp=0.05:first_pts=0",
             "-fps_mode", "cfr",
             // Video encoding
@@ -238,6 +239,13 @@ public final class LocalRecorder: @unchecked Sendable {
             "-ac", "2"
         ])
 
+        if separateAudio {
+            for (index, title) in ["Mix", "Desktop", "Microphone"].enumerated() {
+                args += ["-metadata:s:a:\(index)", "title=\(title)", "-metadata:s:a:\(index)", "handler_name=\(title)",
+                         "-disposition:a:\(index)", index == 0 ? "default" : "0"]
+            }
+        }
+
         if format == .mp4 || format == .mov {
             args.append(contentsOf: ["-movflags", "+frag_keyframe+empty_moov+default_base_moof"])
         }
@@ -267,27 +275,27 @@ public final class LocalRecorder: @unchecked Sendable {
         preset: VideoQualityPreset,
         encoder: VideoEncoderPreference,
         customFFmpegPath: String = "",
-        highQuality: Bool = false
+        highQuality: Bool = false, separateAudio: Bool = false
     ) throws -> URL {
         try start(destination: RecordingDestination.selected(outputURL, format: format),
                   format: format, preset: preset, encoder: encoder, customFFmpegPath: customFFmpegPath,
-                  highQuality: highQuality)
+                  highQuality: highQuality, separateAudio: separateAudio)
     }
 
     @discardableResult
     func start(destination: RecordingDestination, format: RecordingFormat, preset: VideoQualityPreset,
-               encoder: VideoEncoderPreference, customFFmpegPath: String = "", highQuality: Bool = false) throws -> URL {
+               encoder: VideoEncoderPreference, customFFmpegPath: String = "", highQuality: Bool = false, separateAudio: Bool = false) throws -> URL {
         try lifecycle.withLock {
             guard lock.withLock({ process == nil }) else { throw LocalRecorderError.alreadyRecording }
             try launch(destination: destination, format: format, preset: preset, encoder: encoder,
-                       customFFmpegPath: customFFmpegPath, highQuality: highQuality)
+                       customFFmpegPath: customFFmpegPath, highQuality: highQuality, separateAudio: separateAudio)
         }
         onLogLine?("Recording started → \(destination.url.path)")
         return destination.url
     }
 
     private func launch(destination: RecordingDestination, format: RecordingFormat, preset: VideoQualityPreset,
-                        encoder: VideoEncoderPreference, customFFmpegPath: String, highQuality: Bool) throws {
+                        encoder: VideoEncoderPreference, customFFmpegPath: String, highQuality: Bool, separateAudio: Bool) throws {
         guard let ffmpegPath = RTMPStreamer.detectFFmpegPath(customPath: customFFmpegPath) else {
             throw LocalRecorderError.ffmpegNotFound
         }
@@ -313,7 +321,7 @@ public final class LocalRecorder: @unchecked Sendable {
             encoder: encoder,
             format: format,
             outputPath: staging.path,
-            highQuality: highQuality
+            highQuality: highQuality, separateAudio: separateAudio
         )
 
         let proc = Process()
@@ -334,6 +342,7 @@ public final class LocalRecorder: @unchecked Sendable {
             self.stagingURL = staging
             self.isStopping = false
             self.isPaused = false
+            self.separateAudio = separateAudio
             self.lastErrorLine = nil
             self.pendingVideoFrames = 0
             self.pendingAudioFrames = 0
@@ -382,7 +391,7 @@ public final class LocalRecorder: @unchecked Sendable {
             guard self.process === proc, !isStopping else { return }
             inputHandle = handle
             writer.async {
-                Self.writeData(TimestampedCapture.header(preset: preset), to: handle.fileDescriptor)
+                Self.writeData(TimestampedCapture.header(preset: preset, separateAudio: separateAudio), to: handle.fileDescriptor)
             }
         }
     }
@@ -414,14 +423,14 @@ public final class LocalRecorder: @unchecked Sendable {
 
     private enum Packet: Sendable {
         case video(PooledFrameBuffer)
-        case audio(Data)
+        case audio([Data])
     }
 
     public func writeVideoFrame(_ buffer: PooledFrameBuffer) { enqueue(.video(buffer)) }
-    public func writeAudioFrame(_ data: Data) { enqueue(.audio(data)) }
+    public func writeAudioFrame(_ data: Data) { enqueue(.audio([data])) }
 
-    func writeAudioFrame(_ data: Data, captureTimeNs: UInt64) {
-        enqueue(.audio(data), captureTimeNs: captureTimeNs)
+    func writeAudioFrame(_ data: Data, captureTimeNs: UInt64, stems: [Data] = []) {
+        enqueue(.audio([data] + stems), captureTimeNs: captureTimeNs)
     }
 
     private func enqueue(_ incoming: Packet, captureTimeNs: UInt64? = nil) {
@@ -442,7 +451,8 @@ public final class LocalRecorder: @unchecked Sendable {
                 packet = incoming
                 video = true
                 count = buffer.byteCount
-            case .audio(let data):
+            case .audio(let tracks):
+                let data = tracks[0]
                 guard !isStopping, !isPaused, inputHandle != nil, pendingAudioFrames < Self.maxPendingAudioFrames else { return }
                 // A delayed chunk can straddle Start or Resume. Retain only its active stereo samples.
                 let audio: Data
@@ -459,7 +469,14 @@ public final class LocalRecorder: @unchecked Sendable {
                     audio = data
                 }
                 pendingAudioFrames += 1
-                packet = .audio(audio)
+                var channels = [audio]
+                if separateAudio {
+                    for index in 1...2 {
+                        channels.append(tracks.indices.contains(index) && tracks[index].count == data.count
+                                        ? tracks[index].suffix(audio.count) : Data(count: audio.count))
+                    }
+                }
+                packet = .audio(channels)
                 video = false
                 count = audio.count
             }
@@ -472,7 +489,14 @@ public final class LocalRecorder: @unchecked Sendable {
                 case .video(let buffer):
                     Self.writeAll(fd: fd, base: buffer.pointer, count: count)
                     buffer.recycle()
-                case .audio(let data): Self.writeData(data, to: fd)
+                case .audio(let tracks):
+                    for (index, bytes) in tracks.enumerated() {
+                        if index > 0 {
+                            Self.writeData(TimestampedCapture.packetPrefix(video: false, milliseconds: milliseconds,
+                                                                          bytes: count, audioIndex: UInt8(index)), to: fd)
+                        }
+                        Self.writeData(bytes, to: fd)
+                    }
                 }
                 self.lock.withLock {
                     guard self.process === owner else { return }

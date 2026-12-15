@@ -15,19 +15,27 @@ struct AudioMixerPanel: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
 
-                Button {
-                    viewModel.micMonitoringEnabled.toggle()
+                Menu {
+                    Button("Off") {
+                        viewModel.mixMonitoringEnabled = false
+                        viewModel.micMonitoringEnabled = false
+                    }
+                    Button("Processed microphone") {
+                        viewModel.mixMonitoringEnabled = false
+                        viewModel.micMonitoringEnabled = true
+                    }.disabled(!viewModel.hasMicPermission || viewModel.microphones.isEmpty)
+                    Button("Outgoing mix") {
+                        viewModel.micMonitoringEnabled = false
+                        viewModel.mixMonitoringEnabled = true
+                    }
+                    Divider()
+                    Text("Use headphones to prevent feedback.")
                 } label: {
-                    Label(viewModel.micMonitoringEnabled ? "Monitor on" : "Monitor", systemImage: "headphones")
-                        .font(.caption.weight(.medium))
+                    Label(viewModel.mixMonitoringEnabled ? "Mix on" : viewModel.micMonitoringEnabled ? "Mic on" : "Monitor",
+                          systemImage: "headphones").font(.caption.weight(.medium))
                 }
-                .buttonStyle(.bordered)
-                .tint(viewModel.micMonitoringEnabled ? StudioStyle.accent : nil)
-                .controlSize(.small)
-                .disabled(!viewModel.hasMicPermission || viewModel.microphones.isEmpty)
-                .accessibilityLabel("Headphone microphone monitor")
-                .accessibilityValue(viewModel.micMonitoringEnabled ? "On" : "Off")
-                .help("Listen to your processed microphone in headphones (excluded from Desktop Sound)")
+                .fixedSize().controlSize(.small)
+                .help("Monitor the processed microphone or the outgoing mix in headphones")
 
                 Button {
                     showMicProcessingPopover.toggle()

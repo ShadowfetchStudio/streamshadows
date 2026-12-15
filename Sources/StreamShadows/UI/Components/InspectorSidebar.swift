@@ -543,6 +543,9 @@ struct InspectorSidebar: View {
                     }
                     .disabled(viewModel.recordingState.isActive)
 
+                    Toggle("Add desktop and microphone tracks", isOn: $viewModel.separateAudio)
+                        .font(.callout).disabled(viewModel.recordingState.isActive)
+                        .help("Keeps the mix as the default audio track. Adds two stereo tracks that respect source and master mutes.")
                     Toggle("High-quality recording", isOn: $viewModel.highQualityRecording)
                         .font(.callout)
                         .disabled(viewModel.recordingState.isActive)

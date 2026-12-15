@@ -68,6 +68,8 @@ public final class StreamViewModel: ObservableObject {
     @Published public var micNoiseGateThreshold: Float = 0.0 { didSet { storePreference(micNoiseGateThreshold, forKey: "micNoiseGateThreshold"); pushAudioMixerSettings() } }
     @Published public var micDelayMs: Int = 0 { didSet { storePreference(micDelayMs, forKey: "micDelayMs"); pushAudioMixerSettings() } }
     @Published public var audioDuckingAmount: Float = 0.0 { didSet { storePreference(audioDuckingAmount, forKey: "audioDuckingAmount"); pushAudioMixerSettings() } }
+    @Published var mixMonitoringEnabled = false { didSet { pushAudioMixerSettings() } }
+    @Published var separateAudio = false { didSet { storePreference(separateAudio, forKey: "separateAudio") } }
     @Published public var micMonitoringEnabled: Bool = false { didSet { pushAudioMixerSettings() } }
 
     // MARK: - Scene Presets
@@ -1204,7 +1206,7 @@ public final class StreamViewModel: ObservableObject {
                 preset: qualityPreset,
                 encoder: encoderPreference,
                 customFFmpegPath: customFFmpegPath,
-                highQuality: highQualityRecording
+                highQuality: highQualityRecording, separateAudio: separateAudio
             )
             let now = Date()
             recordingSegmentStartDate = now
@@ -1444,9 +1446,11 @@ public final class StreamViewModel: ObservableObject {
             recorder?.writeVideoFrame(frameBuffer)
         }
 
-        audioMixer.onTimestampedPCMFrame = { [weak streamer, weak recorder] pcmData, captureTimeNs in
+        audioMixer.onTimestampedPCMFrame = { [weak streamer] pcmData, captureTimeNs in
             streamer?.writeAudioFrame(pcmData, captureTimeNs: captureTimeNs)
-            recorder?.writeAudioFrame(pcmData, captureTimeNs: captureTimeNs)
+        }
+        audioMixer.onRecordingFrame = { [weak recorder] data, time, stems in
+            recorder?.writeAudioFrame(data, captureTimeNs: time, stems: stems)
         }
         let meters = PendingDisplayUpdate<AudioLevels>()
         audioMixer.onLevelsUpdated = { [weak self] levels in
@@ -1567,6 +1571,8 @@ public final class StreamViewModel: ObservableObject {
         s.micDelayMs = micDelayMs
         s.audioDuckingAmount = audioDuckingAmount
         s.micMonitoringEnabled = micMonitoringEnabled
+        s.mixMonitoringEnabled = mixMonitoringEnabled
+        s.separateAudio = separateAudio && recordingState.isRecording
         s.masterMuted = masterMuted
         s.masterVolume = masterVolume
         s.isStreaming = isPipelineProducingFrames
@@ -1695,6 +1701,7 @@ public final class StreamViewModel: ObservableObject {
         loadBool("autoReconnectEnabled", into: &autoReconnectEnabled)
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
         if let warning = defaults.object(forKey: "lowStorageGB") as? Int { lowStorageGB = min(100, max(1, warning)) }
+        separateAudio = defaults.bool(forKey: "separateAudio")
         highQualityRecording = defaults.bool(forKey: "highQualityRecording")
         loadRaw("recordingFormat", into: &recordingFormat)
         if let savedDir = defaults.string(forKey: "recordingDirectoryPath"), !savedDir.isEmpty {
