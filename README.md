@@ -200,3 +200,7 @@ Use **Sources → Permissions** to allow only the devices you need. The preview 
 ## Developer and release guide
 
 For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). See the [3.1.0 release audit](docs/RELEASE-3.1.0-AUDIT.md) for test results and limitations. The [QA report](docs/QA.md) indexes earlier measurements.
+
+## License
+
+StreamShadows is free and open source, released under the [MIT License](LICENSE). An optionally bundled FFmpeg binary keeps its own license.
