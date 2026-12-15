@@ -4,9 +4,11 @@ enum StudioTool: String, CaseIterable, Identifiable {
     case preflight = "Preflight", performance = "Performance"
     case scenes = "Scenes", profiles = "Profiles", shortcuts = "Shortcuts"
     case library = "Library", recording = "Recording", updates = "Updates"
+    case workspace = "Workspace"
     var id: Self { self }
     var icon: String {
         switch self {
+        case .workspace: "gearshape"
         case .preflight: "checklist"
         case .performance: "gauge.with.dots.needle.67percent"
         case .scenes: "square.stack.3d.up"
@@ -30,15 +32,8 @@ struct StudioTools: View {
             VStack(alignment: .leading, spacing: 18) {
                 section("Broadcast", tools: [.preflight, .performance])
                 section("Production", tools: [.scenes, .profiles, .recording, .library])
-                section("Settings", tools: [.shortcuts, .updates])
+                section("Settings", tools: [.workspace, .shortcuts, .updates])
                 Spacer()
-                HStack {
-                    Image(systemName: "circle.lefthalf.filled")
-                    Picker("Appearance", selection: $model.studioAppearance) {
-                        ForEach(StudioAppearance.allCases) { option in Text(option.title).tag(option) }
-                    }
-                    .labelsHidden().accessibilityLabel("Studio appearance")
-                }.padding(.horizontal, 8)
             }
             .padding(.horizontal, 12).padding(.vertical, 20)
             .frame(width: 182).background(StudioStyle.surface)
@@ -64,6 +59,7 @@ struct StudioTools: View {
                 }
                 switch model.studioTool {
                 case .preflight: PreflightView(model: model)
+                case .workspace: WorkspaceSettings(model: model)
                 case .performance: PerformanceView(model: model)
                 case .profiles: ProfileEditor(model: model)
                 case .shortcuts: ShortcutSettings(model: model)
@@ -112,31 +108,63 @@ private struct ProfileEditor: View {
     @ObservedObject var model: StreamViewModel
     @State private var name = ""
     @State private var removal: StudioProfile?
+    @State private var replacement: StudioProfile?
+    @State private var rename: StudioProfile?
+    @State private var renamed = ""
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Save your output, audio levels, enabled platforms and current scene selection. Profiles share your existing server addresses and Keychain entries.")
-                .font(.callout).foregroundStyle(.secondary)
+            Text("Save your scene selection, crop, video quality, audio levels, replay length, and platforms. Profiles share server addresses and Keychain entries.")
+                .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
             HStack {
                 TextField("New profile name", text: $name).textFieldStyle(.roundedBorder)
                 Button("Save Current Settings") { model.saveProfile(named: name); name = "" }
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if model.isEncodingActive {
-                Text("Stop streaming, recording and replay before applying a profile.").foregroundStyle(.secondary)
+                Label("Stop streaming, recording and replay before applying a profile.", systemImage: "lock")
+                    .foregroundStyle(StudioStyle.secondaryInk)
             }
-            List(model.profiles) { profile in
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(profile.name).font(.headline)
-                        Text("\(profile.quality.resolution) · \(profile.quality.fps) fps · \(profile.encoder.title)")
-                        Text(profile.platforms.isEmpty ? "Recording only" : profile.platforms.map(\.displayName).joined(separator: ", "))
-                            .foregroundStyle(.secondary)
-                    }.font(.caption).padding(.vertical, 5)
-                    Spacer()
-                    Button("Apply") { model.applyProfile(profile) }.disabled(model.isEncodingActive)
-                    Button { removal = profile } label: { Image(systemName: "trash") }.accessibilityLabel("Remove profile")
-                }.buttonStyle(.bordered)
-            }.listStyle(.inset)
+            if model.profiles.isEmpty {
+                ContentUnavailableView("No Profiles Yet", systemImage: "person.crop.rectangle.stack",
+                                       description: Text("Name your current setup to reuse it later."))
+            } else {
+                List(model.profiles) { profile in
+                    HStack(spacing: 12) {
+                        Image(systemName: profile.quality.portrait ? "rectangle.portrait" : "rectangle")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(StudioStyle.accentInk).frame(width: 38, height: 38)
+                            .background(StudioStyle.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(profile.name).font(.headline).lineLimit(1).help(profile.name)
+                            Text("\(profile.quality.resolution) · \(profile.quality.fps) fps · \(profile.encoder.title)")
+                                .lineLimit(1)
+                            Text(profile.platforms.isEmpty ? "Recording only" : profile.platforms.map(\.displayName).joined(separator: ", "))
+                                .foregroundStyle(StudioStyle.secondaryInk).lineLimit(2)
+                        }.font(.callout).padding(.vertical, 8)
+                        Spacer(minLength: 4)
+                        Button("Apply") { model.applyProfile(profile) }.disabled(model.isEncodingActive)
+                        Menu {
+                            Button("Rename…") { rename = profile; renamed = profile.name }
+                            Button("Replace with Current Settings…") { replacement = profile }
+                            Divider()
+                            Button("Remove…", role: .destructive) { removal = profile }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Options for \(profile.name)")
+                    }.buttonStyle(.bordered)
+                }.listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .alert("Rename Profile", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }),
+               presenting: rename) { profile in
+            TextField("Profile name", text: $renamed)
+            Button("Save") { model.renameProfile(profile.id, to: renamed) }
+                .disabled(renamed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Replace saved settings?", isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
+                            presenting: replacement) { profile in
+            Button("Replace \(profile.name)", role: .destructive) { model.saveProfile(named: profile.name, replacing: profile.id) }
         }
         .confirmationDialog("Remove profile?", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                             presenting: removal) { profile in
@@ -148,17 +176,41 @@ private struct ProfileEditor: View {
 private struct ShortcutSettings: View {
     @ObservedObject var model: StreamViewModel
     var body: some View {
-        Form {
-            Section {
-                Toggle("Enable global shortcuts", isOn: $model.shortcutsEnabled)
-                Text("These combinations work in other apps and games. The live shortcut starts or stops a broadcast immediately.")
-                    .font(.caption).foregroundStyle(.secondary)
-                ForEach(model.shortcutConflicts, id: \.self) { Text("Unavailable · " + $0).foregroundStyle(.orange) }
+        ScrollView {
+            VStack(spacing: 12) {
+                StudioSection(title: "In StreamShadows", icon: "keyboard") {
+                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                        shortcutRow("Quick Actions", "⌘K", "Workspace Settings", "⌘,")
+                        shortcutRow("Preflight", "⌘⇧B", "Library", "⌘⇧O")
+                        shortcutRow("Toggle Inspector", "⌘⌥I", "Toggle Mixer", "⌃⌘M")
+                        shortcutRow("Focus Preview", "⌘⇧F", "Show Guides", "⌘⇧G")
+                        shortcutRow("Save Preview", "⌘⇧E", "Save Replay", "⌘⇧S")
+                        shortcutRow("Toggle Recording", "⌘⇧R", "Pause or Resume", "⌘⇧P")
+                        shortcutRow("Toggle Stream", "⌘⇧L", "Mute or Unmute Mic", "⌘⇧M")
+                        shortcutRow("Switch Scene", "⌘1–9", "Refresh Sources", "⌘⇧U")
+                        shortcutRow("Switch Target", "⌘⇧T", "Cycle Display", "⌘⇧D")
+                    }
+                }
+                StudioSection(title: "Global Shortcuts", icon: "globe") {
+                    Toggle("Enable in other apps and games", isOn: $model.shortcutsEnabled)
+                        .toggleStyle(.switch)
+                    Text("Hold ⌘ Command + ⌥ Option + ⇧ Shift. Use R to record, P to pause, S to save replay, M to mute, L to stream, and 1–9 for scenes.")
+                        .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                    Text(model.reviewBeforeLive ? "The stream shortcut opens Preflight before starting. It stops an active stream immediately." :
+                            "The stream shortcut starts or stops a broadcast immediately.")
+                        .font(.callout.weight(.medium)).foregroundStyle(StudioStyle.warningInk)
+                    ForEach(model.shortcutConflicts, id: \.self) { Text("Unavailable · " + $0).foregroundStyle(StudioStyle.dangerInk) }
+                }
             }
-            Section("Hold ⌘ Command + ⌥ Option + ⇧ Shift") {
-                ForEach(GlobalShortcuts.bindings.prefix(5), id: \.0) { binding in Text(binding.1) }
-                Text("1–9 · Switch scenes in order")
-            }
-        }.formStyle(.grouped)
+        }.scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func shortcutRow(_ first: String, _ a: String, _ second: String, _ b: String) -> some View {
+        GridRow {
+            Text(first).frame(maxWidth: .infinity, alignment: .leading)
+            KeyCap(text: a).accessibilityHidden(false)
+            Text(second).frame(maxWidth: .infinity, alignment: .leading)
+            KeyCap(text: b).accessibilityHidden(false)
+        }.font(.callout)
     }
 }

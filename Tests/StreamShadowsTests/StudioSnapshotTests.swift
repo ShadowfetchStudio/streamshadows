@@ -255,7 +255,7 @@ final class StudioSnapshotTests: XCTestCase {
         model.destinations = multipleDestinations
         model.qualityPreset = .p1080_60
         model.fillScreen = false
-        for tool in [StudioTool.preflight, .performance, .shortcuts] {
+        for tool in [StudioTool.preflight, .performance, .shortcuts, .workspace] {
             model.studioTool = tool
             try await render(model, tab: .sources, appearance: .dark, size: StudioTools.size,
                              to: output.appendingPathComponent("studio-\(tool.rawValue.lowercased()).png"))
@@ -275,6 +275,10 @@ final class StudioSnapshotTests: XCTestCase {
         try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-setup.png"))
 
+        model.studioTool = .preflight
+        try await render(model, tab: .sources, appearance: .light, size: StudioTools.size,
+                         to: output.appendingPathComponent("studio-review.png"))
+        model.studioTool = nil
         // Exercise the actual compositor on a synthetic title card, without device
         // discovery, Keychain reads, a broadcast or a recording.
         model.tryPracticeSlate()

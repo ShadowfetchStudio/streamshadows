@@ -127,6 +127,8 @@ public final class StreamViewModel: ObservableObject {
     @Published var outputRequest = 0
     var outputSection: OutputSection = .top
     @Published var showsCommands = false
+    @Published var reviewBeforeLive = false { didSet { storePreference(reviewBeforeLive, forKey: "reviewBeforeLive") } }
+    var revealStudio: (() -> Void)?
     @Published var savingPreview = false
     @Published var guidesVisible = false { didSet { storePreference(guidesVisible, forKey: "guidesVisible") } }
     @Published var selectedGuides: Set<PreviewGuide> = [.thirds] {
@@ -1243,6 +1245,7 @@ public final class StreamViewModel: ObservableObject {
         loadRaw("qualityPreset", into: &qualityPreset)
         loadRaw("studioAppearance", into: &studioAppearance)
         loadBool("inspectorHidden", into: &inspectorHidden)
+        loadBool("reviewBeforeLive", into: &reviewBeforeLive)
         loadBool("mixerCollapsed", into: &mixerCollapsed)
         if let names = defaults.stringArray(forKey: "previewGuides") {
             let guides = Set(names.compactMap(PreviewGuide.init))

@@ -21,8 +21,14 @@ extension StreamViewModel {
     // MARK: - Streaming Control (with Auto-Reconnect)
 
     public func toggleStream() {
+        guard !shuttingDown else { return }
         if streamState.isActive {
             stopStream()
+        } else if reviewBeforeLive {
+            // Repeated menu or global shortcut presses stay on the review screen.
+            // Only the explicit Go Live button in Preflight confirms this start.
+            revealStudio?()
+            studioTool = .preflight
         } else {
             startStream()
         }

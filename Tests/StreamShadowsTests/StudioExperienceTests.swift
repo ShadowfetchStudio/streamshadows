@@ -386,6 +386,98 @@ final class StudioExperienceTests: XCTestCase {
         model.recordingState = .idle
     }
 
+    @MainActor
+    func testReviewBeforeLiveCannotBeBypassedByRepeatedShortcutAndDoesNotDelayStop() throws {
+        let suite = "Studio-Review-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        XCTAssertFalse(model.reviewBeforeLive)
+        model.reviewBeforeLive = true
+        let reloaded = studio(defaults)
+        XCTAssertTrue(reloaded.reviewBeforeLive)
+        var opened = 0
+        reloaded.revealStudio = { opened += 1 }
+        reloaded.toggleStream()
+        reloaded.toggleStream()
+        XCTAssertEqual(opened, 2)
+        XCTAssertEqual(reloaded.streamState, .idle)
+        XCTAssertEqual(reloaded.studioTool, .preflight)
+        reloaded.studioTool = nil
+        reloaded.streamState = .reconnecting(attempt: 1, maxAttempts: 4)
+        reloaded.toggleStream()
+        XCTAssertEqual(reloaded.streamState, .idle)
+        XCTAssertNil(reloaded.studioTool)
+        XCTAssertEqual(opened, 2)
+    }
+
+    @MainActor
+    func testPreflightExplainsAndRoutesMissingSetup() throws {
+        let suite = "Studio-Preflight-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        model.detectedFFmpegPath = nil
+        let issues = model.preflight
+        XCTAssertEqual(issues.filter { $0.result == .blocked }.compactMap(\.destination), [.sources, .destinations, .engine])
+        XCTAssertEqual(issues.first { $0.label == "Mixer" }?.result, .caution)
+        model.isFocusPreview = true
+        model.mixerCollapsed = true
+        model.studioTool = .preflight
+        model.reviewPreflightIssue(.mixer)
+        XCTAssertFalse(model.isFocusPreview || model.mixerCollapsed)
+        XCTAssertNil(model.studioTool)
+        model.reviewPreflightIssue(.engine)
+        XCTAssertEqual(model.outputSection, .engine)
+        XCTAssertTrue(model.inspectorVisible)
+        model.reviewPreflightIssue(.destinations)
+        XCTAssertEqual(model.inspectorTab, .destinations)
+        model.reviewPreflightIssue(.sources)
+        XCTAssertEqual(model.inspectorTab, .sources)
+        XCTAssertFalse(model.isEncodingActive)
+    }
+
+    @MainActor
+    func testProfilesKeepFramingAndReplaySettingsAndLoadOldProfileFormat() throws {
+        let suite = "Studio-Profile-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        model.applyScene(at: 0)
+        model.qualityPreset = .vertical1080
+        model.fillScreen = true
+        model.replaySeconds = 90
+        model.saveProfile(named: "Vertical")
+        let original = try XCTUnwrap(model.profiles.first)
+        model.renameProfile(original.id, to: "  Shorts ")
+        XCTAssertEqual(model.profiles.first?.name, "Shorts")
+        model.fillScreen = false
+        model.replaySeconds = 60
+        model.applyProfile(original)
+        XCTAssertTrue(model.fillScreen)
+        XCTAssertEqual(model.replaySeconds, 90)
+        model.replaySeconds = 120
+        model.saveProfile(named: "Highlights", replacing: original.id)
+        XCTAssertEqual(model.profiles.count, 1)
+        XCTAssertEqual(model.profiles.first?.id, original.id)
+        XCTAssertEqual(model.profiles.first?.replaySeconds, 120)
+        let data = try XCTUnwrap(defaults.data(forKey: "profiles"))
+        var legacy = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        legacy[0].removeValue(forKey: "fillScreen")
+        legacy[0].removeValue(forKey: "replaySeconds")
+        defaults.set(try JSONSerialization.data(withJSONObject: legacy), forKey: "profiles")
+        let restored = studio(defaults)
+        let old = try XCTUnwrap(restored.profiles.first)
+        XCTAssertNil(old.fillScreen)
+        XCTAssertNil(old.replaySeconds)
+        restored.replaySeconds = 30
+        restored.applyProfile(old)
+        XCTAssertEqual(restored.qualityPreset, .vertical1080)
+        XCTAssertFalse(restored.fillScreen)
+        XCTAssertEqual(restored.replaySeconds, 30)
+        XCTAssertFalse(restored.micMonitoringEnabled || restored.mixMonitoringEnabled)
+    }
+
     func testLevelReadingsStayFiniteAtFullScaleAndSilenceIsExplicit() {
         XCTAssertEqual(MeterReading(amplitude: 1).label, "0 dB")
         XCTAssertEqual(MeterReading(amplitude: 0.5).label, "-6 dB")

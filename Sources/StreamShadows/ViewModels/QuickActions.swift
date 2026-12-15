@@ -33,6 +33,7 @@ struct QuickAction: Identifiable, Equatable {
 extension StudioTool {
     var searchTerms: String {
         switch self {
+        case .workspace: "settings preferences layout review before live"
         case .preflight: "test encoder ready start stream go live check setup"
         case .performance: "speed diagnostics metrics dropped frames render timing"
         case .scenes: "edit rename reorder overlay layers text image browser widgets title slate"
@@ -47,6 +48,7 @@ extension StudioTool {
     var shortcut: String? {
         switch self {
         case .preflight: "⌘⇧B"
+        case .workspace: "⌘,"
         case .library: "⌘⇧O"
         default: nil
         }

@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var viewModel: StreamViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
     @State private var slowSaveURL: URL?
     @State private var confirmForceStop = false
 
@@ -44,6 +45,12 @@ struct ContentView: View {
             }
         }
         .background(StudioStyle.canvas)
+        .onAppear {
+            viewModel.revealStudio = { [openWindow] in
+                NSApp.activate()
+                openWindow(id: "main")
+            }
+        }
         .allowsHitTesting(!viewModel.showsCommands)
         .accessibilityHidden(viewModel.showsCommands)
         .overlay { if viewModel.showsCommands { QuickActionsPanel(model: viewModel) } }
@@ -176,7 +183,7 @@ struct ContentView: View {
             .tint(viewModel.streamState.isActive ? StudioStyle.stopButton : StudioStyle.startButton)
             .disabled(viewModel.streamState == .stopping)
             .help(viewModel.streamState.isActive ? "Stop streaming (⌘⇧L)" :
-                  viewModel.streamSetupIssue ?? "Start streaming (⌘⇧L)")
+                  viewModel.streamSetupIssue ?? (viewModel.reviewBeforeLive ? "Review before going live (⌘⇧L)" : "Start streaming (⌘⇧L)"))
             StudioIconButton(title: viewModel.inspectorVisible ? "Hide Inspector" : "Show Inspector",
                              symbol: "sidebar.right", selected: viewModel.inspectorVisible, shortcut: "⌘⌥I") {
                 viewModel.toggleInspector()
@@ -255,7 +262,9 @@ struct ContentView: View {
 
     private var streamButtonTitle: String {
         switch viewModel.streamState {
-        case .idle, .error: return viewModel.streamSetupIssue == nil ? "Go Live" : "Set Up Stream"
+        case .idle, .error:
+            if viewModel.streamSetupIssue != nil { return "Set Up Stream" }
+            return viewModel.reviewBeforeLive ? "Review Live…" : "Go Live"
         case .starting: return "Cancel Start"
         case .live: return "Stop Stream"
         case .reconnecting: return "Cancel Retry"

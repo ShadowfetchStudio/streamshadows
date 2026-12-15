@@ -121,13 +121,25 @@ struct StreamShadowsApp: App {
                     Task { await viewModel.updater.check() }
                 }
             }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    viewModel.revealStudio?()
+                    viewModel.studioTool = .workspace
+                }.keyboardShortcut(",")
+            }
             CommandMenu("Studio") {
-                Button("Quick Actions…") { viewModel.showsCommands.toggle() }
+                Button("Quick Actions…") {
+                    if !viewModel.showsCommands { viewModel.revealStudio?() }
+                    viewModel.showsCommands.toggle()
+                }
                     .keyboardShortcut("k")
                     .disabled(viewModel.studioTool != nil || viewModel.shuttingDown)
                 Divider()
                 ForEach(StudioTool.allCases) { tool in
-                    Button(tool.rawValue + "…") { viewModel.studioTool = tool }
+                    Button(tool.rawValue + "…") {
+                        viewModel.revealStudio?()
+                        viewModel.studioTool = tool
+                    }
                         .keyboardShortcut(tool.menuShortcut)
                 }
                 Divider()
@@ -165,7 +177,7 @@ struct StreamShadowsApp: App {
 
                 Divider()
 
-                Button(viewModel.streamState.isActive ? "Stop Stream" : "Go Live") {
+                Button(viewModel.streamState.isActive ? "Stop Stream" : viewModel.reviewBeforeLive ? "Review Before Going Live…" : "Go Live") {
                     viewModel.toggleStream()
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
@@ -267,7 +279,7 @@ struct StreamShadowsApp: App {
             }
         }
 
-        Button(viewModel.streamState.isActive ? "Stop Stream (\(viewModel.elapsedTimeText))" : "Go Live") {
+        Button(viewModel.streamState.isActive ? "Stop Stream (\(viewModel.elapsedTimeText))" : viewModel.reviewBeforeLive ? "Review Before Going Live…" : "Go Live") {
             viewModel.toggleStream()
         }
         .disabled(!viewModel.streamState.isActive && !viewModel.canStartStream)

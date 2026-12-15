@@ -16,19 +16,34 @@ struct StudioProfile: Identifiable, Codable, Equatable {
     var performanceMode: Bool
     var mic, desktop, master, gate, duck: Float
     var delay: Int
+    // Absent in profiles saved before 3.1.
+    var fillScreen: Bool?
+    var replaySeconds: Int?
 }
 
 extension StreamViewModel {
-    func saveProfile(named name: String) {
+    func saveProfile(named name: String, replacing id: UUID? = nil) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let profile = StudioProfile(name: trimmed, quality: qualityPreset, latency: latencyMode, encoder: encoderPreference,
+        let profile = StudioProfile(id: id ?? UUID(), name: trimmed, quality: qualityPreset, latency: latencyMode, encoder: encoderPreference,
                                     platforms: destinations.filter(\.isEnabled).map(\.platform),
                                     format: recordingFormat, highQuality: highQualityRecording, separateAudio: separateAudio,
                                     sceneID: activeSceneID, reconnect: autoReconnectEnabled, performanceMode: performanceMode,
                                     mic: micAudioVolume, desktop: systemAudioVolume, master: masterVolume,
-                                    gate: micNoiseGateThreshold, duck: audioDuckingAmount, delay: micDelayMs)
-        profiles.append(profile)
+                                    gate: micNoiseGateThreshold, duck: audioDuckingAmount, delay: micDelayMs,
+                                    fillScreen: fillScreen, replaySeconds: replaySeconds)
+        if let id {
+            guard let index = profiles.firstIndex(where: { $0.id == id }) else { return }
+            profiles[index] = profile
+        } else {
+            profiles.append(profile)
+        }
+    }
+
+    func renameProfile(_ id: UUID, to name: String) {
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let index = profiles.firstIndex(where: { $0.id == id }), !label.isEmpty else { return }
+        profiles[index].name = label
     }
 
     func applyProfile(_ profile: StudioProfile) {
@@ -53,6 +68,9 @@ extension StreamViewModel {
         micDelayMs = profile.delay
         audioDuckingAmount = profile.duck
         if let scene = scenes.first(where: { $0.id == profile.sceneID }) { applyScene(scene) }
+        // Profiles may intentionally frame the same scene differently for vertical output.
+        if let value = profile.fillScreen { fillScreen = value }
+        if let value = profile.replaySeconds, [30, 60, 90, 120].contains(value) { replaySeconds = value }
         statusBanner = "Applied \(profile.name). Check your sources and destinations before going live."
     }
 }

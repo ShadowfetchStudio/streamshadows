@@ -17,12 +17,15 @@ struct RenderTimings: Sendable {
 
 struct PreflightCheck: Identifiable {
     enum Result { case pass, caution, blocked }
+    enum Destination: String { case sources = "Sources", mixer = "Mixer", destinations = "Destinations", video = "Video", engine = "FFmpeg" }
+    var destination: Destination?
     var id: String { label + "|" + detail }
     var label: String
     var result: Result
     var detail: String
 
-    init(_ label: String, _ result: Result, _ detail: String) {
+    init(_ label: String, _ result: Result, _ detail: String, _ destination: Destination? = nil) {
+        self.destination = destination
         self.label = label
         self.result = result
         self.detail = detail
@@ -64,48 +67,61 @@ struct PreflightCheck: Identifiable {
 }
 
 extension StreamViewModel {
+    func reviewPreflightIssue(_ destination: PreflightCheck.Destination) {
+        switch destination {
+        case .sources: openInspector(.sources)
+        case .destinations: openInspector(.destinations)
+        case .video: openOutput(.video)
+        case .engine: openOutput(.engine)
+        case .mixer:
+            isFocusPreview = false
+            mixerCollapsed = false
+            studioTool = nil
+        }
+    }
+
     var preflight: [PreflightCheck] {
         var rows: [PreflightCheck] = []
-        if let issue = captureSetupIssue { rows.append(.init("Capture", .blocked, issue)) }
+        if let issue = captureSetupIssue { rows.append(.init("Capture", .blocked, issue, .sources)) }
         else { rows.append(.init("Capture", .pass, activeSourceSummary)) }
         if sourceMode == .screenWithCameraPiP && (!captured.hasCameraFrame || captured.cameraID != selectedCameraID) {
-            rows.append(.init("Camera", .caution, "The screen is ready but the camera overlay has no frame."))
+            rows.append(.init("Camera", .caution, "The camera overlay has no frame.", .sources))
         }
         if masterMuted || masterVolume == 0 {
-            rows.append(.init("Mixer", .caution, "Master output is silent."))
+            rows.append(.init("Mixer", .caution, "Master output is silent.", .mixer))
         } else {
             if micAudioEnabled && !micAudioMuted && (!hasMicPermission || selectedMicID == nil) {
-                rows.append(.init("Microphone", .caution, "Check permission and select an input device."))
+                rows.append(.init("Microphone", .caution, "Check permission and select an input device.", .sources))
             }
-            let desktop = systemAudioEnabled && sourceMode.usesScreen && !systemAudioMuted && systemAudioVolume > 0
+            let desktop = systemAudioEnabled && sourceMode.usesScreen && hasScreenPermission && !systemAudioMuted && systemAudioVolume > 0
             let mic = micAudioEnabled && hasMicPermission && selectedMicID != nil && !micAudioMuted && micAudioVolume > 0
             rows.append(.init("Mixer", desktop || mic ? .pass : .caution,
-                              desktop || mic ? "Check the meters for the expected audio." : "All available sources are muted or disabled."))
+                              desktop || mic ? "Check the meters for the expected audio." : "All available sources are muted or unavailable.", .mixer))
         }
         if let issue = StreamDestinationConfig.setupIssue(in: destinations) {
-            rows.append(.init("Destinations", .blocked, issue))
+            rows.append(.init("Destinations", .blocked, issue, .destinations))
         }
         for dest in readyDestinations {
             do {
                 let endpoint = try PublishingEndpoint(dest)
                 rows.append(.init(dest.platform.displayName, dest.isEncryptedIngestURL ? .pass : .caution,
-                                  dest.isEncryptedIngestURL ? "RTMPS address and key configured." : "Unencrypted RTMP. Prefer RTMPS where available."))
+                                  dest.isEncryptedIngestURL ? "RTMPS address and key configured." : "Unencrypted RTMP. Prefer RTMPS where available.", .destinations))
                 if endpoint.usesLogin {
                     rows.append(.init(dest.platform.displayName + " login", .caution,
-                                      "This server has a login in its address. That login is visible in FFmpeg process arguments. Prefer a server that uses a separate stream key."))
+                                      "A login in the server address is visible in FFmpeg process arguments. Prefer a separate stream key.", .destinations))
                 }
             } catch {
-                rows.append(.init(dest.platform.displayName, .blocked, error.localizedDescription))
+                rows.append(.init(dest.platform.displayName, .blocked, error.localizedDescription, .destinations))
             }
         }
         for note in publishingProfile.warnings {
-            rows.append(.init(note.platform.displayName + " output", .caution, note.message))
+            rows.append(.init(note.platform.displayName + " output", .caution, note.message, .video))
         }
         if !readyDestinations.isEmpty {
             let kbps = (publishingProfile.videoKbps + publishingProfile.audioKbps) * readyDestinations.count
             rows.append(.init("Upload", .pass, String(format: "%.1f Mbps total media rate. Allow headroom for overhead and fluctuations.", Double(kbps) / 1000)))
         }
-        rows.append(.init("FFmpeg", detectedFFmpegPath == nil ? .blocked : .pass, detectedFFmpegPath ?? "Install or locate FFmpeg in Output."))
+        rows.append(.init("FFmpeg", detectedFFmpegPath == nil ? .blocked : .pass, detectedFFmpegPath ?? "Install or locate FFmpeg in Output.", .engine))
         return rows
     }
 }

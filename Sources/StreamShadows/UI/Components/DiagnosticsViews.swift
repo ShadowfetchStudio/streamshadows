@@ -7,15 +7,36 @@ struct PreflightView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Local checks only. Nothing is sent to a platform. Confirm your key and public broadcast in the platform dashboard.")
-                .font(.callout).foregroundStyle(.secondary)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(model.preflight) { item in row(item) }
-                    if let result { row(result) }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+        let checks = (result.map { [$0] } ?? []) + model.preflight
+        let blocked = checks.filter { $0.result == .blocked }.count
+        let warnings = checks.filter { $0.result == .caution }.count
+        let color = blocked > 0 ? StudioStyle.dangerInk : warnings > 0 ? StudioStyle.warningInk : StudioStyle.healthyInk
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: blocked > 0 ? "exclamationmark.octagon.fill" : warnings > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .font(.title).foregroundStyle(color)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(blocked > 0 ? "Setup incomplete" : warnings > 0 ? "Review before going live" : "Local setup ready")
+                        .font(.headline)
+                    Text("Confirm your key and live status in the platform dashboard.")
+                        .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                }
+                Spacer()
+                Text("\(checks.count - blocked - warnings) of \(checks.count) ready")
+                    .font(.callout.weight(.medium).monospacedDigit()).foregroundStyle(color)
             }
+            .padding(13).background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(checks.filter { $0.result != .pass } + checks.filter { $0.result == .pass }) { item in
+                        row(item)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 13))
+            }
+            .scrollBounceBehavior(.basedOnSize)
             HStack {
                 Button(testing ? "Testing…" : "Test Encoder") {
                     guard let binary = model.detectedFFmpegPath else { return }
@@ -30,13 +51,18 @@ struct PreflightView: View {
                             }.value
                             result = .init("Encoder test", .pass, "\(preset.resolution) H.264 and AAC encoded successfully.")
                         } catch {
-                            result = .init("Encoder test", .blocked, "Check FFmpeg and the selected H.264 encoder in Output.")
+                            result = .init("Encoder test", .blocked, "Check FFmpeg and the selected H.264 encoder in Output.", .video)
                         }
                     }
                 }.disabled(testing || model.detectedFFmpegPath == nil || model.isEncodingActive)
+                Text("Test uses synthetic video and audio locally.").font(.callout).foregroundStyle(StudioStyle.secondaryInk)
                 Spacer()
                 if !model.streamState.isActive {
-                    Button("Go Live") { dismiss(); model.startStream() }
+                    Button("Go Live") {
+                        guard !model.streamState.isActive, model.canStartStream else { return }
+                        dismiss()
+                        model.startStream()
+                    }
                         .buttonStyle(.borderedProminent)
                         .disabled(testing || !model.canStartStream || result?.result == .blocked)
                 }
@@ -45,16 +71,23 @@ struct PreflightView: View {
     }
 
     private func row(_ item: PreflightCheck) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: item.result == .pass ? "checkmark.circle.fill" :
                     item.result == .blocked ? "xmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(item.result == .pass ? StudioStyle.healthyInk : item.result == .blocked ? StudioStyle.dangerInk : StudioStyle.warningInk)
                 .accessibilityLabel(item.result == .pass ? "Ready" : item.result == .blocked ? "Blocked" : "Warning")
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.label).fontWeight(.medium)
-                Text(item.detail).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(item.detail).font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-        }
+            Spacer(minLength: 4)
+            if item.result != .pass, let destination = item.destination {
+                Button(destination.rawValue) { model.reviewPreflightIssue(destination) }
+                    .controlSize(.small).disabled(testing)
+                    .help("Review \(item.label) in \(destination.rawValue)")
+            }
+        }.padding(.vertical, 9)
     }
 }
 
