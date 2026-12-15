@@ -5,6 +5,7 @@ struct QuickActionsPanel: View {
     @ObservedObject var model: StreamViewModel
     @State private var query = ""
     @State private var selection = 0
+    @State private var hovered: QuickAction.Action?
 
     var body: some View {
         let actions = QuickAction.matches(query, in: model.quickActions)
@@ -14,12 +15,20 @@ struct QuickActionsPanel: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(StudioStyle.secondaryInk)
-                    ActionSearchField(query: $query, move: { step in
-                        guard !actions.isEmpty else { return }
-                        selection = (selection + step + actions.count) % actions.count
-                    }, run: {
-                        guard actions.indices.contains(selection) else { return }
-                        model.runQuickAction(actions[selection].id)
+                    // AppKit can deliver Return in the same turn as a paste.
+                    // Resolve commands from the field editor, even before a redraw.
+                    ActionSearchField(query: Binding(get: { query }, set: { text in
+                        query = text
+                        selection = 0
+                        hovered = nil
+                    }), move: { step, text in
+                        let count = QuickAction.matches(text, in: model.quickActions).count
+                        guard count > 0 else { return }
+                        selection = (selection + step + count) % count
+                    }, run: { text in
+                        let current = QuickAction.matches(text, in: model.quickActions)
+                        guard current.indices.contains(selection) else { return }
+                        model.runQuickAction(current[selection].id)
                     }, cancel: { model.showsCommands = false })
                     .frame(height: 32)
                     Button { model.showsCommands = false } label: { KeyCap(text: "esc") }
@@ -48,7 +57,8 @@ struct QuickActionsPanel: View {
                 }
                 Divider()
                 HStack(spacing: 8) {
-                    Text("\(actions.count) actions").foregroundStyle(StudioStyle.secondaryInk)
+                    Text(actions.count == 1 ? "1 action" : "\(actions.count) actions")
+                        .foregroundStyle(StudioStyle.secondaryInk)
                     Spacer()
                     KeyCap(text: "↑ ↓")
                     Text("Navigate")
@@ -64,7 +74,6 @@ struct QuickActionsPanel: View {
             .accessibilityLabel("Quick Actions")
             .accessibilityAddTraits(.isModal)
         }
-        .onChange(of: query) { selection = 0 }
         .onChange(of: actions.count) { if !actions.indices.contains(selection) { selection = 0 } }
         .onExitCommand { model.showsCommands = false }
     }
@@ -80,10 +89,15 @@ struct QuickActionsPanel: View {
                 if let shortcut = item.shortcut { KeyCap(text: shortcut) }
             }
             .padding(.horizontal, 12).frame(height: 38)
-            .background(selected ? StudioStyle.accent.opacity(0.17) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+            .background(selected ? StudioStyle.accent.opacity(0.17) : Color.primary.opacity(hovered == item.id ? 0.06 : 0),
+                        in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = item.id }
+            else if hovered == item.id { hovered = nil }
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityLabel("\(item.group), \(item.title)")
     }
@@ -93,8 +107,8 @@ struct QuickActionsPanel: View {
 /// query and Return doesn't trigger another button in the studio.
 struct ActionSearchField: NSViewRepresentable {
     @Binding var query: String
-    let move: (Int) -> Void
-    let run: () -> Void
+    let move: (Int, String) -> Void
+    let run: (String) -> Void
     let cancel: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -138,9 +152,9 @@ struct ActionSearchField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
             switch command {
-            case #selector(NSResponder.moveDown(_:)): owner.move(1)
-            case #selector(NSResponder.moveUp(_:)): owner.move(-1)
-            case #selector(NSResponder.insertNewline(_:)): owner.run()
+            case #selector(NSResponder.moveDown(_:)): owner.move(1, textView.string)
+            case #selector(NSResponder.moveUp(_:)): owner.move(-1, textView.string)
+            case #selector(NSResponder.insertNewline(_:)): owner.run(textView.string)
             case #selector(NSResponder.cancelOperation(_:)): owner.cancel()
             default: return false
             }

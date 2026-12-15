@@ -16,15 +16,7 @@ struct ContentView: View {
             GeometryReader { bounds in
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        if let banner = viewModel.statusBanner {
-                            notice(banner, isError: false, dismiss: viewModel.dismissStatusBanner)
-                        }
-                        if case .error(let message) = viewModel.streamState {
-                            notice(message, isError: true, dismiss: viewModel.dismissStreamError)
-                        }
-                        if case .error(let message) = viewModel.recordingState {
-                            notice(message, isError: true, dismiss: viewModel.dismissRecordingError)
-                        }
+                        StudioNotices(model: viewModel)
                         monitor
                         if !viewModel.isFocusPreview {
                             SceneShelf(model: viewModel)
@@ -357,7 +349,7 @@ struct ContentView: View {
                 }
                 .background(PreviewWindowObserver(viewModel: viewModel))
                 .onTapGesture(count: 2, perform: toggleFocus)
-                if viewModel.isPreviewManuallyPaused {
+                if viewModel.isPreviewManuallyPaused, viewModel.captureSetupIssue == nil, !viewModel.recordingState.isCountdown {
                     VStack(spacing: 8) {
                         Label("PREVIEW PAUSED", systemImage: "pause.circle.fill")
                             .font(.caption.weight(.bold))
@@ -459,29 +451,6 @@ struct ContentView: View {
         .help("\(viewModel.activeSourceSummary) · Change capture source")
     }
 
-    private func notice(_ message: String, isError: Bool, dismiss: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: isError ? "exclamationmark.octagon.fill" : "info.circle.fill")
-                .foregroundStyle(isError ? .red : StudioStyle.accentInk)
-            Text(message)
-                .font(.callout)
-                .lineLimit(3)
-                .help(message)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-            Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Dismiss message")
-        }
-        .padding(9)
-        .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(isError ? Color.red.opacity(0.55) : StudioStyle.border)
-                .allowsHitTesting(false)
-        }
-        .padding(.top, 6)
-    }
 }
 
 private struct PreviewPicture: View {
@@ -504,6 +473,8 @@ private struct PreviewPicture: View {
                         CameraPlacement(model: viewModel, image: size)
                     }
                 }
+        } else if viewModel.isPreviewManuallyPaused, issue == nil {
+            StudioStyle.monitor
         } else {
             ZStack {
                 LinearGradient(colors: [Color(red: 0.14, green: 0.18, blue: 0.26), StudioStyle.monitor],

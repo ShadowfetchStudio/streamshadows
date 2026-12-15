@@ -15,7 +15,8 @@ struct DestinationsPanel: View {
         let cards = viewModel.visibleDestinations
         let active = cards.filter(\.isEnabled)
         let enabledCount = active.count
-        let visible = (isLocked || enabledOnly) && !active.isEmpty ? active : cards
+        let filterEnabled = isLocked || (enabledOnly && viewModel.destinationRequest == nil)
+        let visible = filterEnabled && !active.isEmpty ? active : cards
         VStack(alignment: .leading, spacing: 12) {
             header(enabledCount: enabledCount, total: cards.count)
             if enabledCount > 0 { publishingSummary }

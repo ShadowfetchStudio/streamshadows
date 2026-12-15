@@ -325,6 +325,16 @@ final class StudioSnapshotTests: XCTestCase {
         try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-setup.png"))
 
+        model.isPreviewManuallyPaused = true
+        model.statusBanner = "Your previous display is unavailable. Check the new source before restarting."
+        model.streamState = .error("The stream stopped sending frames. Confirm the server address and check connection settings before trying again.")
+        model.recordingState = .error("The recording drive disconnected. Select the recording folder in Output and recover a copy from Library.")
+        try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-recovery.png"))
+        model.isPreviewManuallyPaused = false
+        model.dismissRecordingError()
+        model.dismissStreamError()
+        model.dismissStatusBanner()
         model.studioTool = .preflight
         try await render(model, tab: .sources, appearance: .light, size: StudioTools.size,
                          to: output.appendingPathComponent("studio-review.png"))

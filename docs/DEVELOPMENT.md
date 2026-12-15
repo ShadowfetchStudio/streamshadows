@@ -62,7 +62,7 @@ Set `STREAMSHADOWS_DIST_DIR` to stage the app, ZIP and checksum away from your u
 
 To verify the public download after publishing, run `STREAMSHADOWS_VERIFY_GITHUB_VERSION=3.1.0 swift test -c release --filter testPublicUpdateMatchesApprovedVersion`. This opt-in test downloads the GitHub ZIP, verifies its digest, checksum file, bundle ID, signature and version, and removes the staged copy. It never replaces an installed app.
 
-`swift test -c release --filter StudioSnapshotTests` renders 26 reference views of the studio into offscreen windows, normalizes backing scale and compares the full window and 16 regions with the committed PNGs. After intentional changes run `UPDATE_STUDIO_IMAGES=1 swift test -c release --filter testGenerateStudioScreenshots`, inspect the changed images and rerun with the variable unset. Keep fixture values synthetic.
+`swift test -c release --filter StudioSnapshotTests` renders 27 reference views of the studio into offscreen windows, normalizes backing scale and compares the full window and 16 regions with the committed PNGs. After intentional changes run `UPDATE_STUDIO_IMAGES=1 swift test -c release --filter testGenerateStudioScreenshots`, inspect the changed images and rerun with the variable unset. Keep fixture values synthetic.
 
 `swift test -c release --filter StudioExperienceTests` exercises command search with a native field editor, camera drops and repeated layer drags with AppKit mouse events, guide persistence, PNG output, profile migration, replay trimming, scheduling and library filters. The capture suite also checks actual camera pixels against the preview hit targets in landscape and portrait.
 

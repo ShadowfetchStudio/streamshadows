@@ -102,10 +102,13 @@ final class StudioExperienceTests: XCTestCase {
         model.scenes[old].layers = [StudioLayer(kind: .browser, content: "")]
         model.scenes[old].micAudioMuted = false
         model.streamState = .starting
+        model.isPreviewManuallyPaused = true
         model.tryPracticeSlate()
+        XCTAssertTrue(model.isPreviewManuallyPaused)
         XCTAssertNil(model.activeSceneID)
         model.streamState = .idle
         model.tryPracticeSlate()
+        XCTAssertFalse(model.isPreviewManuallyPaused)
         XCTAssertNotEqual(model.activeSceneID, "starting")
         XCTAssertEqual(model.layers.map(\.kind), [.text])
         XCTAssertEqual(model.layers.first?.content, "Starting Soon")
@@ -113,6 +116,28 @@ final class StudioExperienceTests: XCTestCase {
         XCTAssertFalse(model.isEncodingActive || model.hasCameraPermission || model.hasScreenPermission)
         XCTAssertNil(model.captureSetupIssue)
         XCTAssertFalse(model.hasSceneEdits)
+    }
+
+    @MainActor
+    func testStudioNoticesKeepErrorsVisibleAndIgnoreStaleDismissals() throws {
+        let suite = "Studio-Notices-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        model.statusBanner = "Settings saved."
+        model.recordingState = .error("The recording drive is full.")
+        model.streamState = .error("Connection interrupted.")
+        XCTAssertEqual(model.studioNotices.map(\.id), [.stream, .recording, .update])
+        let old = try XCTUnwrap(model.studioNotices.first)
+        model.streamState = .error("The destination is offline.")
+        model.dismiss(old)
+        XCTAssertEqual(model.studioNotices.first?.message, "The destination is offline.")
+        model.dismiss(model.studioNotices[1])
+        XCTAssertEqual(model.studioNotices.map(\.id), [.stream, .update])
+        for notice in model.studioNotices { model.dismiss(notice) }
+        XCTAssertTrue(model.studioNotices.isEmpty)
+        XCTAssertEqual(model.streamState, .idle)
+        XCTAssertEqual(model.recordingState, .idle)
     }
 
     @MainActor
@@ -266,7 +291,6 @@ final class StudioExperienceTests: XCTestCase {
 
         let editor = try await open()
         editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
-        try await Task.sleep(for: .milliseconds(50))
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         XCTAssertEqual(model.studioTool, .performance)
         XCTAssertFalse(model.showsCommands)
@@ -274,12 +298,10 @@ final class StudioExperienceTests: XCTestCase {
 
         let search = try await open()
         search.insertText("no such command", replacementRange: NSRange(location: 0, length: 0))
-        try await Task.sleep(for: .milliseconds(70))
         search.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         XCTAssertNil(model.studioTool)
         XCTAssertTrue(model.showsCommands)
         search.insertText("folder", replacementRange: NSRange(location: 0, length: search.string.utf16.count))
-        try await Task.sleep(for: .milliseconds(70))
         search.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         XCTAssertEqual(model.outputSection, .recording)
         XCTAssertFalse(model.showsCommands)

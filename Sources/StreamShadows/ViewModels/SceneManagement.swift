@@ -141,6 +141,10 @@ extension StreamViewModel {
         } else {
             addScene("Starting Soon", slate: true)
         }
+        // This explicit preview action should show the slate even if the
+        // prior source was paused. Never reveal its frozen picture on resume.
+        previewDisplay.value = nil
+        if isPreviewManuallyPaused { isPreviewManuallyPaused = false }
     }
 
     public func applyScene(_ scene: ScenePreset) {
