@@ -50,6 +50,32 @@ final class StudioSnapshotTests: XCTestCase {
     }
 
     @MainActor
+    func testNoOutputAndRecoveryAfterAllDestinationsStop() throws {
+        let suite = "StreamShadowsRoutes-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        model.streamState = .starting
+        model.routes = [.youtube: .connecting, .kick: .connecting]
+        XCTAssertFalse(model.hasNoLiveOutput)
+        model.routeChanged(.youtube, state: .disconnected)
+        model.routeChanged(.kick, state: .stopped)
+        XCTAssertTrue(model.hasNoLiveOutput)
+        model.routeChanged(.youtube, state: .sending)
+        XCTAssertFalse(model.hasNoLiveOutput)
+        XCTAssertTrue(model.failedDestinations.isEmpty)
+        XCTAssertNil(model.statusBanner)
+        model.streamState = .live(startedAt: Date())
+        model.routeChanged(.youtube, state: .retrying(1))
+        XCTAssertTrue(model.hasNoLiveOutput)
+        model.routeChanged(.youtube, state: .disconnected)
+        model.clearRoutes()
+        XCTAssertNil(model.statusBanner)
+        XCTAssertTrue(model.routes.isEmpty)
+        XCTAssertFalse(model.hasNoLiveOutput)
+    }
+
+    @MainActor
     func testGenerateStudioScreenshots() async throws {
         let suite = "StreamShadowsSnapshots-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

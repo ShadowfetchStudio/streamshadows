@@ -1,6 +1,7 @@
 import XCTest
 import Security
 import CryptoKit
+import WebKit
 @testable import StreamShadows
 
 final class Studio3Tests: XCTestCase {
@@ -56,6 +57,45 @@ final class Studio3Tests: XCTestCase {
         XCTAssertEqual(VideoQualityPreset.vertical1080.width * 16, VideoQualityPreset.vertical1080.height * 9)
         XCTAssertFalse(PublishingProfile(preset: .vertical720, platforms: [.instagram],
                                          latencyMode: .balanced).warnings.contains { $0.message.contains("letterboxed") })
+    }
+
+    @MainActor
+    func testBrowserLayerRendersChangingWebKitContentAndStops() async throws {
+        var widget: WKWebView?
+        let source = BrowserSource { view, request in
+            widget = view
+            XCTAssertFalse(view.configuration.websiteDataStore.isPersistent)
+            view.loadSimulatedRequest(request, responseHTML: """
+                <html><body style="background:#ff0000"></body></html>
+                """)
+        }
+        defer { source.stop() }
+        var sampled: [NSColor] = []
+        source.start(url: try XCTUnwrap(BrowserSource.address("https://widget.invalid/overlay")), onFailure: {
+            XCTFail("Synthetic widget failed to load")
+        }) { image in
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            if let value = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB) {
+                sampled.append(value)
+            }
+        }
+        let deadline = Date().addingTimeInterval(8)
+        while sampled.count < 2 && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let red = try XCTUnwrap(sampled.last)
+        // Wide-gamut Macs and hosted runners convert snapshots through different
+        // display profiles. Verify the dominant channel and an actual DOM change.
+        XCTAssertGreaterThan(red.redComponent - max(red.greenComponent, red.blueComponent), 0.7)
+        let view = try XCTUnwrap(widget)
+        view.evaluateJavaScript("document.body.style.background = '#00ff00'") { _, error in XCTAssertNil(error) }
+        while !sampled.contains(where: { $0.greenComponent > 0.8 }) && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let green = try XCTUnwrap(sampled.last)
+        XCTAssertGreaterThan(green.greenComponent - max(green.redComponent, green.blueComponent), 0.7)
+        source.stop()
+        let count = sampled.count
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(sampled.count, count)
     }
 
     func testSlateLayerIsRenderedIntoVerticalOutput() throws {

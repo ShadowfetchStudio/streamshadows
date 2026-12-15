@@ -49,14 +49,17 @@ struct BroadcastStrip: View {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .foregroundStyle(StudioStyle.accentInk)
                 }
-                ViewThatFits(in: .horizontal) {
-                    metric("Destinations", value: summary).fixedSize()
-                    metric("Destinations", value: "\(names.count) enabled").fixedSize()
-                }
                 if !disconnected.isEmpty {
-                    Label("\(disconnected.count) disconnected", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(StudioStyle.warningInk)
+                    metric("Destinations", value: "\(disconnected.count) disconnected")
+                        .foregroundStyle(StudioStyle.warningInk).fixedSize()
+                } else if viewModel.streamState.isActive && !viewModel.routes.isEmpty {
+                    let count = viewModel.routes.values.filter { $0 == .sending }.count
+                    metric("Destinations", value: "\(count) of \(names.count) sending").fixedSize()
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        metric("Destinations", value: summary).fixedSize()
+                        metric("Destinations", value: "\(names.count) enabled").fixedSize()
+                    }
                 }
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
             }

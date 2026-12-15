@@ -2,10 +2,25 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension StreamViewModel {
+    /// Save As shares widget IDs. A saved scene, hidden layer or live unsaved
+    /// edit may still need the same Keychain account after a different copy is removed.
+    func removeUnusedWidgetAddresses(from previous: [StudioLayer], includeLive: Bool = true) {
+        for item in previous where item.kind == .browser {
+            if includeLive && layers.contains(where: { $0.id == item.id }) { continue }
+            if scenes.contains(where: { $0.layers?.contains(where: { $0.id == item.id }) == true }) { continue }
+            let status = layerRenderer.store.delete(account: item.id.uuidString)
+            if status != errSecSuccess && status != errSecItemNotFound {
+                statusBanner = "Could not remove an unused widget address from Keychain. Unlock Keychain and try again."
+            }
+        }
+    }
+
     func persistScenes() {
         if let data = try? JSONEncoder().encode(scenes) {
+            let previous = defaults.data(forKey: "scenePresets").flatMap { try? JSONDecoder().decode([ScenePreset].self, from: $0) }
             defaults.set(data, forKey: "scenePresets")
             defaults.set(true, forKey: "studio3SceneMigration")
+            removeUnusedWidgetAddresses(from: previous?.flatMap { $0.layers ?? [] } ?? [])
         }
     }
 

@@ -63,7 +63,7 @@ extension StreamViewModel {
 
     private func launchStreamerProcess() {
         uplinkHistory.beginConnection()
-        failedDestinations.removeAll()
+        clearRoutes()
         routes = readyDestinations.count > 1 ? Dictionary(uniqueKeysWithValues: readyDestinations.map { ($0.platform, .connecting) }) : [:]
         streamState = .starting
         telemetry = StreamTelemetry()
@@ -83,6 +83,7 @@ extension StreamViewModel {
             updateCompositorConfig()
             pushAudioMixerSettings()
         } catch {
+            clearRoutes()
             streamState = .error(error.localizedDescription)
             updateSleepAssertion()
             updateCompositorConfig()
@@ -182,6 +183,7 @@ extension StreamViewModel {
                 guard let self else { return }
                 self.broadcast.uptimeTimer?.invalidate()
                 self.broadcast.uptimeTimer = nil
+                self.clearRoutes()
 
                 if let errorMessage, !self.broadcast.userRequestedStreamStop, self.autoReconnectEnabled {
                     self.scheduleReconnect(lastError: errorMessage)

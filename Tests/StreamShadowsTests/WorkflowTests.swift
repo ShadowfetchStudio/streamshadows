@@ -22,7 +22,44 @@ private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
     }
 }
 
+private final class TestWidgetStore: WidgetAddressStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private var addresses: [String: String] = [:]
+    func load(account: String) -> String { lock.withLock { addresses[account] ?? "" } }
+    func save(_ key: String, account: String) -> OSStatus {
+        lock.withLock { addresses[account] = key }
+        return errSecSuccess
+    }
+    func delete(account: String) -> OSStatus {
+        lock.withLock { addresses[account] = nil }
+        return errSecSuccess
+    }
+}
+
 final class WorkflowTests: XCTestCase {
+    @MainActor
+    func testWidgetAddressSurvivesSceneCopyAndLeavesKeychainAfterLastUse() throws {
+        let suite = "StreamShadowsWidgets-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let widgets = TestWidgetStore()
+        let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), browserKeychain: widgets)
+        let layer = StudioLayer(kind: .browser, content: "", visible: false)
+        let id = layer.id.uuidString, address = "https://widget.invalid/secret"
+        XCTAssertEqual(widgets.save(address, account: id), errSecSuccess)
+        model.layers = [layer]
+        model.saveCurrentLayoutToScene("gameplay")
+        model.addScene("Copy")
+        let data = try XCTUnwrap(defaults.data(forKey: "scenePresets"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("widget.invalid"))
+        model.layers = []
+        model.saveCurrentLayoutToScene("gameplay")
+        XCTAssertEqual(widgets.load(account: id), address)
+        model.scenes.removeAll { $0.name == "Copy" }
+        model.persistScenes()
+        XCTAssertEqual(widgets.load(account: id), "")
+    }
+
     func testConnectionHistoryRetainsBriefQueueSpikesAndExpiresOldBars() {
         var history = UplinkHistory()
         var stats = StreamTelemetry(fps: "30", bitrate: "6000kbits/s", speed: "1x", framesSent: 300)

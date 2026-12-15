@@ -58,6 +58,16 @@ struct PreflightView: View {
     }
 }
 
+private struct ReadingStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label.foregroundStyle(.secondary)
+            Spacer()
+            configuration.content.fontWeight(.medium)
+        }
+    }
+}
+
 struct PerformanceView: View {
     @ObservedObject var model: StreamViewModel
     var body: some View {
@@ -76,7 +86,7 @@ struct PerformanceView: View {
                                 .tint(timing.averageMs > budget * 0.8 ? .orange : .accentColor)
                             Text(String(format: "%.2f ms available per output frame · includes cached frames", budget))
                                 .font(.caption).foregroundStyle(.secondary)
-                        }.padding(8)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }
                     GroupBox("Encoders") {
                         VStack(spacing: 8) {
@@ -89,10 +99,10 @@ struct PerformanceView: View {
                             if let buffer = model.replayBuffer {
                                 LabeledContent("Replay available", value: "\(buffer.snapshot().duration) seconds")
                             }
-                        }.padding(8)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }
                     UplinkDiagnostics(telemetry: model.telemetry, history: model.uplinkHistory, state: model.streamState)
-                }.monospacedDigit()
+                }.monospacedDigit().labeledContentStyle(ReadingStyle())
             }
         }
     }

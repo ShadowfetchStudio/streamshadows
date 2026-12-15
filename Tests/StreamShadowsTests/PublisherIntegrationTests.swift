@@ -354,6 +354,47 @@ final class PublisherIntegrationTests: XCTestCase {
         }
     }
 
+    func testProtectedPublishingRejectsUntrustedTLSBeforeSendingMedia() throws {
+        let binary = try executable("ffmpeg")
+        let openssl = try executable("openssl")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-tls-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cert = folder.appendingPathComponent("test.pem"), key = folder.appendingPathComponent("test.key")
+        try MediaCommand.run(openssl, ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                                      "-subj", "/CN=127.0.0.1", "-keyout", key.path, "-out", cert.path])
+        let port = try port()
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: openssl)
+        server.arguments = ["s_server", "-accept", "127.0.0.1:\(port)", "-quiet", "-key", key.path, "-cert", cert.path]
+        server.standardError = FileHandle.nullDevice
+        let received = Pipe()
+        server.standardOutput = received
+        try server.run()
+        defer { if server.isRunning { kill(server.processIdentifier, SIGKILL) } }
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertTrue(server.isRunning)
+        let dest = StreamDestinationConfig(platform: .custom, isEnabled: true,
+                                           ingestURL: "rtmps://127.0.0.1:\(port)/studio", streamKey: "test-only")
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: binary)
+        proc.standardError = FileHandle.nullDevice
+        let args = ["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=s=32x32",
+                    "-t", "0.5", "-c:v", "libx264", "-f", "flv", "unused"]
+        let connection = try PublishingConnection(endpoint: PublishingEndpoint(dest), process: proc, arguments: args)
+        try proc.run()
+        let deadline = Date().addingTimeInterval(6)
+        while proc.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        if proc.isRunning { kill(proc.processIdentifier, SIGKILL); XCTFail("Connection was not rejected") }
+        proc.waitUntilExit()
+        connection.finish()
+        XCTAssertNotEqual(proc.terminationStatus, 0)
+        XCTAssertTrue(connection.errorMessage?.contains("certificate") == true, connection.errorMessage ?? "No TLS error")
+        if server.isRunning { kill(server.processIdentifier, SIGKILL) }
+        server.waitUntilExit()
+        XCTAssertTrue(received.fileHandleForReading.readDataToEndOfFile().isEmpty)
+    }
+
     func testPublisherKeepsSpecificFailureAndClearsItForNextSession() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-diagnostics-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

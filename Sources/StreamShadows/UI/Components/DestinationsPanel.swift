@@ -11,7 +11,8 @@ struct DestinationsPanel: View {
     private var isLocked: Bool { viewModel.streamState.isActive }
 
     var body: some View {
-        let visible = viewModel.visibleDestinations
+        let cards = viewModel.visibleDestinations
+        let visible = isLocked ? cards.filter(\.isEnabled) + cards.filter { !$0.isEnabled } : cards
         let enabledCount = visible.filter(\.isEnabled).count
         VStack(alignment: .leading, spacing: 12) {
             header(enabledCount: enabledCount, total: visible.count)

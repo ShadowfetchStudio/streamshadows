@@ -83,8 +83,13 @@ public final class StreamViewModel: ObservableObject {
             if isBootstrapped { shortcutConflicts = GlobalShortcuts.shared.configure(self, enabled: shortcutsEnabled) }
         }
     }
-    let layerRenderer = LayerRenderer()
-    @Published var layers: [StudioLayer] = [] { didSet { layerRenderer.update(layers) } }
+    let layerRenderer: LayerRenderer
+    @Published var layers: [StudioLayer] = [] {
+        didSet {
+            layerRenderer.update(layers)
+            removeUnusedWidgetAddresses(from: oldValue)
+        }
+    }
     @Published var fillScreen = false { didSet { storePreference(fillScreen, forKey: "fillScreen"); updateCompositorConfig() } }
     @Published var performanceMode = false { didSet { storePreference(performanceMode, forKey: "performanceMode"); updateCompositorConfig() } }
     @Published public var scenes: [ScenePreset] = ScenePreset.defaults
@@ -140,6 +145,20 @@ public final class StreamViewModel: ObservableObject {
     @Published var routes: [StreamingPlatform: RouteState] = [:]
     var isWaitingForRoutes: Bool {
         !routes.isEmpty && !routes.values.contains(.sending)
+    }
+
+    var hasNoLiveOutput: Bool {
+        guard isWaitingForRoutes else { return false }
+        if streamState.isLive { return true }
+        return streamState == .starting && routes.values.allSatisfy { $0 == .disconnected || $0 == .stopped }
+    }
+
+    func clearRoutes() {
+        if let statusBanner, failedDestinations.contains(where: {
+            statusBanner == "\($0.displayName) disconnected. Retry it in Destinations."
+        }) { self.statusBanner = nil }
+        failedDestinations.removeAll()
+        routes.removeAll()
     }
 
     func routeChanged(_ platform: StreamingPlatform, state: RouteState) {
@@ -219,7 +238,9 @@ public final class StreamViewModel: ObservableObject {
     }
 
     init(defaults: UserDefaults, keychain: any StreamKeyStorage,
-         serverKeychain: any StreamKeyStorage = KeychainStore(service: "com.shadowfetch.streamshadows.ingest")) {
+         serverKeychain: any StreamKeyStorage = KeychainStore(service: "com.shadowfetch.streamshadows.ingest"),
+         browserKeychain: any WidgetAddressStorage = KeychainStore(service: "com.shadowfetch.streamshadows.browser")) {
+        layerRenderer = LayerRenderer(store: browserKeychain)
         self.serverKeychain = serverKeychain
         self.defaults = defaults
         updater = ReleaseUpdater(defaults: defaults)
@@ -423,6 +444,7 @@ public final class StreamViewModel: ObservableObject {
         shuttingDown = true
         if shortcutsEnabled { _ = GlobalShortcuts.shared.configure(self, enabled: false) }
         layerRenderer.update([])
+        removeUnusedWidgetAddresses(from: layers, includeLive: false)
         cancelSchedule()
         prepareBroadcastShutdown()
         prepareRecordingShutdown()

@@ -16,7 +16,7 @@ struct RenderTimings: Sendable {
 
 struct PreflightCheck: Identifiable {
     enum Result { case pass, caution, blocked }
-    var id: String { label }
+    var id: String { label + "|" + detail }
     var label: String
     var result: Result
     var detail: String
@@ -71,7 +71,7 @@ extension StreamViewModel {
             }
         }
         for note in publishingProfile.warnings {
-            rows.append(.init(note.id, .caution, note.message))
+            rows.append(.init(note.platform.displayName + " output", .caution, note.message))
         }
         if !readyDestinations.isEmpty {
             let kbps = (publishingProfile.videoKbps + publishingProfile.audioKbps) * readyDestinations.count

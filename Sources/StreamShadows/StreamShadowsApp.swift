@@ -181,7 +181,9 @@ struct StreamShadowsApp: App {
 
     @ViewBuilder
     private var menuBarLabel: some View {
-        if viewModel.streamState.isLive {
+        if viewModel.hasNoLiveOutput {
+            Label("NO OUTPUT", systemImage: "exclamationmark.triangle.fill")
+        } else if viewModel.streamState.isLive {
             Label("SENDING", systemImage: "dot.radiowaves.left.and.right")
         } else if viewModel.recordingState.isRecording {
             Label("REC", systemImage: "record.circle.fill")

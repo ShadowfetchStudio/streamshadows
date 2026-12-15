@@ -68,7 +68,8 @@ struct RenderLayer: Sendable {
 /// Static graphics are decoded once. WebKit snapshots replace only their own layer.
 @MainActor
 final class LayerRenderer {
-    let store = KeychainStore(service: "com.shadowfetch.streamshadows.browser")
+    let store: any WidgetAddressStorage
+    init(store: any WidgetAddressStorage) { self.store = store }
     private var layers: [StudioLayer] = []
     private var images: [UUID: CGImage] = [:]
     private var browsers: [UUID: BrowserSource] = [:]
@@ -125,6 +126,12 @@ final class BrowserSource: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var web: WKWebView?
     private var task: Task<Void, Never>?
     private var failure: (() -> Void)?
+    private var ready = false
+    private let load: (WKWebView, URLRequest) -> Void
+
+    init(load: @escaping (WKWebView, URLRequest) -> Void = { view, request in view.load(request) }) {
+        self.load = load
+    }
 
     static func address(_ value: String) -> URL? {
         guard let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -134,21 +141,23 @@ final class BrowserSource: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func start(url: URL, onFailure: @escaping () -> Void, image: @escaping (CGImage) -> Void) {
+        stop()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 960, height: 540), configuration: config)
+        view.underPageBackgroundColor = .clear
         view.navigationDelegate = self
         view.uiDelegate = self
         web = view
         failure = onFailure
-        view.load(URLRequest(url: url))
-        task = Task { [weak view] in
+        load(view, URLRequest(url: url))
+        task = Task { [weak self, weak view] in
             // A slow snapshot must never queue another snapshot behind it.
             while !Task.isCancelled, let view {
                 try? await Task.sleep(for: .milliseconds(125))
-                guard !Task.isCancelled, !view.isLoading else { continue }
+                guard !Task.isCancelled, self?.ready == true, !view.isLoading else { continue }
                 let config = WKSnapshotConfiguration()
                 config.snapshotWidth = 960
                 if let snapshot = try? await view.takeSnapshot(configuration: config),
@@ -165,12 +174,30 @@ final class BrowserSource: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
                  initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        ready = true
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { ready = false; failure?() }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ready = false
+        failure?()
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { failure?() }
     }
 
     func stop() {
+        ready = false
+        failure = nil
         task?.cancel()
+        task = nil
+        web?.navigationDelegate = nil
+        web?.uiDelegate = nil
         web?.stopLoading()
         web = nil
     }

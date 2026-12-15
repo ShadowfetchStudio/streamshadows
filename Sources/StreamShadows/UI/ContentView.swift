@@ -53,7 +53,14 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        ViewThatFits(in: .horizontal) {
+            headerContents(compact: false)
+            headerContents(compact: true)
+        }
+    }
+
+    private func headerContents(compact: Bool) -> some View {
+        HStack(spacing: compact ? 8 : 12) {
             Image(systemName: "dot.radiowaves.left.and.right")
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(.white)
@@ -64,9 +71,10 @@ struct ContentView: View {
                     in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                 )
                 .accessibilityHidden(true)
-            Text("StreamShadows")
-                .font(.system(size: 20, weight: .semibold))
-                .tracking(-0.4)
+            if !compact {
+                Text("StreamShadows").font(.system(size: 20, weight: .semibold))
+                    .tracking(-0.4).fixedSize()
+            }
             Button { viewModel.studioTool = .preflight } label: {
                 Image(systemName: "slider.horizontal.3").accessibilityLabel("Studio tools")
             }.help("Studio tools and recording library")
@@ -107,7 +115,8 @@ struct ContentView: View {
                   viewModel.streamSetupIssue ?? "Start streaming (⌘⇧L)")
         }
         .buttonStyle(.bordered)
-        .controlSize(.large)
+        .controlSize(compact ? .regular : .large)
+        .lineLimit(1)
         .fontWeight(.semibold)
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
@@ -179,8 +188,8 @@ struct ContentView: View {
         let (label, color): (String, Color) = {
             switch viewModel.streamState {
             case .idle: return ("OFFLINE", .secondary)
-            case .starting: return ("CONNECTING", .orange)
-            case .live: return viewModel.isWaitingForRoutes ? ("NO OUTPUT", .orange) : ("SENDING", .red)
+            case .starting: return viewModel.hasNoLiveOutput ? ("NO OUTPUT", .orange) : ("CONNECTING", .orange)
+            case .live: return viewModel.hasNoLiveOutput ? ("NO OUTPUT", .orange) : ("SENDING", .red)
             case .reconnecting(let attempt, let limit): return ("RECONNECT \(attempt)/\(limit)", .orange)
             case .stopping: return ("STOPPING", .orange)
             case .error: return ("ERROR", .red)
@@ -322,49 +331,12 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(Array(viewModel.scenes.enumerated()), id: \.element.id) { index, scene in
-                        let isActive = viewModel.activeSceneID == scene.id
-                        Button {
-                            viewModel.applyScene(scene)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: scene.symbolName)
-                                    .font(.caption2)
-                                Text(scene.name)
-                                    .font(.caption.weight(isActive ? .semibold : .medium))
-                                    .lineLimit(1)
-                                if isActive {
-                                    Image(systemName: "checkmark").font(.caption2.bold())
-                                }
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(
-                                isActive ? StudioStyle.accent.opacity(0.16) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6)
-                            )
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(isActive ? StudioStyle.accent.opacity(0.7) : .clear, lineWidth: 1)
-                                    .allowsHitTesting(false)
-                            }
-                            .foregroundStyle(isActive ? StudioStyle.accentInk : .primary)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button("Save Current Layout to “\(scene.name)”") {
-                                viewModel.saveCurrentLayoutToScene(scene.id)
-                            }
-                        }
-                        .accessibilityLabel("Scene \(scene.name)")
-                        .accessibilityAddTraits(isActive ? .isSelected : [])
-                        .help("Switch to \(scene.name) (⌘\(index + 1)) · Right-click to save current layout")
-                    }
-
-                }
+            ViewThatFits(in: .horizontal) {
+                sceneButtons(limit: 5)
+                sceneButtons(limit: 3)
+                sceneButtons(limit: 1)
             }
+            Spacer(minLength: 0)
 
             if let activeID = viewModel.activeSceneID,
                let activeScene = viewModel.scenes.first(where: { $0.id == activeID }) {
@@ -377,6 +349,57 @@ struct ContentView: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
                 .help("Save current source, PiP, and mute settings into “\(activeScene.name)”")
+            }
+        }
+    }
+
+    private func sceneButtons(limit: Int) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(viewModel.scenes.prefix(limit).enumerated()), id: \.element.id) { index, scene in
+                let isActive = viewModel.activeSceneID == scene.id
+                Button {
+                    viewModel.applyScene(scene)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: scene.symbolName)
+                            .font(.caption2)
+                        Text(scene.name)
+                            .font(.caption.weight(isActive ? .semibold : .medium))
+                            .lineLimit(1)
+                        if isActive {
+                            Image(systemName: "checkmark").font(.caption2.bold())
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        isActive ? StudioStyle.accent.opacity(0.16) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(isActive ? StudioStyle.accent.opacity(0.7) : .clear, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                    .foregroundStyle(isActive ? StudioStyle.accentInk : .primary)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Save Current Layout to “\(scene.name)”") {
+                        viewModel.saveCurrentLayoutToScene(scene.id)
+                    }
+                }
+                .accessibilityLabel("Scene \(scene.name)")
+                .accessibilityAddTraits(isActive ? .isSelected : [])
+                .help("Switch to \(scene.name) (⌘\(index + 1)) · Right-click to save current layout")
+            }
+            if viewModel.scenes.count > limit {
+                Menu {
+                    ForEach(viewModel.scenes.dropFirst(limit)) { scene in
+                        Button(scene.name) { viewModel.applyScene(scene) }
+                    }
+                } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("More scenes") }
+                .menuStyle(.borderlessButton).fixedSize()
             }
         }
     }

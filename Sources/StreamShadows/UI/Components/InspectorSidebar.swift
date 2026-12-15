@@ -519,6 +519,8 @@ struct InspectorSidebar: View {
                         .foregroundStyle(.secondary)
 
                     Toggle("Auto-reconnect on stream drop", isOn: $viewModel.autoReconnectEnabled)
+                        .disabled(viewModel.streamState.isActive)
+                        .help("Set before starting a stream. Each destination retries independently.")
                         .font(.callout)
                         .padding(.top, 4)
                 }

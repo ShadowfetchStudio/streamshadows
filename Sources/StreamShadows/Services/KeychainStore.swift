@@ -16,7 +16,13 @@ extension StreamKeyStorage {
     }
 }
 
-public final class KeychainStore: StreamKeyStorage {
+protocol WidgetAddressStorage: Sendable {
+    func save(_ key: String, account: String) -> OSStatus
+    func load(account: String) -> String
+    func delete(account: String) -> OSStatus
+}
+
+public final class KeychainStore: StreamKeyStorage, WidgetAddressStorage {
     private let service: String
 
     public init(service: String = "com.shadowfetch.streamshadows") {
