@@ -6,6 +6,22 @@ struct SceneEditor: View {
     @State private var prompt: Prompt?
     @State private var draft = ""
     @State private var removal: ScenePreset?
+    @State private var removeWidget: UUID?
+    @State private var history = LayerHistory()
+
+    private var artwork: LayerHistory.Artwork {
+        .init(sceneID: model.activeSceneID, layers: model.layers, background: model.slateBackground)
+    }
+
+    private func editingChanged(_ active: Bool) {
+        history.editingChanged(active, at: artwork)
+    }
+
+    private func restore(back: Bool) {
+        guard let target = history.step(back: back, from: artwork) else { return }
+        if model.layers != target.layers { model.layers = target.layers }
+        model.slateBackground = target.background
+    }
 
     private enum Prompt: Equatable {
         case saveAs, rename(String), slate, text, editText(UUID), browser
@@ -44,7 +60,7 @@ struct SceneEditor: View {
         VStack(alignment: .leading, spacing: 10) {
             toolbar
             HStack(alignment: .top, spacing: 12) {
-                LayerCanvas(frame: model.previewDisplay, model: model, selection: selected?.id)
+                LayerCanvas(frame: model.previewDisplay, model: model, selection: selected?.id, editingChanged: editingChanged)
                 layerList.frame(width: 225)
             }
             .frame(height: 214)
@@ -55,6 +71,7 @@ struct SceneEditor: View {
                         "Drag the selected layer in the preview. Save changes before switching scenes.")
                     .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
             }
+            editingTools
             ScrollView {
                 if let selected {
                     properties(binding(for: selected))
@@ -69,7 +86,8 @@ struct SceneEditor: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .onChange(of: model.activeSceneID) { selectedID = nil; prompt = nil; draft = "" }
+        .onChange(of: artwork, initial: true) { history.record(artwork) }
+        .onChange(of: model.activeSceneID) { selectedID = nil; prompt = nil; draft = ""; removeWidget = nil }
         .onChange(of: model.layers.map(\.id)) { old, new in
             if let added = new.last(where: { !old.contains($0) }) { selectedID = added }
         }
@@ -79,6 +97,13 @@ struct SceneEditor: View {
             Button("Remove \(scene.name)", role: .destructive) { model.removeScene(scene.id) }
         } message: { _ in
             Text("The current picture stays on screen. Profiles that use this scene will keep their other settings.")
+        }
+        .confirmationDialog("Remove browser layer?", isPresented: Binding(
+            get: { removeWidget != nil }, set: { if !$0 { removeWidget = nil } }), presenting: removeWidget
+        ) { id in
+            Button("Remove Browser Layer", role: .destructive) { model.layers.removeAll { $0.id == id } }
+        } message: { _ in
+            Text("This clears layer undo history. The widget address is deleted when no saved scene uses it.")
         }
         .alert(prompt?.title ?? "Scene", isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } }),
                presenting: prompt) { action in
@@ -91,6 +116,30 @@ struct SceneEditor: View {
             Button(action == .browser || action == .text ? "Add" : "Save") { submit(action) }
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (action.isText && draft.count > 120))
         } message: { action in Text(action.hint) }
+    }
+
+    private var editingTools: some View {
+        HStack(spacing: 9) {
+            Button { restore(back: true) } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                .disabled(!history.canUndo || prompt != nil).keyboardShortcut("z")
+                .help("Undo a layer or background change (⌘Z)")
+            Button { restore(back: false) } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                .disabled(!history.canRedo || prompt != nil).keyboardShortcut("z", modifiers: [.command, .shift])
+                .help("Redo a layer or background change (⌘⇧Z)")
+            Divider().frame(height: 16)
+            Button {
+                guard let selected, let copy = selected.duplicate(),
+                      let index = model.layers.firstIndex(where: { $0.id == selected.id }) else { return }
+                model.layers.insert(copy, at: index + 1)
+            } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                .disabled(selected == nil || selected?.kind == .browser)
+                .help("Duplicate the selected text or image layer")
+            Spacer()
+            Toggle(isOn: $model.guidesVisible) { Label("Guides", systemImage: "grid") }
+                .toggleStyle(.button).help("Show preview guides (⌘⇧G)")
+        }
+        .controlSize(.regular)
+        .frame(height: 30)
     }
 
     private func binding(for layer: StudioLayer) -> Binding<StudioLayer> {
@@ -252,7 +301,10 @@ struct SceneEditor: View {
                     .disabled(index == model.layers.count - 1).accessibilityLabel("Move layer forward").help("Move forward")
                 Button { reorder(item.id, by: -1) } label: { Image(systemName: "chevron.down") }
                     .disabled(index == 0).accessibilityLabel("Move layer backward").help("Move backward")
-                Button(role: .destructive) { model.layers.removeAll { $0.id == item.id } } label: {
+                Button(role: .destructive) {
+                    if item.kind == .browser { removeWidget = item.id }
+                    else { model.layers.removeAll { $0.id == item.id } }
+                } label: {
                     Image(systemName: "trash")
                 }.accessibilityLabel("Remove layer").help("Remove layer")
             }
@@ -274,7 +326,7 @@ struct SceneEditor: View {
     private func slider(_ title: String, _ value: Binding<Double>, minimum: Double = 0) -> some View {
         HStack(spacing: 6) {
             Text(title).frame(width: 72, alignment: .leading)
-            Slider(value: value, in: minimum...1)
+            Slider(value: value, in: minimum...1, onEditingChanged: editingChanged)
                 .controlSize(.small).accessibilityLabel(title)
             Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
                 .monospacedDigit().frame(width: 39, alignment: .trailing)

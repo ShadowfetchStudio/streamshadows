@@ -6,6 +6,7 @@ struct LayerCanvas: View {
     @ObservedObject var frame: DisplayValue<CGImage?>
     @ObservedObject var model: StreamViewModel
     let selection: UUID?
+    var editingChanged: (Bool) -> Void = { _ in }
     @State private var dragStart: CGPoint?
 
     var body: some View {
@@ -32,7 +33,14 @@ struct LayerCanvas: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 11))
         }
-        .onChange(of: selection) { dragStart = nil }
+        .onChange(of: selection) { endDrag() }
+        .onDisappear { endDrag() }
+    }
+
+    private func endDrag() {
+        guard dragStart != nil else { return }
+        dragStart = nil
+        editingChanged(false)
     }
 
     private func handles(for layer: StudioLayer, imageSize: CGSize, canvas: CGRect) -> some View {
@@ -51,12 +59,13 @@ struct LayerCanvas: View {
         .overlay {
             PreviewDragArea(moved: { _, delta in
                 guard let index = model.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+                if dragStart == nil { editingChanged(true) }
                 let start = dragStart ?? CGPoint(x: layer.x, y: layer.y)
                 dragStart = start
                 var moved = model.layers[index]
                 moved.move(from: start, by: delta, in: canvas.size, rendered: rect.size)
                 if model.layers[index] != moved { model.layers[index] = moved }
-            }, ended: { _ in dragStart = nil })
+            }, ended: { _ in endDrag() })
         }
         .position(x: rect.midX, y: rect.midY)
         .help("Drag to reposition the layer")

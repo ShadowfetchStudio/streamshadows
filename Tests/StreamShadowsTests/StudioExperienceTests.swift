@@ -387,6 +387,79 @@ final class StudioExperienceTests: XCTestCase {
         }
     }
 
+    func testLayerUndoGroupsContinuousEditsAndForgetsBrowserAndSceneChanges() throws {
+        var history = LayerHistory()
+        let title = StudioLayer(kind: .text, content: "Welcome", x: 1, y: 1)
+        let original = LayerHistory.Artwork(sceneID: "one", layers: [title], background: .midnight)
+        history.record(original)
+        XCTAssertFalse(history.canUndo)
+        var moved = original
+        history.editingChanged(true, at: original)
+        for step in 0...60 {
+            moved.layers[0].x = 1 - Double(step) / 60
+            history.record(moved)
+        }
+        XCTAssertFalse(history.canUndo)
+        history.editingChanged(false, at: moved)
+        XCTAssertEqual(history.step(back: true, from: moved), original)
+        XCTAssertFalse(history.canUndo)
+        XCTAssertTrue(history.canRedo)
+        history.record(original)
+        XCTAssertEqual(history.step(back: false, from: original), moved)
+        var duplicated = moved
+        let copy = try XCTUnwrap(moved.layers[0].duplicate())
+        XCTAssertNotEqual(copy.id, title.id)
+        XCTAssertEqual(copy.content, title.content)
+        XCTAssertTrue((0...1).contains(copy.x) && (0...1).contains(copy.y))
+        duplicated.layers.append(copy)
+        history.record(duplicated)
+        XCTAssertEqual(history.step(back: true, from: duplicated), moved)
+        moved.background = .dusk
+        history.record(moved)
+        XCTAssertFalse(history.canRedo)
+        let widget = StudioLayer(kind: .browser, content: "")
+        XCTAssertNil(widget.duplicate())
+        moved.layers.append(widget)
+        history.record(moved)
+        XCTAssertFalse(history.canUndo)
+        moved.layers[0].textStyle = .paper
+        history.record(moved)
+        XCTAssertTrue(history.canUndo)
+        moved.layers.removeLast()
+        XCTAssertNil(history.step(back: true, from: moved)) // An edit arrived before onChange.
+        history.record(moved)
+        XCTAssertFalse(history.canUndo || history.canRedo)
+        moved.layers[0].opacity = 0.8
+        history.record(moved)
+        XCTAssertTrue(history.canUndo)
+        moved.sceneID = "two"
+        history.record(moved)
+        XCTAssertFalse(history.canUndo || history.canRedo)
+    }
+
+    func testLayerHistoryStaysBoundedAndCollapsesNoOpDrags() {
+        var history = LayerHistory()
+        var state = LayerHistory.Artwork(sceneID: nil, layers: [], background: .aurora)
+        history.record(state)
+        history.editingChanged(true, at: state)
+        state.background = .ember
+        history.record(state)
+        state.background = .aurora
+        history.editingChanged(false, at: state)
+        XCTAssertFalse(history.canUndo)
+        for _ in 0..<65 {
+            state.layers.append(StudioLayer(kind: .image, content: "fixture"))
+            history.record(state)
+        }
+        var count = 0
+        while let next = history.step(back: true, from: state) {
+            state = next
+            count += 1
+        }
+        XCTAssertEqual(count, 50)
+        XCTAssertEqual(state.layers.count, 15)
+    }
+
     func testDraggingLayerUsesActualArtworkBoundsAndStaysOnCanvas() throws {
         var layer = StudioLayer(kind: .text, content: "Title", width: 0.32, x: 0.34, y: 0.65)
         let image = try XCTUnwrap(layer.staticImage())
