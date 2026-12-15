@@ -1,0 +1,2236 @@
+{
+  "revision": "eaac701",
+  "preset": "720p30",
+  "encoder": "libx264",
+  "receivers": 2,
+  "method": "Synthetic mixed-source sessions on loopback in one XCTest process. Cumulative CPU includes waited-for children. Endpoints use maximum packet PTS plus duration on a subset verified by file size. Live sampling is variable frame rate.",
+  "summary": {
+    "elapsedSeconds": 3602.53,
+    "cycles": 58,
+    "decodedFiles": 174,
+    "receiverDurationSeconds": 3205.183,
+    "firstReceiverKiBP95Ms": 144.57,
+    "firstReceiverKiBMaxMs": 150.77,
+    "droppedVideo": 78,
+    "firstReceiverVideoFrames": 95376,
+    "dropRatioPercent": 0.0818,
+    "peakMediaPerCycleMiB": 65.81,
+    "familyCPUPercent": 92.6,
+    "peakMiB": 181.4,
+    "childPeakMiB": 101.9,
+    "lastResidentMiB": 148.2,
+    "medianAfterFiveMiB": 122.7,
+    "recordingFrameCountDurationP95Ms": 54.67,
+    "liveFrameCountDurationP95Ms": 3230.67,
+    "sampledFiles": 123,
+    "sampledCycles": [
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58
+    ],
+    "endGapP95Ms": 37.937,
+    "endGapMaxMs": 63.209,
+    "packetDTSCount": 516199,
+    "nonIncreasingDTS": 0
+  },
+  "cycles": [
+    {
+      "cycle": 1,
+      "elapsedSeconds": 63.26,
+      "familyCPUPercent": 83.9,
+      "residentMiB": 139.1,
+      "peakMiB": 155.3,
+      "childPeakMiB": 92.1,
+      "firstReceiverKiBSeconds": 0.105859,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 24996853,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2599
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21164193,
+          "duration": 56.095,
+          "videoFrames": 1681,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21164193,
+          "duration": 56.095,
+          "videoFrames": 1681,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 2,
+      "elapsedSeconds": 127.96,
+      "familyCPUPercent": 84.6,
+      "residentMiB": 144.4,
+      "peakMiB": 161.0,
+      "childPeakMiB": 92.1,
+      "firstReceiverKiBSeconds": 0.144567,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18337512,
+          "duration": 55.454,
+          "videoFrames": 1663,
+          "audioFrames": 2599
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21171619,
+          "duration": 56.097,
+          "videoFrames": 1674,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21171619,
+          "duration": 56.097,
+          "videoFrames": 1674,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 3,
+      "elapsedSeconds": 191.03,
+      "familyCPUPercent": 89.5,
+      "residentMiB": 140.7,
+      "peakMiB": 162.2,
+      "childPeakMiB": 92.4,
+      "firstReceiverKiBSeconds": 0.095074,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26308737,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21234187,
+          "duration": 56.118,
+          "videoFrames": 1680,
+          "audioFrames": 2630
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21234187,
+          "duration": 56.118,
+          "videoFrames": 1680,
+          "audioFrames": 2630
+        }
+      ]
+    },
+    {
+      "cycle": 4,
+      "elapsedSeconds": 255.09,
+      "familyCPUPercent": 86.7,
+      "residentMiB": 82.2,
+      "peakMiB": 162.2,
+      "childPeakMiB": 93.4,
+      "firstReceiverKiBSeconds": 0.095233,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18536375,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2599
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21297940,
+          "duration": 56.098,
+          "videoFrames": 1680,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21297940,
+          "duration": 56.098,
+          "videoFrames": 1680,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 5,
+      "elapsedSeconds": 318.04,
+      "familyCPUPercent": 88.6,
+      "residentMiB": 115.8,
+      "peakMiB": 162.2,
+      "childPeakMiB": 93.9,
+      "firstReceiverKiBSeconds": 0.135418,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26314862,
+          "duration": 55.438,
+          "videoFrames": 1663,
+          "audioFrames": 2598
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21234867,
+          "duration": 56.092,
+          "videoFrames": 1683,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21234867,
+          "duration": 56.092,
+          "videoFrames": 1683,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 6,
+      "elapsedSeconds": 380.65,
+      "familyCPUPercent": 87.9,
+      "residentMiB": 104.4,
+      "peakMiB": 162.2,
+      "childPeakMiB": 93.9,
+      "firstReceiverKiBSeconds": 0.138028,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18565071,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2599
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21038447,
+          "duration": 56.094,
+          "videoFrames": 1664,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21038447,
+          "duration": 56.094,
+          "videoFrames": 1664,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 7,
+      "elapsedSeconds": 444.24,
+      "familyCPUPercent": 89.4,
+      "residentMiB": 42.2,
+      "peakMiB": 162.2,
+      "childPeakMiB": 93.9,
+      "firstReceiverKiBSeconds": 0.130544,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 26323027,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2600
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21279913,
+          "duration": 56.091,
+          "videoFrames": 1681,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21279913,
+          "duration": 56.091,
+          "videoFrames": 1681,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 8,
+      "elapsedSeconds": 506.71,
+      "familyCPUPercent": 89.2,
+      "residentMiB": 74.9,
+      "peakMiB": 162.2,
+      "childPeakMiB": 93.9,
+      "firstReceiverKiBSeconds": 0.135912,
+      "droppedVideo": 3,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18599912,
+          "duration": 55.466,
+          "videoFrames": 1664,
+          "audioFrames": 2598
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21222878,
+          "duration": 56.092,
+          "videoFrames": 1679,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21222878,
+          "duration": 56.092,
+          "videoFrames": 1679,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 9,
+      "elapsedSeconds": 569.98,
+      "familyCPUPercent": 88.7,
+      "residentMiB": 44.6,
+      "peakMiB": 162.2,
+      "childPeakMiB": 93.9,
+      "firstReceiverKiBSeconds": 0.142692,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26352464,
+          "duration": 55.421354,
+          "videoFrames": 1662,
+          "audioFrames": 2598
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 20910180,
+          "duration": 56.071,
+          "videoFrames": 1655,
+          "audioFrames": 2628
+        },
+        {
+          "name": "x.flv",
+          "bytes": 20910180,
+          "duration": 56.071,
+          "videoFrames": 1655,
+          "audioFrames": 2628
+        }
+      ]
+    },
+    {
+      "cycle": 10,
+      "elapsedSeconds": 633.81,
+      "familyCPUPercent": 87.4,
+      "residentMiB": 117.1,
+      "peakMiB": 162.2,
+      "childPeakMiB": 93.9,
+      "firstReceiverKiBSeconds": 0.091748,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18612747,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2601
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21313803,
+          "duration": 56.119,
+          "videoFrames": 1683,
+          "audioFrames": 2630
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21313803,
+          "duration": 56.119,
+          "videoFrames": 1683,
+          "audioFrames": 2630
+        }
+      ]
+    },
+    {
+      "cycle": 11,
+      "elapsedSeconds": 701.02,
+      "familyCPUPercent": 86.7,
+      "residentMiB": 30.7,
+      "peakMiB": 162.2,
+      "childPeakMiB": 93.9,
+      "firstReceiverKiBSeconds": 0.135633,
+      "droppedVideo": 2,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26314452,
+          "duration": 55.466,
+          "videoFrames": 1664,
+          "audioFrames": 2599
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21238840,
+          "duration": 56.118,
+          "videoFrames": 1681,
+          "audioFrames": 2630
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21238840,
+          "duration": 56.118,
+          "videoFrames": 1681,
+          "audioFrames": 2630
+        }
+      ]
+    },
+    {
+      "cycle": 12,
+      "elapsedSeconds": 763.56,
+      "familyCPUPercent": 85.6,
+      "residentMiB": 99.8,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.139828,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18585487,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2599
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 18790363,
+          "duration": 56.096000000000004,
+          "videoFrames": 1487,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 18790363,
+          "duration": 56.096000000000004,
+          "videoFrames": 1487,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 13,
+      "elapsedSeconds": 826.96,
+      "familyCPUPercent": 85.4,
+      "residentMiB": 65.3,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.091511,
+      "droppedVideo": 3,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 26284665,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21205691,
+          "duration": 56.098,
+          "videoFrames": 1677,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21205691,
+          "duration": 56.098,
+          "videoFrames": 1677,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 14,
+      "elapsedSeconds": 889.36,
+      "familyCPUPercent": 86.1,
+      "residentMiB": 114.8,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.092183,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18587818,
+          "duration": 55.438,
+          "videoFrames": 1663,
+          "audioFrames": 2598
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21268729,
+          "duration": 56.096000000000004,
+          "videoFrames": 1681,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21268729,
+          "duration": 56.096000000000004,
+          "videoFrames": 1681,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 15,
+      "elapsedSeconds": 952.08,
+      "familyCPUPercent": 88.2,
+      "residentMiB": 117.4,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.134473,
+      "droppedVideo": 4,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26348279,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2599
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21126194,
+          "duration": 56.094,
+          "videoFrames": 1668,
+          "audioFrames": 2629
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21126194,
+          "duration": 56.094,
+          "videoFrames": 1668,
+          "audioFrames": 2629
+        }
+      ]
+    },
+    {
+      "cycle": 16,
+      "elapsedSeconds": 1014.73,
+      "familyCPUPercent": 88.3,
+      "residentMiB": 128.1,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.13615,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18592153,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21231239,
+          "duration": 56.117,
+          "videoFrames": 1680,
+          "audioFrames": 2630
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21231239,
+          "duration": 56.117,
+          "videoFrames": 1680,
+          "audioFrames": 2630
+        }
+      ]
+    },
+    {
+      "cycle": 17,
+      "elapsedSeconds": 1078.19,
+      "familyCPUPercent": 88.1,
+      "residentMiB": 133.8,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.134383,
+      "droppedVideo": 2,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26338837,
+          "duration": 55.5,
+          "videoFrames": 1665,
+          "audioFrames": 2599
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21201223,
+          "duration": 56.119,
+          "videoFrames": 1680,
+          "audioFrames": 2630
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21201223,
+          "duration": 56.119,
+          "videoFrames": 1680,
+          "audioFrames": 2630
+        }
+      ]
+    },
+    {
+      "cycle": 18,
+      "elapsedSeconds": 1142.26,
+      "familyCPUPercent": 87.7,
+      "residentMiB": 125.2,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.136477,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18563355,
+          "duration": 55.521354,
+          "videoFrames": 1665,
+          "audioFrames": 2602,
+          "videoEndSeconds": 55.521354,
+          "audioEndSeconds": 55.497187
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21331631,
+          "duration": 56.139,
+          "videoFrames": 1683,
+          "audioFrames": 2631,
+          "videoEndSeconds": 56.13,
+          "audioEndSeconds": 56.139
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21331631,
+          "duration": 56.139,
+          "videoFrames": 1683,
+          "audioFrames": 2631,
+          "videoEndSeconds": 56.13,
+          "audioEndSeconds": 56.139
+        }
+      ]
+    },
+    {
+      "cycle": 19,
+      "elapsedSeconds": 1204.87,
+      "familyCPUPercent": 87.4,
+      "residentMiB": 114.2,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.134897,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 25695057,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2598,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.41675
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21099457,
+          "duration": 56.075,
+          "videoFrames": 1672,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.066,
+          "audioEndSeconds": 56.075
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21099457,
+          "duration": 56.075,
+          "videoFrames": 1672,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.066,
+          "audioEndSeconds": 56.075
+        }
+      ]
+    },
+    {
+      "cycle": 20,
+      "elapsedSeconds": 1269.65,
+      "familyCPUPercent": 87.1,
+      "residentMiB": 122.2,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.099762,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18454283,
+          "duration": 55.439,
+          "videoFrames": 1663,
+          "audioFrames": 2598,
+          "videoEndSeconds": 55.433,
+          "audioEndSeconds": 55.418
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21296298,
+          "duration": 56.099000000000004,
+          "videoFrames": 1683,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.099
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21296298,
+          "duration": 56.099000000000004,
+          "videoFrames": 1683,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.099
+        }
+      ]
+    },
+    {
+      "cycle": 21,
+      "elapsedSeconds": 1332.42,
+      "familyCPUPercent": 87.0,
+      "residentMiB": 127.0,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.136039,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26308704,
+          "duration": 55.521354,
+          "videoFrames": 1665,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.521354,
+          "audioEndSeconds": 55.458145
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21262291,
+          "duration": 56.119,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.119
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21262291,
+          "duration": 56.119,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.119
+        }
+      ]
+    },
+    {
+      "cycle": 22,
+      "elapsedSeconds": 1394.87,
+      "familyCPUPercent": 87.1,
+      "residentMiB": 123.9,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.095023,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18604072,
+          "duration": 55.421354,
+          "videoFrames": 1662,
+          "audioFrames": 2598,
+          "videoEndSeconds": 55.421354,
+          "audioEndSeconds": 55.413271
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 20943470,
+          "duration": 56.072,
+          "videoFrames": 1659,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.064,
+          "audioEndSeconds": 56.072
+        },
+        {
+          "name": "x.flv",
+          "bytes": 20943470,
+          "duration": 56.072,
+          "videoFrames": 1659,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.064,
+          "audioEndSeconds": 56.072
+        }
+      ]
+    },
+    {
+      "cycle": 23,
+      "elapsedSeconds": 1458.04,
+      "familyCPUPercent": 86.9,
+      "residentMiB": 119.9,
+      "peakMiB": 162.2,
+      "childPeakMiB": 96.9,
+      "firstReceiverKiBSeconds": 0.092049,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26309968,
+          "duration": 55.433,
+          "videoFrames": 1663,
+          "audioFrames": 2597,
+          "videoEndSeconds": 55.433,
+          "audioEndSeconds": 55.395
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21185134,
+          "duration": 56.073,
+          "videoFrames": 1679,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.065,
+          "audioEndSeconds": 56.073
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21185134,
+          "duration": 56.073,
+          "videoFrames": 1679,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.065,
+          "audioEndSeconds": 56.073
+        }
+      ]
+    },
+    {
+      "cycle": 24,
+      "elapsedSeconds": 1520.85,
+      "familyCPUPercent": 86.5,
+      "residentMiB": 124.1,
+      "peakMiB": 162.2,
+      "childPeakMiB": 97.7,
+      "firstReceiverKiBSeconds": 0.08909,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18580778,
+          "duration": 55.472542,
+          "videoFrames": 1663,
+          "audioFrames": 2601,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.472542
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21259583,
+          "duration": 56.119,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.119
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21259583,
+          "duration": 56.119,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.119
+        }
+      ]
+    },
+    {
+      "cycle": 25,
+      "elapsedSeconds": 1584.02,
+      "familyCPUPercent": 86.3,
+      "residentMiB": 124.7,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.2,
+      "firstReceiverKiBSeconds": 0.137321,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 26343536,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.437437
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21170293,
+          "duration": 56.096000000000004,
+          "videoFrames": 1678,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.096
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21170293,
+          "duration": 56.096000000000004,
+          "videoFrames": 1678,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.096
+        }
+      ]
+    },
+    {
+      "cycle": 26,
+      "elapsedSeconds": 1646.39,
+      "familyCPUPercent": 86.5,
+      "residentMiB": 118.4,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.2,
+      "firstReceiverKiBSeconds": 0.135822,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18570737,
+          "duration": 55.466,
+          "videoFrames": 1664,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.466,
+          "audioEndSeconds": 55.437
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21177451,
+          "duration": 56.118,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.118
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21177451,
+          "duration": 56.118,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.118
+        }
+      ]
+    },
+    {
+      "cycle": 27,
+      "elapsedSeconds": 1710.6,
+      "familyCPUPercent": 86.9,
+      "residentMiB": 118.7,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.2,
+      "firstReceiverKiBSeconds": 0.132034,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26257322,
+          "duration": 55.458625,
+          "videoFrames": 1663,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.458625
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21256838,
+          "duration": 56.12,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.12
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21256838,
+          "duration": 56.12,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.12
+        }
+      ]
+    },
+    {
+      "cycle": 28,
+      "elapsedSeconds": 1773.78,
+      "familyCPUPercent": 87.0,
+      "residentMiB": 120.4,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.2,
+      "firstReceiverKiBSeconds": 0.092813,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18583248,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2601,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.474646
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21296861,
+          "duration": 56.119,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.119
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21296861,
+          "duration": 56.119,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.119
+        }
+      ]
+    },
+    {
+      "cycle": 29,
+      "elapsedSeconds": 1837.63,
+      "familyCPUPercent": 87.1,
+      "residentMiB": 132.5,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.2,
+      "firstReceiverKiBSeconds": 0.098536,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26338371,
+          "duration": 55.468,
+          "videoFrames": 1664,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.466,
+          "audioEndSeconds": 55.447
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21014891,
+          "duration": 56.116,
+          "videoFrames": 1656,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.116
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21014891,
+          "duration": 56.116,
+          "videoFrames": 1656,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.116
+        }
+      ]
+    },
+    {
+      "cycle": 30,
+      "elapsedSeconds": 1900.79,
+      "familyCPUPercent": 87.2,
+      "residentMiB": 124.1,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.2,
+      "firstReceiverKiBSeconds": 0.094719,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18596862,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.45225
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21253288,
+          "duration": 56.098,
+          "videoFrames": 1681,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.066,
+          "audioEndSeconds": 56.098
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21253288,
+          "duration": 56.098,
+          "videoFrames": 1681,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.066,
+          "audioEndSeconds": 56.098
+        }
+      ]
+    },
+    {
+      "cycle": 31,
+      "elapsedSeconds": 1964.25,
+      "familyCPUPercent": 87.0,
+      "residentMiB": 117.1,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.091873,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 26291795,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.452271
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21255194,
+          "duration": 56.097,
+          "videoFrames": 1683,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.097
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21255194,
+          "duration": 56.097,
+          "videoFrames": 1683,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.097
+        }
+      ]
+    },
+    {
+      "cycle": 32,
+      "elapsedSeconds": 2027.01,
+      "familyCPUPercent": 86.9,
+      "residentMiB": 121.4,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.133928,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18572499,
+          "duration": 55.439,
+          "videoFrames": 1663,
+          "audioFrames": 2598,
+          "videoEndSeconds": 55.433,
+          "audioEndSeconds": 55.418
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21251763,
+          "duration": 56.099000000000004,
+          "videoFrames": 1683,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.099
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21251763,
+          "duration": 56.099000000000004,
+          "videoFrames": 1683,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.099
+        }
+      ]
+    },
+    {
+      "cycle": 33,
+      "elapsedSeconds": 2089.98,
+      "familyCPUPercent": 86.9,
+      "residentMiB": 125.3,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.090828,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26357088,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2601,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.477104
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21322508,
+          "duration": 56.12,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.12
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21322508,
+          "duration": 56.12,
+          "videoFrames": 1683,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.12
+        }
+      ]
+    },
+    {
+      "cycle": 34,
+      "elapsedSeconds": 2153.22,
+      "familyCPUPercent": 86.9,
+      "residentMiB": 114.2,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.096557,
+      "droppedVideo": 2,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18559112,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.447625
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21161172,
+          "duration": 56.093,
+          "videoFrames": 1668,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.063,
+          "audioEndSeconds": 56.093
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21161172,
+          "duration": 56.093,
+          "videoFrames": 1668,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.063,
+          "audioEndSeconds": 56.093
+        }
+      ]
+    },
+    {
+      "cycle": 35,
+      "elapsedSeconds": 2217.64,
+      "familyCPUPercent": 86.6,
+      "residentMiB": 109.5,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.09174,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26281799,
+          "duration": 55.5,
+          "videoFrames": 1665,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.5,
+          "audioEndSeconds": 55.437
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21273609,
+          "duration": 56.119,
+          "videoFrames": 1682,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.119
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21273609,
+          "duration": 56.119,
+          "videoFrames": 1682,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.119
+        }
+      ]
+    },
+    {
+      "cycle": 36,
+      "elapsedSeconds": 2281.36,
+      "familyCPUPercent": 86.4,
+      "residentMiB": 42.5,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.09228,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18462678,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.458562
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21265363,
+          "duration": 56.119,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.119
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21265363,
+          "duration": 56.119,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.119
+        }
+      ]
+    },
+    {
+      "cycle": 37,
+      "elapsedSeconds": 2344.16,
+      "familyCPUPercent": 86.3,
+      "residentMiB": 119.7,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.09589,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 26290965,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.433896
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21225574,
+          "duration": 56.074,
+          "videoFrames": 1681,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.063,
+          "audioEndSeconds": 56.074
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21225574,
+          "duration": 56.074,
+          "videoFrames": 1681,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.063,
+          "audioEndSeconds": 56.074
+        }
+      ]
+    },
+    {
+      "cycle": 38,
+      "elapsedSeconds": 2406.56,
+      "familyCPUPercent": 86.3,
+      "residentMiB": 115.4,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.090145,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18589364,
+          "duration": 55.466,
+          "videoFrames": 1664,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.466,
+          "audioEndSeconds": 55.437
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21235772,
+          "duration": 56.12,
+          "videoFrames": 1682,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.12
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21235772,
+          "duration": 56.12,
+          "videoFrames": 1682,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.12
+        }
+      ]
+    },
+    {
+      "cycle": 39,
+      "elapsedSeconds": 2469.24,
+      "familyCPUPercent": 86.6,
+      "residentMiB": 113.5,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.136874,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26268141,
+          "duration": 55.456813,
+          "videoFrames": 1663,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.456812
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21202355,
+          "duration": 56.116,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.116
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21202355,
+          "duration": 56.116,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.116
+        }
+      ]
+    },
+    {
+      "cycle": 40,
+      "elapsedSeconds": 2531.43,
+      "familyCPUPercent": 86.9,
+      "residentMiB": 122.7,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.137613,
+      "droppedVideo": 5,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18567562,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.437271
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21147432,
+          "duration": 56.096000000000004,
+          "videoFrames": 1675,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.095
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21147432,
+          "duration": 56.096000000000004,
+          "videoFrames": 1675,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.095
+        }
+      ]
+    },
+    {
+      "cycle": 41,
+      "elapsedSeconds": 2594.1,
+      "familyCPUPercent": 87.4,
+      "residentMiB": 119.5,
+      "peakMiB": 162.2,
+      "childPeakMiB": 98.8,
+      "firstReceiverKiBSeconds": 0.133538,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26379854,
+          "duration": 55.466,
+          "videoFrames": 1664,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.466,
+          "audioEndSeconds": 55.436
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21270308,
+          "duration": 56.117,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.117
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21270308,
+          "duration": 56.117,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.117
+        }
+      ]
+    },
+    {
+      "cycle": 42,
+      "elapsedSeconds": 2656.31,
+      "familyCPUPercent": 87.5,
+      "residentMiB": 127.6,
+      "peakMiB": 162.2,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.137278,
+      "droppedVideo": 5,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18602981,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.454895
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 20573068,
+          "duration": 56.113,
+          "videoFrames": 1629,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.095,
+          "audioEndSeconds": 56.113
+        },
+        {
+          "name": "x.flv",
+          "bytes": 20573068,
+          "duration": 56.113,
+          "videoFrames": 1629,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.095,
+          "audioEndSeconds": 56.113
+        }
+      ]
+    },
+    {
+      "cycle": 43,
+      "elapsedSeconds": 2718.98,
+      "familyCPUPercent": 87.8,
+      "residentMiB": 119.6,
+      "peakMiB": 162.2,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.136768,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 26334530,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.457396
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21208359,
+          "duration": 56.117,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.117
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21208359,
+          "duration": 56.117,
+          "videoFrames": 1680,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.117
+        }
+      ]
+    },
+    {
+      "cycle": 44,
+      "elapsedSeconds": 2781.32,
+      "familyCPUPercent": 88.1,
+      "residentMiB": 123.9,
+      "peakMiB": 162.2,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.136616,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18585963,
+          "duration": 55.438,
+          "videoFrames": 1663,
+          "audioFrames": 2598,
+          "videoEndSeconds": 55.433,
+          "audioEndSeconds": 55.417
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21335001,
+          "duration": 56.098,
+          "videoFrames": 1683,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.097
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21335001,
+          "duration": 56.098,
+          "videoFrames": 1683,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.097
+        }
+      ]
+    },
+    {
+      "cycle": 45,
+      "elapsedSeconds": 2843.98,
+      "familyCPUPercent": 88.4,
+      "residentMiB": 134.3,
+      "peakMiB": 162.2,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.094655,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26315954,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.457666
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21149308,
+          "duration": 56.118,
+          "videoFrames": 1675,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.118
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21149308,
+          "duration": 56.118,
+          "videoFrames": 1675,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.118
+        }
+      ]
+    },
+    {
+      "cycle": 46,
+      "elapsedSeconds": 2906.31,
+      "familyCPUPercent": 88.7,
+      "residentMiB": 136.8,
+      "peakMiB": 162.2,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.090791,
+      "droppedVideo": 3,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18607637,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.457541
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21191760,
+          "duration": 56.118,
+          "videoFrames": 1678,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.118
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21191760,
+          "duration": 56.118,
+          "videoFrames": 1678,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.098,
+          "audioEndSeconds": 56.118
+        }
+      ]
+    },
+    {
+      "cycle": 47,
+      "elapsedSeconds": 2968.94,
+      "familyCPUPercent": 89.0,
+      "residentMiB": 153.9,
+      "peakMiB": 164.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.140677,
+      "droppedVideo": 4,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26326958,
+          "duration": 55.466,
+          "videoFrames": 1664,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.466,
+          "audioEndSeconds": 55.436
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 20987893,
+          "duration": 56.117,
+          "videoFrames": 1664,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.117
+        },
+        {
+          "name": "x.flv",
+          "bytes": 20987893,
+          "duration": 56.117,
+          "videoFrames": 1664,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.117
+        }
+      ]
+    },
+    {
+      "cycle": 48,
+      "elapsedSeconds": 3031.85,
+      "familyCPUPercent": 89.2,
+      "residentMiB": 161.0,
+      "peakMiB": 171.2,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.091319,
+      "droppedVideo": 1,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18565051,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.437729
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21308461,
+          "duration": 56.097,
+          "videoFrames": 1681,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.063,
+          "audioEndSeconds": 56.097
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21308461,
+          "duration": 56.097,
+          "videoFrames": 1681,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.063,
+          "audioEndSeconds": 56.097
+        }
+      ]
+    },
+    {
+      "cycle": 49,
+      "elapsedSeconds": 3094.36,
+      "familyCPUPercent": 89.6,
+      "residentMiB": 150.8,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.14209,
+      "droppedVideo": 2,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 26283167,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.438208
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21195921,
+          "duration": 56.095,
+          "videoFrames": 1679,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.095,
+          "audioEndSeconds": 56.095
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21195921,
+          "duration": 56.095,
+          "videoFrames": 1679,
+          "audioFrames": 2629,
+          "videoEndSeconds": 56.095,
+          "audioEndSeconds": 56.095
+        }
+      ]
+    },
+    {
+      "cycle": 50,
+      "elapsedSeconds": 3156.57,
+      "familyCPUPercent": 89.8,
+      "residentMiB": 127.0,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.136357,
+      "droppedVideo": 4,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18554896,
+          "duration": 55.433,
+          "videoFrames": 1663,
+          "audioFrames": 2597,
+          "videoEndSeconds": 55.433,
+          "audioEndSeconds": 55.396
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21131706,
+          "duration": 56.075,
+          "videoFrames": 1673,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.065,
+          "audioEndSeconds": 56.075
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21131706,
+          "duration": 56.075,
+          "videoFrames": 1673,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.065,
+          "audioEndSeconds": 56.075
+        }
+      ]
+    },
+    {
+      "cycle": 51,
+      "elapsedSeconds": 3219.21,
+      "familyCPUPercent": 90.2,
+      "residentMiB": 123.7,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.134509,
+      "droppedVideo": 3,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 26266103,
+          "duration": 55.457354,
+          "videoFrames": 1663,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.457354
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21162845,
+          "duration": 56.117,
+          "videoFrames": 1674,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.117
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21162845,
+          "duration": 56.117,
+          "videoFrames": 1674,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.117
+        }
+      ]
+    },
+    {
+      "cycle": 52,
+      "elapsedSeconds": 3281.49,
+      "familyCPUPercent": 90.4,
+      "residentMiB": 127.8,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.091799,
+      "droppedVideo": 3,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 18578129,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2600,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.457791
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21186476,
+          "duration": 56.118,
+          "videoFrames": 1679,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.118
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21186476,
+          "duration": 56.118,
+          "videoFrames": 1679,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.096,
+          "audioEndSeconds": 56.118
+        }
+      ]
+    },
+    {
+      "cycle": 53,
+      "elapsedSeconds": 3344.21,
+      "familyCPUPercent": 90.3,
+      "residentMiB": 133.9,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.093666,
+      "droppedVideo": 3,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 26335723,
+          "duration": 55.434,
+          "videoFrames": 1663,
+          "audioFrames": 2598,
+          "videoEndSeconds": 55.433,
+          "audioEndSeconds": 55.413
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21213067,
+          "duration": 56.075,
+          "videoFrames": 1679,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.064,
+          "audioEndSeconds": 56.075
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21213067,
+          "duration": 56.075,
+          "videoFrames": 1679,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.064,
+          "audioEndSeconds": 56.075
+        }
+      ]
+    },
+    {
+      "cycle": 54,
+      "elapsedSeconds": 3406.3,
+      "familyCPUPercent": 90.1,
+      "residentMiB": 122.9,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.088935,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 18371142,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2601,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.475667
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21064161,
+          "duration": 56.12,
+          "videoFrames": 1666,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.12
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21064161,
+          "duration": 56.12,
+          "videoFrames": 1666,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.12
+        }
+      ]
+    },
+    {
+      "cycle": 55,
+      "elapsedSeconds": 3468.5,
+      "familyCPUPercent": 91.2,
+      "residentMiB": 130.7,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.148019,
+      "droppedVideo": 9,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 25650243,
+          "duration": 55.454688,
+          "videoFrames": 1663,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.454687,
+          "audioEndSeconds": 55.429875
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 19974722,
+          "duration": 56.069,
+          "videoFrames": 1585,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.063,
+          "audioEndSeconds": 56.069
+        },
+        {
+          "name": "x.flv",
+          "bytes": 19974722,
+          "duration": 56.069,
+          "videoFrames": 1585,
+          "audioFrames": 2628,
+          "videoEndSeconds": 56.063,
+          "audioEndSeconds": 56.069
+        }
+      ]
+    },
+    {
+      "cycle": 56,
+      "elapsedSeconds": 3530.44,
+      "familyCPUPercent": 91.9,
+      "residentMiB": 133.6,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.1,
+      "firstReceiverKiBSeconds": 0.15077,
+      "droppedVideo": 5,
+      "outputs": [
+        {
+          "name": "record.mkv",
+          "bytes": 18239690,
+          "duration": 55.466,
+          "videoFrames": 1664,
+          "audioFrames": 2599,
+          "videoEndSeconds": 55.466,
+          "audioEndSeconds": 55.433
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 19819337,
+          "duration": 56.113,
+          "videoFrames": 1576,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.113
+        },
+        {
+          "name": "x.flv",
+          "bytes": 19819337,
+          "duration": 56.113,
+          "videoFrames": 1576,
+          "audioFrames": 2630,
+          "videoEndSeconds": 56.097,
+          "audioEndSeconds": 56.113
+        }
+      ]
+    },
+    {
+      "cycle": 57,
+      "elapsedSeconds": 3593.89,
+      "familyCPUPercent": 92.6,
+      "residentMiB": 141.8,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.9,
+      "firstReceiverKiBSeconds": 0.103246,
+      "droppedVideo": 3,
+      "outputs": [
+        {
+          "name": "record.mov",
+          "bytes": 25500223,
+          "duration": 55.488021,
+          "videoFrames": 1664,
+          "audioFrames": 2601,
+          "videoEndSeconds": 55.48802,
+          "audioEndSeconds": 55.479104
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 21017988,
+          "duration": 56.141,
+          "videoFrames": 1669,
+          "audioFrames": 2631,
+          "videoEndSeconds": 56.137,
+          "audioEndSeconds": 56.141
+        },
+        {
+          "name": "x.flv",
+          "bytes": 21017988,
+          "duration": 56.141,
+          "videoFrames": 1669,
+          "audioFrames": 2631,
+          "videoEndSeconds": 56.137,
+          "audioEndSeconds": 56.141
+        }
+      ]
+    },
+    {
+      "cycle": 58,
+      "elapsedSeconds": 3602.53,
+      "familyCPUPercent": 92.6,
+      "residentMiB": 148.2,
+      "peakMiB": 181.4,
+      "childPeakMiB": 101.9,
+      "firstReceiverKiBSeconds": 0.103914,
+      "droppedVideo": 0,
+      "outputs": [
+        {
+          "name": "record.mp4",
+          "bytes": 2037006,
+          "duration": 6.588021,
+          "videoFrames": 197,
+          "audioFrames": 309,
+          "videoEndSeconds": 6.588021,
+          "audioEndSeconds": 6.578792
+        },
+        {
+          "name": "youtube.flv",
+          "bytes": 2893169,
+          "duration": 7.244,
+          "videoFrames": 212,
+          "audioFrames": 339,
+          "videoEndSeconds": 7.236,
+          "audioEndSeconds": 7.244
+        },
+        {
+          "name": "x.flv",
+          "bytes": 2893169,
+          "duration": 7.244,
+          "videoFrames": 212,
+          "audioFrames": 339,
+          "videoEndSeconds": 7.236,
+          "audioEndSeconds": 7.244
+        }
+      ]
+    }
+  ]
+}

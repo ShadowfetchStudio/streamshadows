@@ -1,0 +1,48 @@
+{
+  "revision": "06f67fd",
+  "preset": "720p30",
+  "encoder": "libx264",
+  "sourceSeconds": 720,
+  "firstReceiverKiBSeconds": 0.13492703437805176,
+  "droppedVideo": 4,
+  "outputs": [
+    {
+      "file": "record.mp4",
+      "bytes": 342231679,
+      "durationSeconds": 720.454688,
+      "videoFrames": 21613,
+      "audioFrames": 33771,
+      "videoEnd": 720.4546869999999,
+      "audioEnd": 720.4380209999999,
+      "endGapMs": 16.666,
+      "nonIncreasingDTS": 0
+    },
+    {
+      "file": "youtube.flv",
+      "bytes": 271811685,
+      "durationSeconds": 721.098,
+      "videoFrames": 21628,
+      "audioFrames": 33801,
+      "videoEnd": 721.094,
+      "audioEnd": 721.098,
+      "endGapMs": 4.0,
+      "nonIncreasingDTS": 0
+    },
+    {
+      "file": "x.flv",
+      "bytes": 271811685,
+      "durationSeconds": 721.098,
+      "videoFrames": 21628,
+      "audioFrames": 33801,
+      "videoEnd": 721.094,
+      "audioEnd": 721.098,
+      "endGapMs": 4.0,
+      "nonIncreasingDTS": 0
+    }
+  ],
+  "elapsedIncludingDecodeSeconds": 799.29,
+  "familyCPUPercent": 100.8,
+  "lastResidentMiB": 183.0,
+  "peakMiB": 257.7,
+  "childPeakMiB": 110.4
+}
