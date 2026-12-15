@@ -18,13 +18,38 @@ Stream your desktop, a single application window, your camera, or both (with rou
 2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
 3. Open StreamShadows and grant the capture permissions for the sources you plan to use. After enabling screen recording in System Settings, quit and reopen the app.
 
-Use a trusted FFmpeg executable. During a broadcast, local tools able to inspect its process arguments can read the destination stream keys.
+Use a trusted FFmpeg build. StreamShadows connects to the server and supplies your stream key. FFmpeg sees a temporary loopback address and placeholder values for the key, server path and query. Prefer RTMPS to encrypt the connection. Avoid usernames and passwords in custom server addresses because FFmpeg still receives those login fields in its command line.
 
 The downloadable build uses an Apple Development signature and has no Apple notarization ticket. Gatekeeper may block it on first launch. The source build instructions below are also available.
 
-## Studio 2.8
+## Studio 3.0
 
-StreamShadows 2.8 brings an Apple Pro Studio visual language with neutral color-accurate charcoal Dark Mode and crisp Light Mode, an in-app **Output → Appearance** (`System` / `Light` / `Dark`) switcher, Apple System Blue controls, and broadcast-standard green/amber/red audio peak meters — while preserving the 2.7 hardware Wi-Fi pacing, broadcast strip, and Keychain security architecture.
+Click the sliders beside the app name or open **Studio** in the menu bar. The [3.0.0 verification report](docs/RELEASE-3.0.0-AUDIT.md) covers local streaming, recording, recovery and update tests.
+
+| Tool | What you can do |
+| --- | --- |
+| [Preflight](docs/images/studio-preflight.png) | Review capture, audio, server settings and total upload rate. **Test Encoder** runs a short local H.264/AAC encode using synthetic picture and sound. It never publishes or authenticates with a platform. |
+| [Scenes](docs/images/studio-scenes.png) | Save a layout, create a muted title slate, rename a scene or add text, image and HTTPS browser layers. Move and size each layer independently. **Save Layout** keeps edits for the next scene switch. |
+| [Profiles](docs/images/studio-profiles.png) | Save and recall output settings, enabled platforms, mixer levels and a scene selection while idle. Profiles reuse the current server and key for each service. |
+| [Recording](docs/images/studio-recording.png) | Set a low-storage warning, schedule a take or start a 30, 60, 90 or 120 second replay buffer. |
+| Library | Preview, rename, open or reveal recordings and recover interrupted takes in the selected recording folder. |
+| [Performance](docs/images/studio-performance.png) | Check missed frame slots, render time, encoder drops and uplink history. Performance mode limits preview to 12 fps and 640 pixels on the long side. |
+| [Shortcuts](docs/images/studio-shortcuts.png) | Enable system-wide shortcuts for recording, pause, replay, live, microphone and scenes. These work while another app is in front. |
+| Updates | Check for a new release or opt in to updating on quit. Automatic updates check GitHub at launch and verify the archive hash, bundle ID, version and Apple signing team. The previous bundle is kept as a hidden backup. |
+
+[**Vertical output**](docs/images/studio-portrait.png) is available at 720×1280 (30 fps) and 1080×1920 (30 or 60 fps). Select a vertical preset in Output. Choose **Crop screen to fill canvas** for a center crop or leave it off to fit the entire screen. All destinations and recordings share this canvas.
+
+**Browser layers** show a 960×540 visual snapshot up to eight times per second. Use trusted HTTPS widgets that work without login, clicks, audio or camera access. StreamShadows keeps widget addresses in Keychain. Image layers refer to the selected file, so keep it in place.
+
+**Instant replay** uses an additional encoder and up to 200 MiB of encoded media in memory. The preview header shows the buffered duration. Click it or press ⌘⇧S to save the most recent clip as MP4. The beginning aligns to a keyframe. If you just started buffering, you get only the available footage. Unsaved footage is discarded when you stop the buffer or quit.
+
+**Recording protection** watches free space on the recording volume. The time remaining is an estimate based on average file growth. If free space falls to the greater of 150 MiB or five seconds of estimated writes, the app stops recording while the stream continues. Disk errors and sudden disconnects can still interrupt a take. If saving stalls for 15 seconds, a **Force Stop** option appears. Use it only for a stuck encoder, since it can leave an incomplete take. After an interruption, reopen the app or select the original folder in Output. Choose **Library → Recover Copy** to remux usable fragments and check the first video frame. The original stays in place. An empty file or a file without complete video packets may be unrecoverable.
+
+**Scheduled recording** uses the current sources, format and default folder at the scheduled start. Leave the Mac powered on with the app running. Closing the main window leaves an armed schedule in the menu bar. A one-time schedule skips the save dialog and countdown. It will never stop an unrelated manual take.
+
+**Audio** offers a headphone monitor for the processed microphone or outgoing mix. To edit audio later, turn on **Add desktop and microphone tracks** in Output. A change to the audio output device stops monitoring. Check your headphones before turning it back on. The default stereo track is the mix. Two additional stereo tracks preserve the separate sources, including faders and mutes. Microphone, desktop and master mute settings survive a restart. Headphone monitoring starts off. Selecting a scene applies its saved microphone and desktop mutes.
+
+During a multistream broadcast, the [NO OUTPUT indicator](docs/images/studio-no-output.png) appears after the last connection has stopped or failed. Open **Destinations** and retry a service while local recording continues.
 
 The broadcast strip shows send delay and output health while streaming. Open a destination from the studio to check its configuration, including in Focus Preview. Camera-only capture now renders arriving frames between timer ticks. Mixer and scene controls persist individual changes as you work.
 
@@ -56,14 +81,14 @@ For exclusive fullscreen games that macOS exposes only as a display, choose **Fu
   - Supports **standalone recording** or **simultaneous recording while live**, **Pause / Resume**, optional **3-second countdown**, live **file-size readout**, pre-flight **disk-space checks**, fragmented MP4/MOV (`+frag_keyframe+empty_moov+default_base_moof`), and graceful FIFO EOF finalization.
 - **Apple Silicon Ultra-Low Latency Streaming (17 Native Destinations)**:
   - Native in-process **`VideoToolboxEncoder` (`VTCompressionSession`)** with zero-probe single-pipe Matroska remuxing (`-c:v copy`), phase-locked `FrameCompositor` dispatch, `-tcp_nodelay 1`, and selectable **Ultra-Low (1s keyframes)** / **Balanced (2s keyframes)** latency modes in **Output**.
-  - **Hardware send queue.** Every encoded packet carries its capture time. If the connection falls behind, StreamShadows skips anything older than the latency budget (500 ms in Ultra-Low, 1.2 s in Balanced), resumes on a fresh keyframe and lowers the video bitrate. When the connection recovers, the bitrate climbs back to your preset. Single-destination hardware streams account for queued TCP bytes. In multistream, each FFmpeg output has its own queue so a slow receiver can shed packets independently. Send delay measures the local handoff. Platform ingest and player buffering add further delay. The software x264 publisher sends timestamped audio and video together, so pauses and low-frame-rate sources retain their timing without padding video with duplicate frames. Late receivers can resume at the next elapsed-time keyframe.
-  - Native destination cards for **YouTube**, **Twitch**, **X (Twitter)**, **Kick**, **Facebook Live**, **Instagram Live**, **TikTok LIVE**, **LinkedIn Live**, **Rumble**, **Steam Broadcasting**, **Vimeo**, **Restream**, **SOOP**, **CHZZK**, **Bilibili Live**, **Picarto**, and **Custom RTMP(S)** — organized under a categorized **+ Add** menu with verified RTMPS/RTMP defaults, inline URL validation, direct dashboard links, automatic per-service encoder limit caps (`PublishingProfile`), and simultaneous multi-streaming (`tee` muxer with target escaping).
+  - **Hardware send queue.** Every encoded packet carries its capture time. If the connection falls behind, StreamShadows skips anything older than the latency budget (500 ms in Ultra-Low, 1.2 s in Balanced), resumes on a fresh keyframe and lowers the video bitrate. When the connection recovers, the bitrate climbs back to your preset. Single-destination hardware streams account for queued TCP bytes. In multistream, one encoder feeds separate copy-only FFmpeg workers. A slow receiver can shed packets independently. Send delay measures the local handoff. Platform ingest and player buffering add further delay. The software x264 publisher sends timestamped audio and video together, so pauses and low-frame-rate sources retain their timing without padding video with duplicate frames. Late receivers can resume at the next elapsed-time keyframe.
+  - Native destination cards for **YouTube**, **Twitch**, **X (Twitter)**, **Kick**, **Facebook Live**, **Instagram Live**, **TikTok LIVE**, **LinkedIn Live**, **Rumble**, **Steam Broadcasting**, **Vimeo**, **Restream**, **SOOP**, **CHZZK**, **Bilibili Live**, **Picarto**, and **Custom RTMP(S)** — organized under a categorized **+ Add** menu with verified RTMPS/RTMP defaults, inline URL validation, direct dashboard links, automatic per-service encoder limit caps (`PublishingProfile`), and simultaneous multi-streaming (one shared encode with independent output workers).
   - **Auto-reconnect with exponential backoff** (up to 5 attempts) on transient network drops, live **Stream Health**, **32-sample Bitrate Sparkline**, **Send delay** and **Uplink limited** readouts, plus **macOS Keychain** stream key storage with log redaction and automatic key masking during streams and recordings.
 - **Native macOS Studio Ergonomics**:
   - **Focus Preview (`⌘⇧F`)**: Collapse the inspector sidebar with one click or shortcut for a distraction-free monitor during gameplay.
-  - **Scene Presets (`⌘1`–`⌘3`)**: Switch between **Gameplay**, **Game + Cam**, and **Just Chatting** layouts instantly and save custom layouts back into any scene.
-  - **Menu Bar Extra** with live `SENDING` / `REC` / `PAUSED` status and quick Show, Record, Pause, Go Live, and Mute Mic controls.
-  - **Quit confirmation & graceful flush**: warns before quitting during an active stream/recording and synchronously finalizes the recording file before exit.
+  - **Scene Presets** (`⌘1`–`⌘9`) let you switch between your saved layouts, including **Gameplay**, **Game + Cam**, **Just Chatting**, **Starting Soon** and **Be Right Back**.
+  - **Menu bar controls** show the broadcast, recording, replay or scheduled state. From the menu bar, you can pause a take, save a replay or cancel a schedule.
+  - **Quit confirmation & graceful flush**: warns before quitting during an active stream/recording and waits for asynchronous finalization before exit. Force Stop can leave a partial take.
   - Automatic macOS display sleep prevention (`IOPMAssertion`) while live or recording.
 
 ## Record a high-quality video on Mac
@@ -83,7 +108,7 @@ With the Apple hardware encoder, high quality targets 12 Mbps at 720p30, 20 Mbps
 3. Press **Go Live**. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
 4. For an interactive YouTube stream, select low or ultra-low latency in YouTube Live Control Room before going live. The app controls capture and encoder buffering. The platform controls viewer playback delay.
 
-When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 kbps AAC. A simultaneous recording keeps the selected resolution and frame rate. With **Auto-reconnect** enabled before going live, the encoder retries a dropped multistream destination up to three times while the other feeds and local recording continue. If those retries fail, the header marks the disconnected destination. If the whole encoder exits unexpectedly, the app can restart it up to five times with increasing delays.
+When X is enabled, the shared live feed uses up to 1080p30 (or 720p60) and 128 kbps AAC. A simultaneous recording keeps the selected resolution and frame rate. With **Auto-reconnect** enabled before going live, the encoder retries a dropped multistream destination up to three times while the other feeds and local recording continue. If retries fail, open [Destinations](docs/images/studio-disconnected.png) and click **Retry Destination**. You can also stop a single route or cancel its retry. The shared encoder stays running until you stop the broadcast. If the whole encoder exits unexpectedly, the app can restart it up to five times with increasing delays.
 
 ### If viewers see a growing delay
 
@@ -97,7 +122,7 @@ Check for **Uplink limited**, **Queue spike**, or **Sending fast**. The encoder 
 
 For a game stream, 720p30 with the Apple hardware encoder is a tested starting point. The **Sending** indicator confirms encoder activity. Check the platform preview for the picture your audience receives. The local latency test measured the time from a generated frame to a decoded frame on the same Mac. Internet delivery and viewer buffering add further delay.
 
-Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. The integration suite needs FFmpeg and ffprobe and uses loopback receivers and synthetic footage. `./scripts/measure-uplink-latency.sh` measures latency through a modeled congested uplink, and the [2.3.0 release audit](docs/RELEASE-2.3.0-AUDIT.md) explains how.
+Run the local media checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. Maintainers can build and verify the signed ZIP with `./scripts/verify-release-local.sh --extended`. The integration suite needs FFmpeg and ffprobe and uses loopback receivers and synthetic footage. `./scripts/measure-uplink-latency.sh` measures latency through a modeled congested uplink, and the [2.3.0 release audit](docs/RELEASE-2.3.0-AUDIT.md) explains how.
 
 ## Keyboard Shortcuts
 
@@ -111,7 +136,10 @@ Run the local release checks with `STREAMSHADOWS_STRESS=1 swift test -c release`
 | `⌘⇧D` | Cycle connected displays |
 | `⌘⇧U` | Refresh displays and windows |
 | `⌘⇧F` | Toggle Focus Preview (hide / show inspector sidebar) |
-| `⌘1`–`⌘3` | Switch between saved Scene Presets |
+| `⌘1`–`⌘9` | Switch between saved scene presets |
+| `⌘⇧S` | Save instant replay |
+
+Global shortcuts use ⌘⌥⇧ with R, P, S, M, L or 1–9. Enable them under Studio → Shortcuts. The live shortcut takes effect immediately.
 
 ## Requirements
 
@@ -139,7 +167,13 @@ Reveal the built app in Finder, quit any running copy, and drag the new app into
 open -R dist/StreamShadows.app
 ```
 
-Run unit tests:
+To test both H.264 encoders and AAC without opening the studio, use the command below. It uses automatically detected FFmpeg and a synthetic 720p30 picture. No camera, microphone or destination is needed.
+
+```bash
+dist/StreamShadows.app/Contents/MacOS/StreamShadows --check-encoder
+```
+
+Run the test suite with Swift Package Manager.
 
 ```bash
 swift test
@@ -161,4 +195,4 @@ macOS requests permission for each capture source you use.
 
 ## Developer and release guide
 
-For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). The [2.6.1 audit](docs/RELEASE-2.6.1-AUDIT.md) covers the recorder timing correction. The [2.6.0 audit](docs/RELEASE-2.6.0-AUDIT.md) records the studio redesign, live latency measurements and 59-session endurance run. The [QA report](docs/QA.md) indexes earlier measurements and coverage limits.
+For build options, architecture, regression tests, signing and packaging, see the [developer guide](docs/DEVELOPMENT.md). Changes by release are in the [changelog](CHANGELOG.md). See the [3.0.0 release audit](docs/RELEASE-3.0.0-AUDIT.md) for test results and limitations. The [QA report](docs/QA.md) indexes earlier measurements.

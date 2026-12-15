@@ -1,4 +1,8 @@
-# StreamShadows 1.5.0 media QA
+# StreamShadows media QA
+
+The [3.0.0 release audit](RELEASE-3.0.0-AUDIT.md) covers the signed build, multi-destination delivery, audio and video timing, interrupted-file recovery and upgrade checks. See [Development](DEVELOPMENT.md#studio-3-checks) to reproduce the local checks.
+
+## Historical results for 1.5.0
 
 The [2.7.1 release audit](RELEASE-2.7.1-AUDIT.md) compares twelve simulated upload slowdowns with 2.7.0 and covers the connection report, signed package and local installation.
 

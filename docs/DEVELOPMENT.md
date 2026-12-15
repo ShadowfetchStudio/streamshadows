@@ -12,7 +12,7 @@ ffprobe -version
 open dist/StreamShadows.app
 ```
 
-An explicit FFmpeg path must point to an executable file. Clear the path to resume automatic discovery in app resources, common installation directories and the process PATH. Finder-launched apps can have a different PATH from a shell. **Output → FFmpeg Engine** displays the executable StreamShadows will use. For RTMPS the publisher honors an inherited `SSL_CERT_FILE` or `SSL_CERT_DIR` and otherwise uses the system CA bundle when readable.
+An explicit FFmpeg path must point to an executable file. Clear the path to resume automatic discovery in app resources, common installation directories and the process PATH. Finder-launched apps can have a different PATH from a shell. **Output → FFmpeg Engine** displays the executable StreamShadows will use. Network.framework handles RTMPS with the system’s default server trust and hostname verification.
 
 ## Source map
 
@@ -24,9 +24,13 @@ An explicit FFmpeg path must point to an executable file. Clear the path to resu
 | Screen, camera, microphone and composition | `Services/CaptureManager.swift`, `Services/FrameCompositor.swift`, `Services/AudioMixer.swift` |
 | Capture timing and FFmpeg inputs | `Services/TimestampedCapture.swift`, `Services/RawCaptureInputs.swift` |
 | Streaming, hardware encoding, recording, credential storage | `Services/RTMPStreamer.swift`, `Services/VideoToolboxEncoder.swift`, `Services/LocalRecorder.swift`, `Services/KeychainStore.swift` |
+| Scene layers, profiles and shortcuts | `Services/StudioLayers.swift`, `ViewModels/SceneManagement.swift`, `ViewModels/StudioProfiles.swift`, `Services/GlobalShortcuts.swift` |
+| Recording, publishing and destination state | `ViewModels/RecordingSession.swift`, `ViewModels/PublishingSession.swift`, `ViewModels/DestinationChanges.swift` |
+| Shared encoded output, replay and retries | `Services/FLVStream.swift`, `Services/DestinationHub.swift`, `Services/PublishingEndpoint.swift`, `Services/ReplayBuffer.swift` |
+| Recording recovery and update verification | `Services/RecordingLibrary.swift`, `Services/ReleaseUpdater.swift` |
 | Live latency control (age-bounded send queue, uplink congestion control, audio clock) | `Services/LiveSendQueue.swift` |
 
-Source paths are relative to `Sources/StreamShadows/`. Preferences persist under `com.shadowfetch.streamshadows`. Stream keys are stored in the user's macOS Keychain and redacted from encoder diagnostics. During a broadcast FFmpeg receives the destination URL and stream key as process arguments. Local tools with permission to inspect the running encoder can read those arguments. Select a trusted executable and omit process listings from shared diagnostics. A release build should retain the bundle identifier and signing identity so an update can continue using the existing configuration.
+Source paths are relative to `Sources/StreamShadows/`. Preferences persist under `com.shadowfetch.streamshadows`. Stream keys are stored in the user's macOS Keychain and redacted from encoder diagnostics. Each worker connects to a loopback listener restricted to the launched FFmpeg process. `PublishingConnection` checks the parent and child socket ports against the child PID before opening the remote connection. `RTMPCommandFilter` replaces equal-length AMF fields in outbound RTMP commands. Stream keys, server paths and queries stay out of process arguments. Avoid server URLs with embedded login credentials because FFmpeg still handles those login fields. Select a trusted executable and omit process listings from shared diagnostics. A release build should retain the bundle identifier and signing identity so an update can continue using the existing configuration.
 
 ## Verification
 
@@ -45,6 +49,22 @@ Measure stream latency through a modeled congested uplink (local relay and recei
 Each run prints median, p95, max and the last 10-second window, and writes a JSON report to `.build/uplink-latency/`. On a healthy build the last window stays close to the first. A delay that grows across windows means a buffer is not being bounded. The [2.3.0 audit](RELEASE-2.3.0-AUDIT.md) describes the method and its limits.
 
 The extended suite uses synthetic frames and audio, local RTMP receivers, ffprobe and the hardware and software H.264 encoders. Run it serially on an idle Apple silicon Mac. The Actions workflow runs deterministic tests and selected software encoder tests on a hosted macOS runner, then verifies an ad-hoc-signed archive. Capture permissions, physical USB devices, external ingest and Gatekeeper assessment require separate checks. Opt into the repeatable software-encoder soak by setting `STREAMSHADOWS_ENDURANCE_SECONDS` and filtering on `testEnduranceMixedMedia`. Use a test destination for a platform preview. The app’s Sending state confirms encoder activity.
+
+### Studio 3 checks
+
+For a full signed build on the release Mac, run `./scripts/verify-release-local.sh --extended`. It verifies the signed app, ZIP, checksum and build inputs. It launches the extracted executable with `--check-encoder`, then runs the full test suite with preset, motion, short endurance and constrained-uplink tests enabled. It does not upload files or trigger GitHub Actions. Reports go under `.build/release-checks`. Set `STREAMSHADOWS_TEST_DIRECTORY` to choose the volume for synthetic media.
+
+The `--check-encoder` command runs before SwiftUI starts and uses an automatically detected FFmpeg executable. It runs the same local H.264/AAC test as Studio → Preflight, once each for VideoToolbox and software x264 at 720p30. The command exits unsuccessfully if either fails. It skips app preferences, Keychain, capture devices and network destinations.
+
+With a signed 2.8.0 bundle under `dist/rollback-before-3.0.0/StreamShadows.app` or at `STREAMSHADOWS_TEST_OLD_APP`, the local script also rehearses the signed upgrade. To verify the live GitHub download after publishing, run `STREAMSHADOWS_VERIFY_GITHUB_VERSION=3.0.0 swift test -c release --filter testPublicUpdateMatchesApprovedVersion`. This opt-in test downloads the public archive, checks its signature and removes the staged copy. It never replaces an installed app.
+
+`swift test -c release --filter StudioSnapshotTests` renders 15 reference views of the studio into offscreen windows, normalizes backing scale and compares the full window and 16 regions with the committed PNGs. After intentional changes run `UPDATE_STUDIO_IMAGES=1 swift test -c release --filter testGenerateStudioScreenshots`, inspect the changed images and rerun with the variable unset. Keep fixture values synthetic.
+
+The primary process produces local FLV for multistream. The app fans out complete H.264 and AAC tags. A new copy-only worker receives the FLV header, codec configuration and the next keyframe. Its queue and timeout are independent of all other workers. The single-destination path samples the remote socket by port pair so unrelated traffic and the local FFmpeg socket do not affect bitrate control. A separate, opt-in replay encoder uses the same parser and holds keyframe groups in memory.
+
+The media tests read packet timestamps with ffprobe. Each `TIMELINE` line gives the latest presentation time plus duration for H.264 and AAC. Non-increasing decode timestamps on either track fail the check. For a continuous source, compare the audio and video end times to check drift. The live video frame count divided by nominal frame rate measures frame coverage, which can fall during load or source interruptions.
+
+For a signed upgrade rehearsal, point `STREAMSHADOWS_TEST_OLD_APP` at a 2.8.0 bundle and `STREAMSHADOWS_TEST_NEW_ZIP` at the 3.0.0 archive, then run `swift test -c release --filter testUpgradeFixture`. The test copies the old app to a temporary folder before replacement, then verifies both the installed copy and its rollback bundle.
 
 ## Hardware pacing and diagnostics
 
@@ -88,8 +108,8 @@ Quit after finalizing any active recording or stream. Keep a copy of the signed 
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v2.6.1
-(cd dist && shasum -a 256 -c StreamShadows-2.6.1-mac-arm64.zip.sha256)
+./scripts/package-release.sh v3.0.0
+(cd dist && shasum -a 256 -c StreamShadows-3.0.0-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 
@@ -102,6 +122,6 @@ Apple Development signing and Developer ID distribution serve different workflow
 ## Maintenance references
 
 - On December 2, 2026, upstream listed FFmpeg 9.1 Gauss as its newest stable series and 9.0.3 as the latest 9.0 maintenance release. The release audit used the machine's existing FFmpeg 9.0.2. Review fixes and rerun the media checks when upgrading the external binary. [FFmpeg downloads](https://ffmpeg.org/download.html) · [Security advisories](https://ffmpeg.org/security.html)
-- The FFmpeg FIFO muxer defines retry limits, recovery delays and handling of failed outputs. [FIFO options](https://ffmpeg.org/ffmpeg-formats.html#fifo)
+- The publisher follows the [FFmpeg RTMP client](https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/rtmpproto.c) and its [chunk writer](https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/rtmppkt.c). The loopback checks verify the application name and publish key in addition to decoding the media.
 - Check API availability before raising deployment requirements. [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit) · [Swift releases](https://www.swift.org/install/)
 - Verify toolchain changes against the hosted macOS image and the Swift package manifest. [macOS runner inventory](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)

@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.0
+
+Build 28 for Apple silicon and macOS 14 or later.
+
+- Create title slates, edit scene layouts, add text, images or HTTPS browser layers, switch output profiles and choose a vertical canvas.
+- Save the last 30–120 seconds as MP4, schedule recordings and recover interrupted files from the recording library. Finalization runs asynchronously. Low storage stops only the recorder.
+- Monitor the outgoing mix through headphones and add isolated stereo desktop and microphone tracks to MP4, MOV and MKV. Microphone, desktop and master mute settings now survive a restart.
+- Share one video encode across independently restartable destinations. StreamShadows supplies stream keys directly to ingest servers and keeps them out of FFmpeg’s command line.
+- Check readiness locally, inspect render and encoder timing, reduce preview load and control the studio with optional global shortcuts.
+- Opt in to signed updates at quit. Run screenshot comparisons, recovery and synthetic media checks locally or in the macOS workflow. The signed app also supports `--check-encoder` for a local test without opening the studio.
+
+[Release verification](docs/RELEASE-3.0.0-AUDIT.md)
+
 ## 2.8.0
 
 Build 27 for Apple silicon, macOS 14 or later.
