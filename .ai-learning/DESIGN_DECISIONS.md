@@ -7,3 +7,5 @@
 - **Per-destination copy workers** in multistream so one slow ingest cannot stall the others.
 - **Opt-in, signature-pinned updates** that install only at quit and keep a rollback copy.
 - **No third-party Swift dependencies.**
+
+- **Every non-default server address lives in Keychain (2026-12-15, owner approved).** Services such as YouTube keep one persistent key that users sometimes paste into the server field. Preferences hold only a marker. Trade-off accepted: downgrading to 3.1.0 or earlier loses the moved address.

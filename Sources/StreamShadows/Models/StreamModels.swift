@@ -67,18 +67,16 @@ public struct StreamDestinationConfig: Identifiable, Equatable, Sendable {
     // Protect partial edits too, even while the address is not yet a valid URL.
     var hasPrivateServerComponents: Bool { ingestURL.contains { "@?#".contains($0) } }
 
+    /// Any address other than the platform default can carry a persistent stream key in its
+    /// path (for example `rtmp://host/app/<key>`), so every custom address stays in Keychain.
     var needsProtectedServerStorage: Bool {
         let address = trimmedIngestURL
-        guard !address.isEmpty, address != platform.defaultIngestURL else { return false }
-        if hasPrivateServerComponents { return true }
-        // While typing user:password, the delimiter that identifies user info has
-        // not arrived yet. Keep unfinished authorities out of the preferences file.
-        guard let scheme = address.range(of: "://") else { return true }
-        return !address[scheme.upperBound...].contains("/")
+        return !address.isEmpty && address != platform.defaultIngestURL
     }
 
     public var urlSecretsToRedact: [String] {
-        guard hasPrivateServerComponents, let url = URLComponents(string: trimmedIngestURL) else { return [] }
+        let custom = needsProtectedServerStorage ? [trimmedIngestURL] : []
+        guard hasPrivateServerComponents, let url = URLComponents(string: trimmedIngestURL) else { return custom }
         var secrets = [trimmedIngestURL]
         secrets += [url.percentEncodedPassword, url.user, url.percentEncodedUser, url.percentEncodedQuery, url.fragment].compactMap { $0 }
         secrets += (url.queryItems ?? []).compactMap(\.value)

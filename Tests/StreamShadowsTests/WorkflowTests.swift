@@ -216,6 +216,39 @@ final class WorkflowTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "dest_url_custom"))
     }
 
+    /// Services such as YouTube reuse one persistent key, and some paste it into the server
+    /// address. Any custom address can carry it, so none may stay in the preferences file.
+    @MainActor
+    func testServerAddressWithEmbeddedKeyLeavesPreferences() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = "rtmp://a.rtmp.example.com/live2/abcd-efgh-ijkl-mnop"
+        defaults.set(server, forKey: "dest_url_youtube")
+        let keys = TestKeys()
+        let servers = TestKeys()
+        _ = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+        XCTAssertEqual(servers.loadStreamKey(for: .youtube), server)
+        XCTAssertFalse(defaults.string(forKey: "dest_url_youtube")?.contains("abcd") == true)
+
+        let reopened = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+        var dest = try XCTUnwrap(reopened.destinations.first { $0.platform == .youtube })
+        XCTAssertEqual(dest.ingestURL, server)
+        reopened.appendLog("Connecting to \(server)/extra")
+        XCTAssertFalse(reopened.logs.joined().contains("abcd-efgh"))
+
+        dest.ingestURL = "rtmp://b.example.net/app/qrst-uvwx"
+        reopened.updateDestination(dest)
+        reopened.flushPendingDestinationSaves()
+        XCTAssertEqual(servers.loadStreamKey(for: .youtube), dest.ingestURL)
+        XCTAssertFalse(defaults.string(forKey: "dest_url_youtube")?.contains("qrst") == true)
+
+        reopened.resetIngestURL(for: .youtube)
+        reopened.flushPendingDestinationSaves()
+        XCTAssertEqual(defaults.string(forKey: "dest_url_youtube"), StreamingPlatform.youtube.defaultIngestURL)
+        XCTAssertEqual(servers.loadStreamKey(for: .youtube), "")
+    }
+
     @MainActor
     func testFailedDestinationRemovalKeepsDisabledCardForRetry() throws {
         let suite = "StreamShadowsTests-\(UUID())"
