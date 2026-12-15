@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 import CoreVideo
 import ScreenCaptureKit
 import XCTest
@@ -358,6 +359,56 @@ final class CapturePipelineTests: XCTestCase {
                 return frames[slot - 1].withUnsafeBytes { $0.loadUnaligned(as: Int16.self) }
             }
         }
+    }
+
+    private final class TestMonitor: AudioMonitorOutput {
+        let output = OSAllocatedUnfairLock(initialState: (enabled: false, samples: [Float](), gain: Float(0), limit: true))
+        func setEnabled(_ enabled: Bool, onFailure: (@Sendable () -> Void)?) { output.withLock { $0.enabled = enabled } }
+        func play(interleavedStereo samples: [Float], gain: Float, limit: Bool) {
+            output.withLock { $0.samples = samples; $0.gain = gain; $0.limit = limit }
+        }
+        func stop() { output.withLock { $0.enabled = false } }
+    }
+
+    func testOutgoingMonitorMatchesBroadcastAndEditingTracksRespectMutes() throws {
+        let monitor = TestMonitor()
+        let clock = OSAllocatedUnfairLock(initialState: UInt64(1_000_000_000))
+        let mixer = AudioMixer(uptimeNanoseconds: { clock.withLock { $0 } }, monitor: monitor)
+        let result = OSAllocatedUnfairLock(initialState: [Data]())
+        mixer.onRecordingFrame = { pcm, _, stems in result.withLock { $0 = [pcm] + stems } }
+        var settings = AudioMixerSettings()
+        settings.isStreaming = true
+        settings.mixMonitoringEnabled = true
+        settings.separateAudio = true
+        settings.systemAudioVolume = 0.7
+        settings.micAudioVolume = 0.45
+        settings.masterVolume = 0.8
+
+        func sample() throws -> [Bool] {
+            mixer.updateSettings(settings)
+            mixer.appendSystemAudio(try tonePacket(amplitude: 0.3))
+            mixer.appendMicAudio(try tonePacket(amplitude: 0.5))
+            mixer.mixOnce()
+            clock.withLock { $0 += 20_000_000 }
+            let tracks = result.withLock { $0 }
+            let pcm = try XCTUnwrap(tracks.first)
+            let output = monitor.output.withLock { $0 }
+            XCTAssertTrue(output.enabled)
+            XCTAssertFalse(output.limit, "The master soft clip must only be applied once.")
+            XCTAssertEqual(output.gain, 1)
+            XCTAssertEqual(output.samples, pcm.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32768 } })
+            return tracks.map { $0.contains(where: { $0 != 0 }) }
+        }
+        XCTAssertEqual(try sample(), [true, true, true])
+        settings.micAudioMuted = true
+        XCTAssertEqual(try sample(), [true, true, false])
+        settings.micAudioMuted = false
+        settings.systemAudioMuted = true
+        XCTAssertEqual(try sample(), [true, false, true])
+        settings.masterMuted = true
+        XCTAssertEqual(try sample(), [false, false, false])
+        mixer.stop()
+        XCTAssertFalse(monitor.output.withLock { $0.enabled })
     }
 
     func testMixerReportsIndividualCaptureSlotsAfterDelayedDelivery() {

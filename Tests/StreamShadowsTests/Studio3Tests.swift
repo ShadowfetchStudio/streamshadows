@@ -86,7 +86,7 @@ final class Studio3Tests: XCTestCase {
         // display profiles. Verify the dominant channel and an actual DOM change.
         XCTAssertGreaterThan(red.redComponent - max(red.greenComponent, red.blueComponent), 0.7)
         let view = try XCTUnwrap(widget)
-        view.evaluateJavaScript("document.body.style.background = '#00ff00'") { _, error in XCTAssertNil(error) }
+        _ = try await view.evaluateJavaScript("document.body.style.background = '#00ff00'")
         while !sampled.contains(where: { $0.greenComponent > 0.8 }) && Date() < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }

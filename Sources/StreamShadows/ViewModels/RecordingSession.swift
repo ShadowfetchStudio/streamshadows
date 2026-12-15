@@ -144,16 +144,14 @@ extension StreamViewModel {
             take.recordingSegmentStartDate = nil
             recorder.setPaused(true)
             recordingState = .paused(accumulated: take.recordingAccumulatedSeconds, fileURL: fileURL)
-            updateCompositorConfig()
-            pushAudioMixerSettings()
+            refreshOutputState()
             appendLog("Recording paused.")
         case .paused(_, let fileURL):
             let resumedAt = Date()
             take.recordingSegmentStartDate = resumedAt
             recorder.setPaused(false)
             recordingState = .recording(startedAt: resumedAt, fileURL: fileURL)
-            updateCompositorConfig()
-            pushAudioMixerSettings()
+            refreshOutputState()
             appendLog("Recording resumed.")
         default:
             break

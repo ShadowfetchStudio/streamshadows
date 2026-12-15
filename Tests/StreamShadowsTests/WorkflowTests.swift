@@ -642,6 +642,71 @@ final class WorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testScheduledVerticalRecordingAndReplayTogetherOnMutedSlates() async throws {
+        let suite = "StreamShadowsScheduled-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = TestStorage.root.appendingPathComponent(suite, isDirectory: true)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys())
+        guard let binary = model.detectedFFmpegPath else { throw XCTSkip("FFmpeg required") }
+        model.sourceMode = .slate
+        XCTAssertTrue(model.micAudioMuted && model.systemAudioMuted)
+        model.applyScene(at: 3)
+        XCTAssertNil(model.captureSetupIssue)
+        model.qualityPreset = .vertical720
+        model.encoderPreference = .softwareX264
+        model.recordingFormat = .mov
+        model.separateAudio = true
+        model.askRecordingLocationOnRecord = true
+        model.recordingCountdownEnabled = true
+        model.recordingDirectoryPath = folder.path
+        model.startMediaPipeline()
+        do {
+            model.toggleReplay()
+            XCTAssertTrue(model.replayActive)
+            let now = Date()
+            model.armSchedule(start: now.addingTimeInterval(0.5), end: now.addingTimeInterval(5.2))
+            let deadline = now.addingTimeInterval(14)
+            while !model.recordingState.isRecording && model.schedule != nil && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertTrue(model.recordingState.isRecording, model.statusBanner ?? "Schedule failed")
+            XCTAssertEqual(model.schedule?.running, true)
+            try await Task.sleep(for: .milliseconds(1400))
+            model.togglePauseRecording()
+            XCTAssertTrue(model.recordingState.isPaused)
+            model.applyScene(at: 4)
+            XCTAssertTrue(model.micAudioMuted && model.systemAudioMuted)
+            try await Task.sleep(for: .milliseconds(300))
+            model.togglePauseRecording()
+            model.saveReplay()
+            await model.replaySaveTask?.value
+            XCTAssertTrue(model.replayActive)
+            while (model.recordingState.isActive || model.schedule != nil) && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertNil(model.schedule)
+            XCTAssertEqual(model.recordingState, .idle)
+            let items = try await model.libraryItems()
+            XCTAssertEqual(items.count, 2, model.statusBanner ?? "Expected recording and replay")
+            XCTAssertFalse(items.contains(where: \.partial))
+            XCTAssertEqual(Set(items.map { $0.url.pathExtension }), ["mov", "mp4"])
+            for item in items {
+                let args = ["-v", "error", "-abort_on", "empty_output+empty_output_stream",
+                            "-i", item.url.path, "-map", "0:v:0", "-map", "0:a:0"]
+                    + (item.url.pathExtension == "mov" ? ["-map", "0:a:1", "-map", "0:a:2"] : [])
+                    + ["-t", "1", "-f", "null", "-"]
+                try await Task.detached { try MediaCommand.run(binary, args) }.value
+            }
+        } catch {
+            await model.shutdown()
+            throw error
+        }
+        await model.shutdown()
+        XCTAssertTrue(model.shuttingDown)
+    }
+
+    @MainActor
     func testProfileAppliesOnlyWhileIdleAndDoesNotDuplicateKeychainMaterial() throws {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

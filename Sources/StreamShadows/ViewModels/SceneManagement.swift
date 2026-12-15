@@ -63,10 +63,12 @@ extension StreamViewModel {
     // MARK: - Scene Presets
 
     public func applyScene(_ scene: ScenePreset) {
+        // Stop screen/camera composition before a new slate loads its images or widgets.
+        if scene.sourceMode == .slate { sourceMode = .slate }
         activeSceneID = scene.id
         layers = scene.layers ?? []
         fillScreen = scene.fillScreen ?? false
-        sourceMode = scene.sourceMode
+        if scene.sourceMode != .slate { sourceMode = scene.sourceMode }
         if scene.sourceMode.usesScreen && screenTargetMode != scene.screenTargetMode {
             screenTargetMode = scene.screenTargetMode
         }

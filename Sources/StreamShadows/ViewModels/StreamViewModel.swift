@@ -32,7 +32,12 @@ public final class StreamViewModel: ObservableObject {
     // MARK: - Source & Layout
     @Published public var sourceMode: StreamSourceMode = .screenOnly {
         didSet {
+            if sourceMode == .slate && oldValue != .slate {
+                micAudioMuted = true
+                systemAudioMuted = true
+            }
             storePreference(sourceMode.rawValue, forKey: "sourceMode")
+            updateSleepAssertion()
             updateCompositorConfig()
             pushAudioMixerSettings()
             Task { await reconfigureCaptureSources() }
@@ -411,12 +416,16 @@ public final class StreamViewModel: ObservableObject {
             statusBanner = "FFmpeg not found. Install via `brew install ffmpeg` or set its path in the Output tab to enable streaming and recording."
         }
 
+        startMediaPipeline()
+        await reconfigureCaptureSources()
+    }
+
+    /// Can also run on a title slate with no device discovery or capture session.
+    func startMediaPipeline() {
         updateCompositorConfig()
         pushAudioMixerSettings()
-
         compositor.start()
         audioMixer.start()
-        await reconfigureCaptureSources()
     }
 
     public var activeSourceSummary: String {
@@ -1007,7 +1016,7 @@ public final class StreamViewModel: ObservableObject {
 
     func updateSleepAssertion() {
         if isEncodingActive || schedule != nil || recovering {
-            sleepPreventer.beginPreventingSleep()
+            sleepPreventer.beginPreventingSleep(keepDisplayAwake: isPipelineProducingFrames && sourceMode.usesScreen)
         } else {
             sleepPreventer.endPreventingSleep()
         }
@@ -1084,6 +1093,14 @@ public final class StreamViewModel: ObservableObject {
         audioMixer.onRecordingFrame = { [weak recorder] data, time, stems in
             recorder?.writeAudioFrame(data, captureTimeNs: time, stems: stems)
         }
+        audioMixer.onMonitorUnavailable = { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.shuttingDown, self.mixMonitoringEnabled || self.micMonitoringEnabled else { return }
+                self.mixMonitoringEnabled = false
+                self.micMonitoringEnabled = false
+                self.statusBanner = "Audio monitoring stopped. Check your headphone output and enable Monitor again."
+            }
+        }
         let meters = PendingDisplayUpdate<AudioLevels>()
         audioMixer.onLevelsUpdated = { [weak self] levels in
             guard meters.offer(levels) else { return }
@@ -1126,8 +1143,8 @@ public final class StreamViewModel: ObservableObject {
         s.micNoiseGateThreshold = micNoiseGateThreshold
         s.micDelayMs = micDelayMs
         s.audioDuckingAmount = audioDuckingAmount
-        s.micMonitoringEnabled = micMonitoringEnabled
-        s.mixMonitoringEnabled = mixMonitoringEnabled
+        s.micMonitoringEnabled = micMonitoringEnabled && !shuttingDown
+        s.mixMonitoringEnabled = mixMonitoringEnabled && !shuttingDown
         s.separateAudio = separateAudio && recordingState.isRecording
         s.masterMuted = masterMuted
         s.masterVolume = masterVolume

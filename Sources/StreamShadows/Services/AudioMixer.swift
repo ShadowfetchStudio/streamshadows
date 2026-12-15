@@ -174,7 +174,8 @@ public final class AudioMixer: @unchecked Sendable {
     private var lastMicDelayMs: Int = 0
     private var micGateGain: Float = 1.0
     private var duckingGain: Float = 1.0  // Owned by mixQueue.
-    private let micMonitor = MicMonitorEngine()
+    private let monitor: any AudioMonitorOutput
+    var onMonitorUnavailable: (@Sendable () -> Void)?
     private var sysChunkScratch = [Float](repeating: 0, count: chunkFrames * channels)  // Owned by mixQueue.
     private var micChunkScratch = [Float](repeating: 0, count: chunkFrames * channels)  // Owned by mixQueue.
 
@@ -204,8 +205,9 @@ public final class AudioMixer: @unchecked Sendable {
         self.init(uptimeNanoseconds: { DispatchTime.now().uptimeNanoseconds })
     }
 
-    init(uptimeNanoseconds: @escaping @Sendable () -> UInt64) {
+    init(uptimeNanoseconds: @escaping @Sendable () -> UInt64, monitor: any AudioMonitorOutput = MicMonitorEngine()) {
         self.uptimeNanoseconds = uptimeNanoseconds
+        self.monitor = monitor
     }
 
     // Drive the same serial mixer tick with a supplied clock when no timer is running.
@@ -233,7 +235,7 @@ public final class AudioMixer: @unchecked Sendable {
         }
         lock.unlock()
         let shouldMonitor = newSettings.micMonitoringEnabled && newSettings.micAudioEnabled && !newSettings.micAudioMuted
-        micMonitor.setEnabled(shouldMonitor || newSettings.mixMonitoringEnabled)
+        monitor.setEnabled(shouldMonitor || newSettings.mixMonitoringEnabled, onFailure: onMonitorUnavailable)
     }
 
     public func start() {
@@ -252,7 +254,7 @@ public final class AudioMixer: @unchecked Sendable {
     }
 
     public func stop() {
-        micMonitor.stop()
+        monitor.stop()
         mixQueue.async { [weak self] in
             self?.stopTimerLocked()
             self?.clearBuffers()
@@ -443,7 +445,7 @@ public final class AudioMixer: @unchecked Sendable {
             if micGain > 0 {
                 processedMic = applyMicProcessing(micChunkScratch, gateThreshold: cfg.micNoiseGateThreshold)
                 if cfg.micMonitoringEnabled && !cfg.mixMonitoringEnabled {
-                    micMonitor.play(interleavedStereo: processedMic, gain: micGain)
+                    monitor.play(interleavedStereo: processedMic, gain: micGain, limit: true)
                 }
             } else {
                 micGateGain = 1.0
@@ -472,7 +474,7 @@ public final class AudioMixer: @unchecked Sendable {
 
             if cfg.mixMonitoringEnabled {
                 let samples = pcmData.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
-                micMonitor.play(interleavedStereo: samples, gain: 1, limit: false)
+                monitor.play(interleavedStereo: samples, gain: 1, limit: false)
             }
             // Only emit PCM to FFmpeg when actively streaming
             if cfg.isStreaming && lock.withLock({ micRevision == micInputRevision && systemRevision == systemInputRevision }) {
