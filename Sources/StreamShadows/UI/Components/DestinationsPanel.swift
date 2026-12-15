@@ -8,6 +8,16 @@ struct DestinationsPanel: View {
     @State private var expanded: Set<StreamingPlatform> = []
     @State private var pendingRemoval: StreamingPlatform?
     @State private var enabledOnly = false
+    enum Field: Hashable { case server(StreamingPlatform), key(StreamingPlatform) }
+    @FocusState private var focused: Field?
+
+    static func repairField(for dest: StreamDestinationConfig) -> Field? {
+        switch setupProblem(for: dest) {
+        case .missingServer, .invalidServer: .server(dest.platform)
+        case .missingKey, .invalidKey, .length: .key(dest.platform)
+        case nil: nil
+        }
+    }
     @Environment(\.controlActiveState) private var activity
 
     private var isLocked: Bool { viewModel.streamState.isActive }
@@ -35,13 +45,17 @@ struct DestinationsPanel: View {
         .onChange(of: enabledCount) { _, count in
             if count == 0 { enabledOnly = false }
         }
-        .onChange(of: viewModel.destinationRequest, initial: true) {
+        .task(id: viewModel.destinationRequest) {
             guard let platform = viewModel.destinationRequest else { return }
             enabledOnly = false
+            revealedKeys.remove(platform)
             expanded.insert(platform)
-            Task { @MainActor in
-                if viewModel.destinationRequest == platform { viewModel.destinationRequest = nil }
-            }
+            // Let the disclosure insert its secure editors before requesting focus.
+            await Task.yield()
+            guard !Task.isCancelled, viewModel.destinationRequest == platform else { return }
+            defer { viewModel.destinationRequest = nil }
+            guard !isLocked, let dest = viewModel.visibleDestinations.first(where: { $0.platform == platform }) else { return }
+            focused = Self.repairField(for: dest)
         }
         .confirmationDialog(
             "Remove \(pendingRemoval?.displayName ?? "destination")?",
@@ -250,7 +264,14 @@ struct DestinationsPanel: View {
                     .layoutPriority(1)
                     Spacer(minLength: 4)
                     if !isLocked {
-                        Toggle("", isOn: destinationBinding(dest, \.isEnabled))
+                        let enabled = destinationBinding(dest, \.isEnabled)
+                        Toggle("", isOn: Binding(get: { enabled.wrappedValue }, set: { value in
+                            enabled.wrappedValue = value
+                            guard value, !isLocked,
+                                  let current = viewModel.visibleDestinations.first(where: { $0.platform == platform }),
+                                  Self.setupProblem(for: current) != nil else { return }
+                            viewModel.destinationRequest = platform
+                        }))
                             .toggleStyle(.switch).controlSize(.small).labelsHidden()
                             .accessibilityLabel("Stream to \(platform.displayName)")
                     }
@@ -382,6 +403,7 @@ struct DestinationsPanel: View {
                 else { SecureField(prompt, text: server) }
             }
             .textFieldStyle(.roundedBorder).font(.callout.monospaced()).privacySensitive()
+            .focused($focused, equals: .server(platform))
             .accessibilityLabel("\(platform.displayName) server URL")
             .disabled(isLocked)
             if URLComponents(string: dest.ingestURL.trimmingCharacters(in: .whitespacesAndNewlines))?.user != nil {
@@ -420,6 +442,7 @@ struct DestinationsPanel: View {
                     else { SecureField("Paste stream key", text: keyBinding) }
                 }
                 .textFieldStyle(.roundedBorder).font(.callout.monospaced()).privacySensitive()
+                .focused($focused, equals: .key(platform))
                 .accessibilityLabel("\(platform.displayName) stream key")
                 .disabled(isLocked)
 

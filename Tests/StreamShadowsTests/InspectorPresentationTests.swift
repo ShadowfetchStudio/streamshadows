@@ -10,6 +10,66 @@ final class InspectorPresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testGuidedSetupFindsEveryBlockerWithoutStartingOrRevealing() throws {
+        let name = "Setup-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let model = StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys())
+        model.sourceMode = .slate
+        model.detectedFFmpegPath = nil
+        model.destinations = []
+        XCTAssertFalse(model.streamMenuDisabled)
+        XCTAssertFalse(model.requestStreamToggle())
+        XCTAssertEqual(model.outputSection, .engine)
+        model.detectedFFmpegPath = "/fixture/ffmpeg"
+        XCTAssertEqual(model.setupBlocker?.repairTitle, "Choose Destination")
+        XCTAssertFalse(model.requestStreamToggle())
+        XCTAssertEqual(model.inspectorTab, .destinations)
+        XCTAssertNil(model.destinationRequest)
+        model.visiblePlatforms = [.youtube, .custom]
+        let youtube = StreamDestinationConfig(platform: .youtube, isEnabled: true)
+        let custom = StreamDestinationConfig(platform: .custom, isEnabled: true, ingestURL: "")
+        model.destinations = [youtube, custom]
+        let blocked = model.preflight.filter { $0.result == .blocked }
+        XCTAssertEqual(blocked.compactMap(\.platform), [.youtube, .custom])
+        XCTAssertEqual(DestinationsPanel.repairField(for: youtube), .key(.youtube))
+        XCTAssertEqual(DestinationsPanel.repairField(for: custom), .server(.custom))
+        model.isFocusPreview = true
+        model.studioTool = .preflight
+        model.reviewPreflightIssue(.destinations, platform: blocked.last?.platform)
+        XCTAssertEqual(model.destinationRequest, .custom)
+        XCTAssertNil(model.studioTool)
+        XCTAssertFalse(model.isFocusPreview)
+        XCTAssertFalse(model.requestStreamToggle())
+        XCTAssertEqual(model.destinationRequest, .youtube)
+        XCTAssertEqual(model.streamState, .idle)
+        XCTAssertNil(model.statusBanner)
+        XCTAssertEqual(model.destinations, [youtube, custom])
+        model.streamState = .starting
+        model.destinationRequest = nil
+        model.reviewPreflightIssue(.destinations, platform: .youtube)
+        XCTAssertNil(model.destinationRequest)
+        model.streamState = .idle
+    }
+
+    @MainActor
+    func testEncoderEvidenceIsSpecificToItsInputs() throws {
+        let name = "Encoder-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let model = StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys())
+        model.detectedFFmpegPath = "/fixture/ffmpeg"
+        let original = EncoderCheckInput(model)
+        model.detectedFFmpegPath = nil
+        XCTAssertNotEqual(original, EncoderCheckInput(model))
+        model.detectedFFmpegPath = original.path
+        model.qualityPreset = .p720_30
+        XCTAssertNotEqual(original, EncoderCheckInput(model))
+        model.qualityPreset = original.preset
+        XCTAssertEqual(original, EncoderCheckInput(model))
+    }
+
+    @MainActor
     func testOnlyKeyStudioCanShowCredentialsWhileIdle() {
         XCTAssertTrue(DestinationsPanel.canRevealCredentials(activity: .key, encoding: false))
         // A different window (including Settings) can be key in the same active app.

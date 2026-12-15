@@ -48,7 +48,12 @@ extension StreamViewModel {
     /// must ask first; `toggleStream()` remains the immediate path.
     @discardableResult
     func requestStreamToggle(now: Date = Date()) -> Bool {
-        guard streamState != .stopping else { return false }
+        guard !shuttingDown, streamState != .stopping else { return false }
+        if !streamState.isActive, let blocker = setupBlocker, let destination = blocker.destination {
+            reviewPreflightIssue(destination, platform: blocker.platform)
+            revealStudio?()
+            return false
+        }
         if case .live(let start) = streamState, stopStreamNeedsConfirmation(now: now) {
             pendingStopStart = start
             return true
@@ -113,7 +118,7 @@ extension StreamViewModel {
     }
 
     var streamMenuDisabled: Bool {
-        streamState == .stopping || (!streamState.isActive && !canStartStream)
+        shuttingDown || streamState == .stopping
     }
 
     func streamMenuTitle(showDuration: Bool) -> String {

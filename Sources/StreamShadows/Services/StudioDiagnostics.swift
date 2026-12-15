@@ -19,16 +19,30 @@ struct PreflightCheck: Identifiable {
     enum Result { case pass, caution, blocked }
     enum Destination: String { case sources = "Sources", mixer = "Mixer", destinations = "Destinations", video = "Video", engine = "FFmpeg" }
     var destination: Destination?
+    var platform: StreamingPlatform?
     var id: String { label + "|" + detail }
     var label: String
     var result: Result
     var detail: String
 
-    init(_ label: String, _ result: Result, _ detail: String, _ destination: Destination? = nil) {
+    init(_ label: String, _ result: Result, _ detail: String, _ destination: Destination? = nil, platform: StreamingPlatform? = nil) {
+        self.platform = platform
         self.destination = destination
         self.label = label
         self.result = result
         self.detail = detail
+    }
+
+    var repairTitle: String {
+        if let platform { return "Set Up \(platform.displayName)" }
+        switch destination {
+        case .destinations: return "Choose Destination"
+        case .sources: return "Review Source"
+        case .engine: return "Locate FFmpeg"
+        case .video: return "Review Video"
+        case .mixer: return "Review Mixer"
+        case nil: return "Review Setup"
+        }
     }
 
     static func testEncoder(binary: String, encoder: VideoEncoderPreference, preset: VideoQualityPreset) throws {
@@ -67,10 +81,13 @@ struct PreflightCheck: Identifiable {
 }
 
 extension StreamViewModel {
-    func reviewPreflightIssue(_ destination: PreflightCheck.Destination) {
+    func reviewPreflightIssue(_ destination: PreflightCheck.Destination, platform: StreamingPlatform? = nil) {
         switch destination {
         case .sources: openInspector(.sources)
-        case .destinations: openInspector(.destinations)
+        case .destinations:
+            openInspector(.destinations)
+            guard !streamState.isActive else { return }
+            destinationRequest = platform.flatMap { visiblePlatforms.contains($0) ? $0 : nil }
         case .video: openOutput(.video)
         case .engine: openOutput(.engine)
         case .mixer:
@@ -98,27 +115,34 @@ extension StreamViewModel {
             rows.append(.init("Mixer", desktop || mic ? .pass : .caution,
                               desktop || mic ? "Check the meters for the expected audio." : "All available sources are muted or unavailable.", .mixer))
         }
-        if let issue = StreamDestinationConfig.setupIssue(in: destinations) {
-            rows.append(.init("Destinations", .blocked, issue, .destinations))
+        let enabled = destinations.filter(\.isEnabled)
+        if enabled.isEmpty {
+            rows.append(.init("Destinations", .blocked, "Enable a platform in Destinations.", .destinations))
         }
-        for dest in readyDestinations {
+        for dest in enabled {
+            if let issue = StreamDestinationConfig.setupIssue(in: [dest]) {
+                rows.append(.init("Destinations", .blocked, issue, .destinations, platform: dest.platform))
+                continue
+            }
             do {
                 let endpoint = try PublishingEndpoint(dest)
                 rows.append(.init(dest.platform.displayName, dest.isEncryptedIngestURL ? .pass : .caution,
-                                  dest.isEncryptedIngestURL ? "RTMPS address and key configured." : "Unencrypted RTMP. Prefer RTMPS where available.", .destinations))
+                                  dest.isEncryptedIngestURL ? "RTMPS address and key configured." : "Unencrypted RTMP. Prefer RTMPS where available.", .destinations, platform: dest.platform))
                 if endpoint.usesLogin {
                     rows.append(.init(dest.platform.displayName + " login", .caution,
-                                      "A login in the server address is visible in FFmpeg process arguments. Prefer a separate stream key.", .destinations))
+                                      "A login in the server address is visible in FFmpeg process arguments. Prefer a separate stream key.", .destinations, platform: dest.platform))
                 }
             } catch {
-                rows.append(.init(dest.platform.displayName, .blocked, error.localizedDescription, .destinations))
+                rows.append(.init(dest.platform.displayName, .blocked, error.localizedDescription, .destinations, platform: dest.platform))
             }
         }
-        for note in publishingProfile.warnings {
+        let profile = publishingProfile
+        for note in profile.warnings {
             rows.append(.init(note.platform.displayName + " output", .caution, note.message, .video))
         }
-        if !readyDestinations.isEmpty {
-            let kbps = (publishingProfile.videoKbps + publishingProfile.audioKbps) * readyDestinations.count
+        let count = readyDestinations.count
+        if count > 0 {
+            let kbps = (profile.videoKbps + profile.audioKbps) * count
             rows.append(.init("Upload", .pass, String(format: "%.1f Mbps total media rate. Allow headroom for overhead and fluctuations.", Double(kbps) / 1000)))
         }
         rows.append(.init("FFmpeg", detectedFFmpegPath == nil ? .blocked : .pass, detectedFFmpegPath ?? "Install or locate FFmpeg in Output.", .engine))

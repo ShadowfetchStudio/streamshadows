@@ -191,7 +191,7 @@ struct ContentView: View {
                 .help(recordingHelp)
             }
 
-            Button(action: streamAction) {
+            Button(action: { viewModel.requestStreamToggle() }) {
                 Label(streamButtonTitle, systemImage: viewModel.streamState.isActive ? "stop.fill" : "dot.radiowaves.left.and.right")
                     .fixedSize()
                     .frame(minWidth: 80)
@@ -241,19 +241,6 @@ struct ContentView: View {
                 Label(viewModel.inspectorVisible ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
             }
             .help("Show or hide the inspector (⌘⌥I)")
-        }
-    }
-
-    private func streamAction() {
-        if !viewModel.streamState.isActive, let issue = viewModel.streamSetupIssue {
-            if viewModel.detectedFFmpegPath == nil {
-                viewModel.openOutput(.engine)
-            } else {
-                viewModel.openInspector(viewModel.captureSetupIssue == nil ? .destinations : .sources)
-            }
-            viewModel.statusBanner = issue
-        } else {
-            viewModel.requestStreamToggle()
         }
     }
 

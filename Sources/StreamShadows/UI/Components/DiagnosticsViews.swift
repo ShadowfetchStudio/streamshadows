@@ -1,12 +1,26 @@
 import SwiftUI
 
+struct EncoderCheckInput: Equatable {
+    let path: String?
+    let encoder: VideoEncoderPreference
+    let preset: VideoQualityPreset
+
+    @MainActor init(_ model: StreamViewModel) {
+        path = model.detectedFFmpegPath
+        encoder = model.encoderPreference
+        preset = model.qualityPreset
+    }
+}
+
 struct PreflightView: View {
     @ObservedObject var model: StreamViewModel
     @State private var testing = false
-    @State private var result: PreflightCheck?
+    @State private var tested: (input: EncoderCheckInput, result: PreflightCheck)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let input = EncoderCheckInput(model)
+        let result = tested?.input == input ? tested?.result : nil
         let checks = (result.map { [$0] } ?? []) + model.preflight
         let blockedChecks = checks.filter { $0.result == .blocked }
         let blocked = blockedChecks.count
@@ -20,7 +34,8 @@ struct PreflightView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(blocked > 0 ? "Setup incomplete" : warnings > 0 ? "Review before going live" : "Local setup ready")
                         .font(.headline).accessibilityAddTraits(.isHeader)
-                    Text("Confirm your key and live status in the platform dashboard.")
+                    Text(blocked > 0 ? "Resolve the blocked items first. Warnings are optional." :
+                            "Confirm your key and live status in the platform dashboard.")
                         .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
                 }
                 Spacer()
@@ -52,9 +67,9 @@ struct PreflightView: View {
                             try await Task.detached {
                                 try PreflightCheck.testEncoder(binary: binary, encoder: encoder, preset: preset)
                             }.value
-                            result = .init("Encoder test", .pass, "\(preset.resolution) H.264 and AAC encoded successfully.")
+                            tested = (input, .init("Encoder test", .pass, "\(preset.resolution) H.264 and AAC encoded successfully."))
                         } catch {
-                            result = .init("Encoder test", .blocked, "Check FFmpeg and the selected H.264 encoder in Output.", .video)
+                            tested = (input, .init("Encoder test", .blocked, "Check FFmpeg and the selected H.264 encoder in Output.", .video))
                         }
                     }
                 }.disabled(testing || model.detectedFFmpegPath == nil || model.isEncodingActive)
@@ -65,7 +80,13 @@ struct PreflightView: View {
                 Text(testDescription).font(.callout).foregroundStyle(StudioStyle.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                if !model.streamState.isActive {
+                if !model.streamState.isActive, let first = blockedChecks.first, let target = first.destination {
+                    Button(first.repairTitle) {
+                        model.reviewPreflightIssue(target, platform: first.platform)
+                    }
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
+                    .disabled(testing)
+                } else if !model.streamState.isActive {
                     Button("Go Live") {
                         guard !model.streamState.isActive, model.canStartStream else { return }
                         dismiss()
@@ -99,10 +120,12 @@ struct PreflightView: View {
             }
             Spacer(minLength: 4)
             if item.result != .pass, let destination = item.destination {
-                Button(destination.rawValue) { model.reviewPreflightIssue(destination) }
+                Button(item.platform?.displayName ?? destination.rawValue) {
+                    model.reviewPreflightIssue(destination, platform: item.platform)
+                }
                     .controlSize(.small).disabled(testing)
-                    .accessibilityLabel("Review \(item.label) in \(destination.rawValue)")
-                    .help("Review \(item.label) in \(destination.rawValue)")
+                    .accessibilityLabel("Review \(item.platform?.displayName ?? item.label) in \(destination.rawValue)")
+                    .help("Review \(item.platform?.displayName ?? item.label) in \(destination.rawValue)")
             }
         }.padding(.vertical, 9)
     }

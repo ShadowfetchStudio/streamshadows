@@ -350,6 +350,12 @@ final class StudioSnapshotTests: XCTestCase {
         try await render(model, tab: .sources, appearance: .light, size: StudioTools.size,
                          to: output.appendingPathComponent("studio-review.png"))
         model.studioTool = nil
+        model.destinations = [.init(platform: .youtube, isEnabled: true)]
+        model.destinationRequest = .youtube
+        try await render(model, tab: .destinations, appearance: .dark, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-guided.png"))
+        model.destinationRequest = nil
+        model.destinations = StreamingPlatform.allCases.map { StreamDestinationConfig(platform: $0) }
         // Exercise the actual compositor on a synthetic title card, without device
         // discovery, Keychain reads, a broadcast or a recording.
         model.tryPracticeSlate()

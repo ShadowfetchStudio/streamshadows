@@ -384,14 +384,26 @@ public final class StreamViewModel: ObservableObject {
         return nil
     }
 
-    public var streamSetupIssue: String? {
-        if detectedFFmpegPath == nil { return RTMPStreamerError.ffmpegNotFound.localizedDescription }
-        if let issue = captureSetupIssue ?? StreamDestinationConfig.setupIssue(in: destinations) { return issue }
-        do {
-            for destination in readyDestinations { _ = try PublishingEndpoint(destination) }
-        } catch { return error.localizedDescription }
+    /// Keep the repair target paired with the exact validation failure.
+    var setupBlocker: PreflightCheck? {
+        if detectedFFmpegPath == nil {
+            return .init("FFmpeg", .blocked, RTMPStreamerError.ffmpegNotFound.localizedDescription, .engine)
+        }
+        if let issue = captureSetupIssue { return .init("Capture", .blocked, issue, .sources) }
+        if let issue = StreamDestinationConfig.setupIssue(in: destinations) {
+            let first = destinations.first { $0.isEnabled && !$0.isReadyToStream }
+            return .init("Destinations", .blocked, issue, .destinations, platform: first?.platform)
+        }
+        for dest in readyDestinations {
+            do { _ = try PublishingEndpoint(dest) }
+            catch {
+                return .init(dest.platform.displayName, .blocked, error.localizedDescription, .destinations, platform: dest.platform)
+            }
+        }
         return nil
     }
+
+    public var streamSetupIssue: String? { setupBlocker?.detail }
 
     public var canStartStream: Bool {
         !streamState.isActive && streamSetupIssue == nil
