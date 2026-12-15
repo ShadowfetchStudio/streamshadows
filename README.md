@@ -2,7 +2,7 @@
 
 StreamShadows is a native macOS studio for recording and livestreaming on Apple silicon. Share a display, a single window, a camera, or a layered scene. Send one live feed to up to 17 destinations and keep a local MP4, MKV, or MOV recording.
 
-[**Download for Mac**](https://github.com/ShadowfetchStudio/streamshadows/releases/latest) · [What's new in 3.2](#whats-new-in-32) · [First broadcast](#starting-a-broadcast) · [Keyboard shortcuts](#keyboard-shortcuts)
+[**Download for Mac**](https://github.com/ShadowfetchStudio/streamshadows/releases/latest) · [What's new in 3.3](#whats-new-in-33) · [First broadcast](#starting-a-broadcast) · [Keyboard shortcuts](#keyboard-shortcuts)
 
 ![StreamShadows with a live preview, connection readings, scenes and the audio mixer in dark mode](docs/images/studio-dark.png)
 
@@ -18,21 +18,28 @@ StreamShadows is a native macOS studio for recording and livestreaming on Apple 
 2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
 3. Open StreamShadows. [Choose a source](docs/images/studio-setup.png) and allow the permissions you need. You can also click **Try a Muted Slate** to explore the studio without sharing your screen or camera. After enabling screen recording in System Settings, quit and reopen the app.
 
-To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.2.0-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
+To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.3.0-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
 
 Use a trusted FFmpeg build. StreamShadows connects to the server and supplies your stream key. FFmpeg sees a temporary loopback address and placeholder values for the key, server path and query. Prefer RTMPS to encrypt the connection. Avoid usernames and passwords in custom server addresses because FFmpeg still receives those login fields in its command line.
 
 ### First launch
 
-Downloaded builds are signed but not yet notarized by Apple, so macOS blocks the first launch. Unzip, move StreamShadows.app to Applications and open it. When macOS says it can't verify the app, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to StreamShadows. After that it opens normally. Check the download first with `shasum -a 256 StreamShadows-3.2.0-mac-arm64.zip` against `SHA256SUMS` on the release page. StreamShadows requires an Apple silicon Mac with macOS 14 or later. [Building from source](#build-install--run) skips this step.
+Downloaded builds are signed but not yet notarized by Apple, so macOS blocks the first launch. Unzip, move StreamShadows.app to Applications and open it. When macOS says it can't verify the app, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to StreamShadows. After that it opens normally. Verify the matching `.sha256` file before opening the app. StreamShadows requires an Apple silicon Mac with macOS 14 or later. [Building from source](#build-install--run) skips this step.
 
-## What's new in 3.2
+## What's new in 3.3
+
+- **More room for video.** Live status, readings and controls share a row when space allows. At narrower sizes or during simultaneous recording the readings move below the controls. Checkmarks identify the selected source and scene.
+- **Audio at a glance.** Continuous meters mark −12 and −3 dB. Separate peak text distinguishes a near-full signal from one at full scale.
+- **Safer controls.** A stale stop dialog cannot end a later broadcast. The window title reports a total loss of output. Revealed destination credentials hide on focus changes. Library protects takes during recovery.
+- **Review the changes.** See the [four-perspective review](docs/RELEASE-3.3.0-AUDIT.md) and [release history](CHANGELOG.md).
+
+## Using the studio
 
 - **Settings window.** Press **⌘,** for General (appearance, layout, guides, performance mode), Broadcast (preflight review, stop confirmation, automatic reconnect, hiding the app from capture), Shortcuts and Updates.
-- **Toolbar and transport bar.** The window toolbar holds the Studio tools, Library, Replay and Schedule, Quick Actions and the inspector. The transport bar shows **LIVE**, **REC** and timers in words and keeps Record and Go Live together. On macOS 26 it uses Liquid Glass; earlier systems, Reduce Transparency and Increase Contrast get a solid surface.
+- **Toolbar and transport bar.** The window toolbar holds the Studio tools, Library, Replay and Schedule, Quick Actions and the inspector. The transport bar shows **LIVE**, **REC** and timers in words and keeps Record and Go Live together.
 - **Safe stop.** Ending a broadcast that has been live for 10 seconds or more asks first and names the destinations that will see it end. Canceling a start or a reconnect never asks, and global shortcuts stop at once. Turn the question off under **Settings → Broadcast**.
 - **Sleep and wake.** A recording pauses when the Mac sleeps, so the file has no frozen gap; resume with **⌘⇧P**. A reconnecting stream gets its full set of attempts again after wake, and capture restarts if it stopped.
-- **Quitting never hangs.** If a recording drive stalls, quitting waits at most two minutes and offers **Quit Without Waiting** after 15 seconds. The unfinished take stays recoverable in Library.
+- **Quitting while saving.** If a recording drive stalls, quitting waits at most two minutes and offers **Quit Without Waiting** after 15 seconds. The unfinished take stays recoverable in Library.
 - **Library.** Move recordings and interrupted takes to the Trash (with confirmation, never permanent), and cancel a recovery at any time. The original file is never changed.
 
 ## Studio tools
@@ -106,7 +113,7 @@ With the Apple hardware encoder, high quality targets 12 Mbps at 720p30, 20 Mbps
 
 1. Choose a source and check the picture and audio meters in the preview.
 2. In **Destinations**, click **+ Add** to add any of the 17 supported services, then enable the platforms you want and paste each stream key. For services that assign per-account or per-session servers (such as X, Instagram Live, TikTok LIVE, LinkedIn Live, and Rumble), paste the assigned RTMP/RTMPS server URL as well. **Set Up Stream** takes you to any missing setting.
-3. Press **Go Live**. With **Review preflight before going live** enabled in Workspace, first choose **Review Live…** and then **Go Live** in Preflight. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
+3. Press **Go Live**. With **Review preflight before going live** enabled in Settings → Broadcast, first choose **Review Live…** and then **Go Live** in Preflight. **Sending** means the encoder is sending frames. Confirm the preview and start the broadcast in the platform dashboard if automatic start is off.
 4. For an interactive YouTube stream, select low or ultra-low latency in YouTube Live Control Room before going live. The app controls capture and encoder buffering. The platform controls viewer playback delay.
 
 StreamShadows includes YouTube, Twitch, X (Twitter), Kick, Facebook Live, Instagram Live, TikTok LIVE, LinkedIn Live, Rumble, Steam Broadcasting, Vimeo, Restream, SOOP, CHZZK, Bilibili Live, Picarto and Custom RTMP(S). One live encoder feeds independent FFmpeg workers. The slowest peer can drop packets independently. Check your platform's account and ingest requirements.

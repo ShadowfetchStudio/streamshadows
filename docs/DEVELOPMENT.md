@@ -60,7 +60,7 @@ The `--check-encoder` command runs before SwiftUI starts and uses an automatical
 
 Set `STREAMSHADOWS_DIST_DIR` to stage the app, ZIP and checksum away from your usual `dist/` build. The build, packaging and verification scripts honor the same directory. With a previous signed release in `dist/`, verification checks its archive and checksum, then uses a temporary copy to rehearse upgrading. It determines the previous version from the ordered headings in `CHANGELOG.md`. Set `STREAMSHADOWS_TEST_OLD_APP` to exercise a specific signed bundle instead.
 
-To verify the public download after publishing, run `STREAMSHADOWS_VERIFY_GITHUB_VERSION=3.1.1 swift test -c release --filter testPublicUpdateMatchesApprovedVersion`. This opt-in test downloads the GitHub ZIP, verifies its digest, checksum file, bundle ID, signature and version, and removes the staged copy. It never replaces an installed app.
+To verify the public download after publishing, run `STREAMSHADOWS_VERIFY_GITHUB_VERSION=3.3.0 swift test -c release --filter testPublicUpdateMatchesApprovedVersion`. This opt-in test downloads the GitHub ZIP, verifies its digest, checksum file, bundle ID, signature and version, and removes the staged copy. It never replaces an installed app.
 
 `swift test -c release --filter StudioSnapshotTests` renders 27 reference views of the studio into offscreen windows, normalizes backing scale and compares the full window and 16 regions with the committed PNGs. After intentional changes run `UPDATE_STUDIO_IMAGES=1 swift test -c release --filter testGenerateStudioScreenshots`, inspect the changed images and rerun with the variable unset. Keep fixture values synthetic.
 
@@ -72,7 +72,7 @@ The primary process produces local FLV for multistream. The app fans out complet
 
 The media tests read packet timestamps with ffprobe. Each `TIMELINE` line gives the latest presentation time plus duration for H.264 and AAC. Non-increasing decode timestamps on either track fail the check. For a continuous source, compare the audio and video end times to check drift. The live video frame count divided by nominal frame rate measures frame coverage, which can fall during load or source interruptions.
 
-For a standalone upgrade rehearsal, point `STREAMSHADOWS_TEST_OLD_APP` at a signed older bundle and `STREAMSHADOWS_TEST_NEW_ZIP` at the 3.1.1 archive, then run `swift test -c release --filter testUpgradeFixture`. The test copies the older app to a temporary folder, verifies the replacement against the version in `Resources/Info.plist` and validates both the rollback copy and the original bundle.
+For a standalone upgrade rehearsal, point `STREAMSHADOWS_TEST_OLD_APP` at a signed older bundle and `STREAMSHADOWS_TEST_NEW_ZIP` at the 3.3.0 archive, then run `swift test -c release --filter testUpgradeFixture`. The test copies the older app to a temporary folder, verifies the replacement against the version in `Resources/Info.plist` and validates both the rollback copy and the original bundle.
 
 ## Hardware pacing and diagnostics
 
@@ -116,8 +116,8 @@ Quit after finalizing any active recording or stream. Keep a copy of the signed 
 
 ```bash
 ./scripts/build-app.sh release
-./scripts/package-release.sh v3.1.1
-(cd dist && shasum -a 256 -c StreamShadows-3.1.1-mac-arm64.zip.sha256)
+./scripts/package-release.sh v3.3.0
+(cd dist && shasum -a 256 -c StreamShadows-3.3.0-mac-arm64.zip.sha256)
 codesign -dv --verbose=4 dist/StreamShadows.app
 ```
 

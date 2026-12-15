@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.3.0
+
+Build 32 for Apple silicon and macOS 14 or later.
+
+- Monitor signal and control recording in a single row on wider windows. A second row keeps readings visible during busy sessions.
+- Follow quieter audio meters with distinct peak warnings. Scene and source selections use checkmarks. Quick Actions shows which row Return will run.
+- See when every destination stops sending, including in the title bar. A stop confirmation expires if the session changes.
+- Keep credentials covered when focus changes. Get more specific setup guidance and read diagnostics without losing your place.
+- Protect interrupted takes from conflicting Trash and recovery actions. Delete in Library applies only when the list has focus.
+
+[Review and test results](docs/RELEASE-3.3.0-AUDIT.md)
+
 ## 3.2.0
 
 Build 31 for Apple silicon and macOS 14 or later.
