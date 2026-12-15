@@ -584,6 +584,36 @@ final class WorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testProfileAppliesOnlyWhileIdleAndDoesNotDuplicateKeychainMaterial() throws {
+        let suite = "StreamShadowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = TestKeys()
+        let model = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys())
+        model.updateDestination(.init(platform: .youtube, isEnabled: true, ingestURL: "rtmps://example.invalid/xyz",
+                                      streamKey: "fixture-secret"))
+        model.applyScene(at: 3)
+        model.qualityPreset = .vertical1080
+        model.separateAudio = true
+        model.saveProfile(named: "Mobile")
+        let data = try XCTUnwrap(defaults.data(forKey: "profiles"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("fixture-secret"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("example.invalid"))
+        let restored = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys())
+        let profile = try XCTUnwrap(restored.profiles.first)
+        restored.qualityPreset = .p720_30
+        restored.replayActive = true
+        restored.applyProfile(profile)
+        XCTAssertEqual(restored.qualityPreset, .p720_30)
+        restored.replayActive = false
+        restored.applyProfile(profile)
+        XCTAssertEqual(restored.qualityPreset, .vertical1080)
+        XCTAssertTrue(restored.separateAudio)
+        XCTAssertEqual(restored.sourceMode, .slate)
+        XCTAssertTrue(restored.preflight.contains { $0.label == "Destinations" && $0.result == .blocked })
+    }
+
+    @MainActor
     func testScenePresetsCustomRTMPAnd1440pPresets() throws {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

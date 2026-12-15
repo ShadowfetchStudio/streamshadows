@@ -163,6 +163,7 @@ public final class StreamViewModel: ObservableObject {
     // MARK: - Services
     private let captureManager = CaptureManager()
     private let compositor = FrameCompositor()
+    var renderTimings: RenderTimings { compositor.renderTimings }
     private let audioMixer = AudioMixer()
     private let streamer = RTMPStreamer()
     let recorder = LocalRecorder()
@@ -274,7 +275,11 @@ public final class StreamViewModel: ObservableObject {
 
     public var streamSetupIssue: String? {
         if detectedFFmpegPath == nil { return RTMPStreamerError.ffmpegNotFound.localizedDescription }
-        return captureSetupIssue ?? StreamDestinationConfig.setupIssue(in: destinations)
+        if let issue = captureSetupIssue ?? StreamDestinationConfig.setupIssue(in: destinations) { return issue }
+        do {
+            for destination in readyDestinations { _ = try PublishingEndpoint(destination) }
+        } catch { return error.localizedDescription }
+        return nil
     }
 
     public var canStartStream: Bool {

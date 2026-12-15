@@ -141,6 +141,8 @@ public final class FrameCompositor: @unchecked Sendable {
 
     // Wall-clock drift tracking for steady FPS over long streams
     private var streamStartUptimeNs: UInt64 = 0
+    private var timings = RenderTimings()
+    var renderTimings: RenderTimings { lock.withLock { timings } }
     private var emittedVideoFrames: UInt64 = 0
     private var lastEmittedVideoNs: UInt64 = 0
     private var immediateRenderPending = false
@@ -174,6 +176,7 @@ public final class FrameCompositor: @unchecked Sendable {
         if config != newConfig { sceneRevision &+= 1 }
         config = newConfig
         if !wasStreaming && newConfig.isStreaming {
+            timings = RenderTimings()
             streamStartUptimeNs = DispatchTime.now().uptimeNanoseconds
             emittedVideoFrames = 0
             lastEmittedVideoNs = 0
@@ -329,6 +332,7 @@ public final class FrameCompositor: @unchecked Sendable {
             let expectedFrames = ((elapsedNs + phaseAllowanceNs) * UInt64(max(1, cfg.fps))) / 1_000_000_000 + 1
             if expectedFrames > emittedVideoFrames {
                 // A delayed render represents the current slot. Missed slots have no captured media to send.
+                timings.missed += expectedFrames - emittedVideoFrames - 1
                 emittedVideoFrames = expectedFrames
                 lastEmittedVideoNs = nowNs
             } else {
@@ -336,6 +340,14 @@ public final class FrameCompositor: @unchecked Sendable {
             }
         }
         lock.unlock()
+
+        let measure = shouldEmitStreamFrame
+        defer {
+            if measure {
+                let elapsed = DispatchTime.now().uptimeNanoseconds - nowNs
+                lock.withLock { timings.record(elapsedNs: elapsed) }
+            }
+        }
 
         // Capture callbacks and timer ticks can both wake this queue. Limit thumbnail
         // work by elapsed time even when fresh frames consistently arrive between ticks.

@@ -134,6 +134,19 @@ final class Studio3Tests: XCTestCase {
         XCTAssertFalse(buffer.snapshot().groups.isEmpty)
     }
 
+    func testSyntheticPreflightEncodesLandscapeAndPortrait() throws {
+        let path = try XCTUnwrap(RTMPStreamer.detectFFmpegPath())
+        try PreflightCheck.testEncoder(binary: path, encoder: .softwareX264, preset: .vertical720)
+        if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] != "true" {
+            try PreflightCheck.testEncoder(binary: path, encoder: .hardwareVideoToolbox, preset: .p1080_60)
+        }
+        var timings = RenderTimings()
+        timings.record(elapsedNs: 6_000_000)
+        timings.record(elapsedNs: 2_000_000)
+        XCTAssertEqual(timings.averageMs, 4)
+        XCTAssertEqual(timings.peakMs, 6)
+    }
+
     func testStorageReservesRoomForFinalization() {
         let gb: Int64 = 1_000_000_000
         func estimate(_ free: Int64) -> StorageEstimate {

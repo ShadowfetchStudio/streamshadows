@@ -67,7 +67,7 @@ struct ContentView: View {
             Text("StreamShadows")
                 .font(.system(size: 20, weight: .semibold))
                 .tracking(-0.4)
-            Button { viewModel.studioTool = .library } label: {
+            Button { viewModel.studioTool = .preflight } label: {
                 Image(systemName: "slider.horizontal.3").accessibilityLabel("Studio tools")
             }.help("Studio tools and recording library")
             statusPill

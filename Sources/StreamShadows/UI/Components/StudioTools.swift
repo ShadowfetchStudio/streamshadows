@@ -2,11 +2,14 @@ import SwiftUI
 import QuickLook
 
 enum StudioTool: String, CaseIterable, Identifiable {
+    case preflight = "Preflight", performance = "Performance"
     case scenes = "Scenes", profiles = "Profiles", shortcuts = "Shortcuts"
     case library = "Library", recording = "Recording"
     var id: Self { self }
     var icon: String {
         switch self {
+        case .preflight: "checklist"
+        case .performance: "gauge.with.dots.needle.67percent"
         case .scenes: "square.stack.3d.up"
         case .profiles: "person.crop.rectangle.stack"
         case .shortcuts: "keyboard"
@@ -52,6 +55,8 @@ struct StudioTools: View {
                     }.foregroundStyle(.secondary)
                 }
                 switch model.studioTool {
+                case .preflight: PreflightView(model: model)
+                case .performance: PerformanceView(model: model)
                 case .profiles: ProfileEditor(model: model)
                 case .shortcuts: ShortcutSettings(model: model)
                 case .scenes: SceneEditor(model: model)
