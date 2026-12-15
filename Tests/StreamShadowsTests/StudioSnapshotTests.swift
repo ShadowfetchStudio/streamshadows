@@ -70,6 +70,10 @@ final class StudioSnapshotTests: XCTestCase {
         model.streamState = .live(startedAt: Date())
         model.routeChanged(.youtube, state: .retrying(1))
         XCTAssertTrue(model.hasNoLiveOutput)
+        XCTAssertEqual(model.studioSubtitle, "No output")
+        XCTAssertTrue(model.stopMessage.contains("No destination"))
+        XCTAssertFalse(model.stopMessage.contains("stop sending to"))
+        XCTAssertFalse(model.streamMenuTitle(showDuration: true).contains("Live"))
         model.routeChanged(.youtube, state: .disconnected)
         model.clearRoutes()
         XCTAssertNil(model.statusBanner)
@@ -117,6 +121,7 @@ final class StudioSnapshotTests: XCTestCase {
         }
 
         model.streamState = .live(startedAt: Date(timeIntervalSince1970: 0))
+        model.routes = [.youtube: .sending, .kick: .sending]
         model.activeSceneID = "gameplay"
         model.latencyMode = .ultraLow
         model.elapsedTimeText = "00:12:48"
@@ -151,6 +156,7 @@ final class StudioSnapshotTests: XCTestCase {
         model.micAudioMuted = false
         model.mixerCollapsed = false
         // A congested uplink: congestion control lowered the bitrate to keep the delay bounded.
+        model.clearRoutes()
         let multipleDestinations = model.destinations
         model.destinations = multipleDestinations.map { destination in
             var updated = destination
@@ -278,7 +284,8 @@ final class StudioSnapshotTests: XCTestCase {
         model.fillScreen = false
         for tool in [StudioTool.preflight, .performance, .shortcuts, .workspace] {
             model.studioTool = tool
-            try await render(model, tab: .sources, appearance: .dark, size: StudioTools.size,
+            let size = SettingsTab(tool: tool).map { CGSize(width: 560, height: $0 == .shortcuts ? 760 : 520) } ?? StudioTools.size
+            try await render(model, tab: .sources, appearance: .dark, size: size,
                              to: output.appendingPathComponent("studio-\(tool.rawValue.lowercased()).png"))
         }
         model.studioTool = nil
@@ -365,9 +372,14 @@ final class StudioSnapshotTests: XCTestCase {
         _ = NSApplication.shared
         let bounds = CGRect(origin: .zero, size: size)
         model.inspectorTab = tab
-        let root = model.studioTool == nil
-            ? AnyView(ContentView(viewModel: model))
-            : AnyView(StudioTools(model: model))
+        let root: AnyView
+        if let tool = model.studioTool, let settings = SettingsTab(tool: tool) {
+            root = AnyView(SettingsPane(model: model, tab: settings))
+        } else if model.studioTool != nil {
+            root = AnyView(StudioTools(model: model))
+        } else {
+            root = AnyView(ContentView(viewModel: model))
+        }
         let content = root
             .frame(width: size.width, height: size.height)
             .environment(\.colorScheme, appearance)

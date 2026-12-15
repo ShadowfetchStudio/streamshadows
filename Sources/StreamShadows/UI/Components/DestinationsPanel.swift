@@ -8,6 +8,7 @@ struct DestinationsPanel: View {
     @State private var expanded: Set<StreamingPlatform> = []
     @State private var pendingRemoval: StreamingPlatform?
     @State private var enabledOnly = false
+    @Environment(\.controlActiveState) private var activity
 
     private var isLocked: Bool { viewModel.streamState.isActive }
 
@@ -18,7 +19,7 @@ struct DestinationsPanel: View {
         let filterEnabled = isLocked || (enabledOnly && viewModel.destinationRequest == nil)
         let visible = filterEnabled && !active.isEmpty ? active : cards
         VStack(alignment: .leading, spacing: 12) {
-            header(enabledCount: enabledCount, total: cards.count)
+            if !cards.isEmpty { header(enabledCount: enabledCount, total: cards.count) }
             if enabledCount > 0 { publishingSummary }
             if visible.isEmpty {
                 emptyState
@@ -64,8 +65,8 @@ struct DestinationsPanel: View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(enabledCount == 0 ? "No destinations enabled" : "\(enabledCount) of \(total) enabled")
-                    .font(.subheadline.weight(.semibold))
-                Label("Keys in Keychain", systemImage: "key")
+                    .font(.headline).accessibilityAddTraits(.isHeader)
+                Label("Keys in Keychain", systemImage: "lock")
                     .font(.caption).foregroundStyle(StudioStyle.secondaryInk)
             }
             Spacer(minLength: 6)
@@ -82,7 +83,7 @@ struct DestinationsPanel: View {
                     }
                 }
                 addMenu(label: Label("Add", systemImage: "plus"))
-                    .menuStyle(.button).buttonStyle(.borderedProminent).tint(StudioStyle.startButton).controlSize(.small)
+                    .menuStyle(.button).buttonStyle(.bordered).controlSize(.regular)
                     .fixedSize()
                     .help("Add a streaming service")
             }
@@ -109,34 +110,37 @@ struct DestinationsPanel: View {
 
     private var publishingSummary: some View {
         let profile = viewModel.publishingProfile
-        return VStack(alignment: .leading, spacing: 6) {
-            Label {
-                Text("Output per destination · \(String(profile.width))×\(String(profile.height)) · \(profile.fps) fps · \(profile.videoKbps.formatted()) kbps · \(profile.audioKbps) kbps audio · \(profile.keyframeSeconds) s keyframes")
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "dot.radiowaves.left.and.right")
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Label("Per destination", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.callout.weight(.medium))
+                Spacer(minLength: 0)
+                Text("\(String(profile.width))×\(String(profile.height)) · \(profile.fps) fps")
+                    .font(.callout.monospacedDigit())
             }
-            .font(.caption)
-            .foregroundStyle(StudioStyle.accentInk)
+            Text("\(profile.videoKbps.formatted()) kbps video · \(profile.audioKbps) kbps audio · \(profile.keyframeSeconds)s keyframes")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(StudioStyle.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
             if !profile.adjustments.isEmpty {
-                Text("Lowered to fit the strictest service you enabled. Local recording keeps the full Output preset.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Limited by the selected services. Local recording keeps your full preset.")
+                    .font(.subheadline).foregroundStyle(StudioStyle.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(StudioStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, 9)
+        .overlay(alignment: .top) { Divider() }
+        .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .combine)
     }
 
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "antenna.radiowaves.left.and.right.slash")
-                .font(.title2).foregroundStyle(.secondary)
+                .font(.title2).foregroundStyle(StudioStyle.secondaryInk)
             Text("No destinations").font(.headline)
             Text("Add YouTube, Twitch, Kick or any of \(StreamingPlatform.allCases.count - 4) other services, or a custom RTMP server.")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .font(.callout).foregroundStyle(StudioStyle.secondaryInk).multilineTextAlignment(.center)
             addMenu(label: Label("Add Destination", systemImage: "plus"))
                 .menuStyle(.button).buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
                 .fixedSize()
@@ -151,40 +155,78 @@ struct DestinationsPanel: View {
         Binding(
             get: { (viewModel.destinations.first { $0.platform == dest.platform } ?? dest)[keyPath: keyPath] },
             set: { newVal in
-                guard var updated = viewModel.destinations.first(where: { $0.platform == dest.platform }) else { return }
+                // Ignore any final editor callback from a card removed while editing.
+                guard viewModel.visiblePlatforms.contains(dest.platform),
+                      var updated = viewModel.destinations.first(where: { $0.platform == dest.platform }) else { return }
                 updated[keyPath: keyPath] = newVal
                 viewModel.updateDestination(updated)
             }
         )
     }
 
-    private func status(for dest: StreamDestinationConfig) -> (String, Color)? {
+    enum SetupProblem: String {
+        case missingServer = "Server required"
+        case invalidServer = "Invalid server URL"
+        case missingKey = "Key required"
+        case invalidKey = "Invalid stream key"
+        case length = "Address or key too long"
+    }
+
+    // Use the publisher's endpoint validation too. A URL can parse but carry
+    // an unusable port or exceed the protocol limits.
+    static func setupProblem(for dest: StreamDestinationConfig) -> SetupProblem? {
+        guard dest.isEnabled else { return nil }
+        if !dest.hasValidIngestURL {
+            return dest.ingestURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? .missingServer : .invalidServer
+        }
+        if dest.streamKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .missingKey }
+        guard dest.isReadyToStream else { return .invalidKey }
+        do {
+            _ = try PublishingEndpoint(dest)
+            return nil
+        } catch RTMPStreamerError.invalidConfiguration {
+            return .length
+        } catch {
+            return .invalidServer
+        }
+    }
+
+    static func canRevealCredentials(activity: ControlActiveState, encoding: Bool) -> Bool {
+        activity == .key && !encoding
+    }
+
+    private func status(for dest: StreamDestinationConfig, problem: SetupProblem?) -> (String, Color)? {
         guard dest.isEnabled else { return nil }
         if viewModel.streamState.isActive, let state = viewModel.routes[dest.platform] {
             switch state {
-            case .sending: return (state.title, .green)
-            case .disconnected: return (state.title, .red)
-            case .stopped: return (state.title, .secondary)
-            default: return (state.title, .orange)
+            case .sending: return (state.title, StudioStyle.healthyInk)
+            case .disconnected: return (state.title, StudioStyle.dangerInk)
+            case .stopped: return (state.title, StudioStyle.secondaryInk)
+            default: return (state.title, StudioStyle.warningInk)
             }
         }
-        if viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform) { return ("Disconnected", .red) }
-        if viewModel.streamState.isLive { return ("Sending", .green) }
+        if viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform) {
+            return ("Disconnected", StudioStyle.dangerInk)
+        }
+        if viewModel.streamState.isLive { return ("Sending", StudioStyle.healthyInk) }
         if viewModel.streamState.isActive {
             switch viewModel.streamState {
-            case .reconnecting: return ("Reconnecting", .orange)
-            case .stopping: return ("Stopping", .secondary)
-            default: return ("Connecting", .orange)
+            case .reconnecting: return ("Reconnecting", StudioStyle.warningInk)
+            case .stopping: return ("Stopping", StudioStyle.secondaryInk)
+            default: return ("Connecting", StudioStyle.warningInk)
             }
         }
-        if !dest.hasValidIngestURL { return (dest.platform.requiresAssignedServer ? "Server required" : "Invalid URL", .red) }
-        if !dest.isReadyToStream { return ("Key required", .orange) }
-        return ("Ready", .green)
+        if let problem {
+            return (problem.rawValue, problem == .missingKey ? StudioStyle.warningInk : StudioStyle.dangerInk)
+        }
+        return ("Ready", StudioStyle.healthyInk)
     }
 
     private func destinationCard(for dest: StreamDestinationConfig) -> some View {
         let platform = dest.platform
         let isExpanded = expanded.contains(platform)
+        let problem = isLocked ? nil : Self.setupProblem(for: dest)
         return GroupBox {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -194,24 +236,24 @@ struct DestinationsPanel: View {
                             .font(.headline)
                             .lineLimit(1)
                             .accessibilityAddTraits(.isHeader)
-                        if let (text, color) = status(for: dest) {
-                            Text(text).font(.caption.weight(.semibold))
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Capsule().fill(color.opacity(0.2)))
-                                .fixedSize()
+                        if let (text, color) = status(for: dest, problem: problem) {
+                            Text(text).font(.callout.weight(.medium))
+                                .foregroundStyle(color)
+                                .lineLimit(2)
                         } else {
                             Text(platform.category.title)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.callout)
+                                .foregroundStyle(StudioStyle.secondaryInk)
                                 .lineLimit(1)
                         }
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 4)
-                    Toggle("", isOn: destinationBinding(dest, \.isEnabled))
-                        .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                        .accessibilityLabel("Stream to \(platform.displayName)")
-                        .disabled(isLocked)
+                    if !isLocked {
+                        Toggle("", isOn: destinationBinding(dest, \.isEnabled))
+                            .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                            .accessibilityLabel("Stream to \(platform.displayName)")
+                    }
                     Menu {
                         if let url = platform.dashboardURL {
                             Button("Open \(platform.displayName) Dashboard") { NSWorkspace.shared.open(url) }
@@ -238,67 +280,26 @@ struct DestinationsPanel: View {
                     let resume = route == .stopped || route == .disconnected
                     Button(resume ? "Retry Destination" : route == .sending ? "Stop Destination" : "Cancel Connection") {
                         viewModel.setRoute(platform, enabled: resume)
-                    }.controlSize(.small)
+                    }
+                    .controlSize(.regular)
+                    .accessibilityHint("Applies to \(platform.displayName) only")
                 }
 
-                Button {
-                    if isExpanded {
-                        revealedKeys.remove(platform)
-                        expanded.remove(platform)
-                    } else {
-                        expanded.insert(platform)
-                    }
-                } label: {
-                    HStack {
-                        Label(dest.isEnabled && !dest.isReadyToStream ? "Set up connection" : "Connection settings",
-                              systemImage: "key")
-                        Spacer()
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    }
-                    .font(.caption.weight(.medium))
-                    .contentShape(Rectangle())
+                if !isLocked {
+                    connectionEditor(for: dest, expanded: isExpanded, problem: problem)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(StudioStyle.accentInk)
-                .accessibilityLabel("\(platform.displayName) connection settings")
-                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-
-                if isExpanded { connectionFields(for: dest) }
-                if !isExpanded && dest.isEnabled && dest.hasValidIngestURL && !dest.isEncryptedIngestURL {
+                if (!isExpanded || isLocked) && dest.isEnabled && dest.hasValidIngestURL && !dest.isEncryptedIngestURL {
                     Label("Unencrypted RTMP", systemImage: "lock.open")
-                        .font(.caption).foregroundStyle(StudioStyle.warningInk)
-                }
-                if platform == .youtube && dest.isEnabled {
-                    let kf = viewModel.publishingProfile.keyframeSeconds
-                    Label(
-                        viewModel.latencyMode == .ultraLow
-                            ? "Ultra-Low mode active (\(kf)s keyframes). Select Ultra-low latency in YouTube Studio."
-                            : "Balanced mode (\(kf)s keyframes). Switch to Ultra-Low in Output for interactive streams.",
-                        systemImage: viewModel.latencyMode == .ultraLow ? "bolt.fill" : "clock"
-                    )
-                    .font(.caption).foregroundStyle(viewModel.latencyMode == .ultraLow ? StudioStyle.accentInk : .secondary)
+                        .font(.callout).foregroundStyle(StudioStyle.warningInk)
                 }
                 if dest.isEnabled {
                     let profile = viewModel.publishingProfile
                     ForEach(profile.notes(for: platform)) { note in
                         let isWarning = profile.warnings.contains(note)
-                        Label(note.message, systemImage: isWarning ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(isWarning ? Color.orange : .primary)
+                        Label(note.message, systemImage: isWarning ? "exclamationmark.triangle.fill" : "info.circle")
+                            .font(.callout)
+                            .foregroundStyle(isWarning ? StudioStyle.warningInk : StudioStyle.secondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if isExpanded {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(platform.setupHint).font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let url = platform.dashboardURL {
-                            Spacer(minLength: 0)
-                            Link(destination: url) { Image(systemName: "arrow.up.right.square") }
-                                .font(.caption)
-                                .help("Open \(platform.displayName) in your browser")
-                                .accessibilityLabel("Open \(platform.displayName) dashboard")
-                        }
                     }
                 }
             }
@@ -306,13 +307,64 @@ struct DestinationsPanel: View {
     }
 
     @ViewBuilder
-    private func connectionFields(for dest: StreamDestinationConfig) -> some View {
+    private func connectionEditor(for dest: StreamDestinationConfig, expanded isExpanded: Bool, problem: SetupProblem?) -> some View {
         let platform = dest.platform
-        let isRevealed = !viewModel.isEncodingActive && revealedKeys.contains(platform)
+        Button {
+            if isExpanded {
+                revealedKeys.remove(platform)
+                expanded.remove(platform)
+            } else {
+                expanded.insert(platform)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold)).frame(width: 12)
+                Text(problem != nil ? "Set up connection" : "Connection settings")
+                Spacer()
+                Image(systemName: "key")
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(problem != nil ? StudioStyle.accentInk : StudioStyle.secondaryInk)
+            .frame(minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(platform.displayName) connection settings")
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+
+        if isExpanded {
+            Divider()
+            connectionFields(for: dest, problem: problem)
+            Text(platform.setupHint)
+                .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+            if let url = platform.dashboardURL {
+                Link(destination: url) { Label("Open \(platform.displayName) dashboard", systemImage: "arrow.up.right.square") }
+                    .font(.callout).help("Opens your browser")
+            }
+        }
+        if platform == .youtube && dest.isEnabled {
+            Label(
+                viewModel.latencyMode == .ultraLow
+                    ? "Choose Ultra-low latency in YouTube Studio."
+                    : "For interactive streams, choose Ultra-Low in Output.",
+                systemImage: viewModel.latencyMode == .ultraLow ? "bolt" : "clock"
+            )
+            .font(.subheadline).foregroundStyle(StudioStyle.secondaryInk)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func connectionFields(for dest: StreamDestinationConfig, problem: SetupProblem?) -> some View {
+        let platform = dest.platform
+        let canReveal = Self.canRevealCredentials(activity: activity, encoding: viewModel.isEncodingActive)
+        let isRevealed = canReveal && revealedKeys.contains(platform)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(!platform.requiresAssignedServer && dest.ingestURL == platform.defaultIngestURL ? "Default server" : "Server")
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .font(.callout.weight(.medium)).foregroundStyle(StudioStyle.secondaryInk)
                 Spacer()
                 if !platform.requiresAssignedServer && dest.ingestURL != platform.defaultIngestURL {
                     Button("Reset") { viewModel.resetIngestURL(for: platform) }
@@ -338,29 +390,29 @@ struct DestinationsPanel: View {
                     .font(.caption).foregroundStyle(StudioStyle.warningInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if dest.isEnabled && !dest.hasValidIngestURL {
+            if problem == .invalidServer || problem == .missingServer {
                 Label(platform.requiresAssignedServer
                       ? "\(platform.displayName) assigns your server. Paste the rtmp:// or rtmps:// URL it shows."
-                      : "Enter a valid rtmp:// or rtmps:// server URL.",
+                      : "Check the server URL and port. Use rtmp:// or rtmps://.",
                       systemImage: "exclamationmark.circle.fill")
-                    .font(.caption).foregroundStyle(.red)
+                    .font(.callout).foregroundStyle(StudioStyle.dangerInk)
             } else if dest.isEnabled && !dest.isEncryptedIngestURL {
                 if platform.defaultIsUnencrypted && dest.ingestURL == platform.defaultIngestURL {
                     Label("\(platform.displayName) publishes plain RTMP ingest only, so the key is not encrypted in transit.",
                           systemImage: "lock.open")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
                 } else if !platform.requiresAssignedServer && !platform.defaultIsUnencrypted {
                     Label("Unencrypted RTMP. Click Reset for encrypted RTMPS.", systemImage: "lock.open.fill")
-                        .font(.caption).foregroundStyle(.orange)
+                        .font(.callout).foregroundStyle(StudioStyle.warningInk)
                 } else {
                     Label("Unencrypted RTMP. Use an rtmps:// URL if the service offers one.", systemImage: "lock.open.fill")
-                        .font(.caption).foregroundStyle(.orange)
+                        .font(.callout).foregroundStyle(StudioStyle.warningInk)
                 }
             }
         }
 
         VStack(alignment: .leading, spacing: 4) {
-            Text("Stream key").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text("Stream key").font(.callout.weight(.medium)).foregroundStyle(StudioStyle.secondaryInk)
             HStack(spacing: 6) {
                 let keyBinding = destinationBinding(dest, \.streamKey)
                 Group {
@@ -372,15 +424,26 @@ struct DestinationsPanel: View {
                 .disabled(isLocked)
 
                 Button {
+                    guard canReveal else { return }
                     if isRevealed { revealedKeys.remove(platform) } else { revealedKeys = [platform] }
                 } label: {
                     Image(systemName: isRevealed ? "eye.slash" : "eye")
                 }
                 .buttonStyle(.borderless)
-                .disabled(viewModel.isEncodingActive)
+                .disabled(!canReveal)
                 .accessibilityLabel("\(isRevealed ? "Hide" : "Show") \(platform.displayName) connection credentials")
-                .help(viewModel.isEncodingActive ? "Credentials stay hidden during recording and streaming." :
+                .help(!canReveal ? "Return to the studio and stop streaming, recording and replay to reveal credentials." :
                       (isRevealed ? "Hide server URL and stream key" : "Reveal server URL and stream key for 20 seconds"))
+            }
+            if problem == .missingKey {
+                Text("Paste the key from your streaming service.")
+                    .font(.callout).foregroundStyle(StudioStyle.warningInk)
+            } else if problem == .invalidKey {
+                Text("Check for spaces or line breaks in the key.")
+                    .font(.callout).foregroundStyle(StudioStyle.dangerInk)
+            } else if problem == .length {
+                Text("Check for duplicated text in the server URL or stream key.")
+                    .font(.callout).foregroundStyle(StudioStyle.dangerInk)
             }
         }
     }
@@ -402,10 +465,15 @@ struct PlatformBadge: View {
     }
 
     static func colors(for platform: StreamingPlatform) -> (Color, Color) {
-        if platform == .x { return (Color.primary, Color(nsColor: .windowBackgroundColor)) }
-        guard let rgb = UInt32(platform.accentHex.dropFirst(), radix: 16) else { return (StudioStyle.accent, .white) }
-        let r = Double((rgb >> 16) & 0xFF) / 255, g = Double((rgb >> 8) & 0xFF) / 255, b = Double(rgb & 0xFF) / 255
-        func linear(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        guard platform != .x, let rgb = UInt32(platform.accentHex.dropFirst(), radix: 16) else {
+            return (StudioStyle.surfaceSubtle, .primary)
+        }
+        // Blend toward a neutral midtone to keep bright brand swatches out of the preview's periphery.
+        func muted(_ value: UInt32) -> Double {
+            0.65 * (Double(value & 0xff) / 255) + 0.35 * 0.65
+        }
+        let r = muted(rgb >> 16), g = muted(rgb >> 8), b = muted(rgb)
+        func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
         // Pick the ink with the higher WCAG contrast ratio against the fill.
         let contrastWhite = 1.05 / (luminance + 0.05), contrastBlack = (luminance + 0.05) / 0.05

@@ -1,21 +1,33 @@
 import SwiftUI
 
+struct StudioWindow: View {
+    @ObservedObject var viewModel: StreamViewModel
+    @SceneStorage("inspectorTab") private var storedInspectorTab = InspectorTab.sources.rawValue
+
+    var body: some View {
+        ContentView(viewModel: viewModel)
+            .onAppear {
+                if let tab = InspectorTab(rawValue: storedInspectorTab), tab != .sources {
+                    viewModel.inspectorTab = tab
+                }
+            }
+            .onChange(of: viewModel.inspectorTab) { _, tab in storedInspectorTab = tab.rawValue }
+    }
+}
+
 struct ContentView: View {
     @ObservedObject var viewModel: StreamViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @SceneStorage("inspectorTab") private var storedInspectorTab = InspectorTab.sources.rawValue
     @State private var slowSaveURL: URL?
     @State private var confirmForceStop = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            BroadcastStrip(viewModel: viewModel, openInspector: viewModel.openInspector)
-            Divider()
-            GeometryReader { bounds in
+        GeometryReader { bounds in
+            VStack(spacing: 0) {
+                header(width: bounds.size.width)
+                Divider()
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         StudioNotices(model: viewModel)
@@ -48,20 +60,18 @@ struct ContentView: View {
                 NSApp.activate()
                 openSettings()
             }
-            // Restore the window's last inspector tab; the default carries no choice.
-            if storedInspectorTab != InspectorTab.sources.rawValue, let tab = InspectorTab(rawValue: storedInspectorTab) {
-                viewModel.inspectorTab = tab
-            }
         }
-        .onChange(of: viewModel.inspectorTab) { _, tab in storedInspectorTab = tab.rawValue }
         .toolbar { studioToolbar }
         .navigationTitle("StreamShadows")
-        .navigationSubtitle(windowSubtitle)
-        .confirmationDialog("End the broadcast?", isPresented: $viewModel.confirmingStreamStop) {
-            Button("End Broadcast", role: .destructive, action: viewModel.confirmStreamStop)
+        .navigationSubtitle(viewModel.studioSubtitle)
+        .confirmationDialog("End the broadcast?", isPresented: Binding(
+            get: { viewModel.confirmingStreamStop },
+            set: { if !$0 { viewModel.pendingStopStart = nil } }
+        ), presenting: viewModel.pendingStopStart) { start in
+            Button("End Broadcast", role: .destructive) { viewModel.confirmStreamStop(startedAt: start) }
             Button("Keep Streaming", role: .cancel) {}
-        } message: {
-            Text(stopMessage)
+        } message: { _ in
+            Text(viewModel.stopMessage)
         }
         .allowsHitTesting(!viewModel.showsCommands)
         .accessibilityHidden(viewModel.showsCommands)
@@ -70,7 +80,6 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { viewModel.studioTool != nil }, set: { if !$0 { viewModel.studioTool = nil } })) {
             StudioTools(model: viewModel)
         }
-        .tint(StudioStyle.accentInk)
         .task(id: viewModel.recordingState == .stopping) {
             slowSaveURL = nil
             confirmForceStop = false
@@ -92,21 +101,43 @@ struct ContentView: View {
         }
     }
 
-    private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            headerContents(compact: false)
-            headerContents(compact: true)
+    private func header(width: CGFloat) -> some View {
+        let busy = viewModel.recordingState.isActive || viewModel.schedule != nil
+        let stacked = width < (busy ? 1440 : viewModel.streamState.isActive ? 1190 : 900)
+        let compact = width < 1050
+        return VStack(spacing: 0) {
+            HStack(spacing: compact ? 10 : 18) {
+                VStack(alignment: .leading, spacing: 3) {
+                    statusPill
+                    if viewModel.streamState.isLive {
+                        Text(viewModel.elapsedTimeText)
+                            .font(.body.monospacedDigit().weight(.medium))
+                            .accessibilityLabel("Broadcast duration \(viewModel.elapsedTimeText)")
+                    }
+                }.fixedSize()
+                if !stacked {
+                    Divider().frame(height: 32)
+                    readings
+                }
+                Spacer(minLength: 0)
+                controls(compact: compact)
+            }
+            .frame(height: stacked ? 52 : 64)
+            if stacked {
+                Divider()
+                readings.frame(height: 50)
+            }
         }
+        .padding(.horizontal, compact ? 12 : 18)
+        .background(StudioStyle.surfaceSubtle)
     }
 
-    private func headerContents(compact: Bool) -> some View {
-        HStack(spacing: compact ? 8 : 12) {
-            statusPill
-            if viewModel.streamState.isLive {
-                Text(viewModel.elapsedTimeText)
-                    .font(.body.monospacedDigit().weight(.medium))
-                    .accessibilityLabel("Live for \(viewModel.elapsedTimeText)")
-            }
+    private var readings: some View {
+        BroadcastStrip(viewModel: viewModel, openInspector: viewModel.openInspector)
+    }
+
+    private func controls(compact: Bool) -> some View {
+        HStack(spacing: 8) {
             if let schedule = viewModel.schedule {
                 let time = schedule.running ? schedule.end : schedule.start
                 let action = schedule.running ? "Recording stops" : "Recording starts"
@@ -122,21 +153,15 @@ struct ContentView: View {
                 .accessibilityLabel("\(action) at \(time.formatted())")
             }
 
-            Spacer(minLength: 8)
             transportControls(compact: compact)
         }
         .buttonStyle(.bordered)
         .controlSize(compact ? .regular : .large)
         .lineLimit(1)
         .fontWeight(.medium)
-        .padding(.horizontal, compact ? 12 : 16)
-        .frame(height: 56)
-        .background(StudioStyle.canvas)
+        .fixedSize()
     }
 
-    /// Record and Go Live sit together on one floating surface: Liquid Glass on
-    /// macOS 26 and later, an opaque surface on earlier systems and with
-    /// Reduce Transparency or Increase Contrast.
     private func transportControls(compact: Bool) -> some View {
         HStack(spacing: compact ? 6 : 8) {
             if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
@@ -181,8 +206,6 @@ struct ContentView: View {
                   viewModel.streamSetupIssue ?? (viewModel.reviewBeforeLive ? "Review before going live (⌘⇧L)" : "Start streaming (⌘⇧L)"))
             .accessibilityLabel(streamButtonTitle)
         }
-        .padding(.leading, compact ? 8 : 12).padding(.trailing, 4).padding(.vertical, 4)
-        .modifier(ControlSurface(shape: Capsule()))
         .fixedSize()
     }
 
@@ -197,6 +220,7 @@ struct ContentView: View {
                 SettingsLink { Label("Settings…", systemImage: "gearshape") }
             } label: {
                 Label("Studio", systemImage: "switch.2")
+                    .accessibilityLabel("Studio tools")
             }
             .help("Studio tools: Preflight, Scenes, Profiles, Replay and Library")
         }
@@ -218,28 +242,6 @@ struct ContentView: View {
             }
             .help("Show or hide the inspector (⌘⌥I)")
         }
-    }
-
-    private var windowSubtitle: String {
-        switch viewModel.streamState {
-        case .live: return viewModel.recordingState.isRecording ? "Live and recording" : "Live · \(viewModel.activeSourceSummary)"
-        case .starting: return "Connecting…"
-        case .reconnecting: return "Reconnecting…"
-        default:
-            if viewModel.recordingState.isRecording { return "Recording · \(viewModel.activeSourceSummary)" }
-            if viewModel.recordingState.isPaused { return "Recording paused" }
-            return viewModel.activeSourceSummary
-        }
-    }
-
-    private var stopMessage: String {
-        let names = viewModel.destinations.filter(\.isEnabled).map(\.platform.displayName)
-        let audience = names.isEmpty ? "Your destinations" : names.joined(separator: ", ")
-        var text = "\(audience) will see the stream end after \(viewModel.elapsedTimeText)."
-        if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
-            text += " Your local recording keeps going."
-        }
-        return text
     }
 
     private func streamAction() {
@@ -310,20 +312,18 @@ struct ContentView: View {
         let status = viewModel.streamStatus
         let label = status.text
         let color: Color = switch status.tone {
-        case .idle: .secondary
-        case .attention: .orange
-        case .live: .red
+        case .idle: StudioStyle.secondaryInk
+        case .attention: StudioStyle.warningInk
+        case .live: StudioStyle.dangerInk
         }
         return HStack(spacing: 6) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(label)
-                .font(.subheadline.weight(.bold))
+            Text(status.tone == .idle ? label.capitalized : label)
+                .font(.body.weight(.semibold))
                 .tracking(0.45)
         }
         .fixedSize()
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(color.opacity(0.12), in: Capsule())
+        .foregroundStyle(color)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Stream status: \(label.capitalized)")
     }
@@ -332,6 +332,11 @@ struct ContentView: View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
                 sourceMenu
+                if viewModel.sourceMode == .slate, !viewModel.layers.contains(where: { $0.visible }),
+                   !viewModel.isEncodingActive, !viewModel.isFocusPreview {
+                    Button("Add Layers…") { viewModel.studioTool = .scenes }
+                        .controlSize(.small).help("Add text, an image or a browser to this blank slate")
+                }
                 if viewModel.replayActive || viewModel.replaySaving {
                     replayControl.buttonStyle(.bordered).controlSize(.small)
                 }
@@ -476,7 +481,7 @@ struct ContentView: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: viewModel.sourceMode.symbolName)
-                    .foregroundStyle(StudioStyle.accentInk)
+                    .foregroundStyle(StudioStyle.secondaryInk)
                 Text(viewModel.activeSourceSummary).font(.headline)
                     .lineLimit(1).truncationMode(.middle)
                 Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
@@ -485,7 +490,7 @@ struct ContentView: View {
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.visible)
-        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 220, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 180, alignment: .leading)
         .foregroundStyle(Color.primary)
         .accessibilityLabel("Preview source, \(viewModel.activeSourceSummary)")
         .help("\(viewModel.activeSourceSummary) · Change capture source")

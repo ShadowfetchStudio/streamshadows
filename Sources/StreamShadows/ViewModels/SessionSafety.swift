@@ -48,17 +48,87 @@ extension StreamViewModel {
     /// must ask first; `toggleStream()` remains the immediate path.
     @discardableResult
     func requestStreamToggle(now: Date = Date()) -> Bool {
-        if streamState.isActive && stopStreamNeedsConfirmation(now: now) {
-            confirmingStreamStop = true
+        guard streamState != .stopping else { return false }
+        if case .live(let start) = streamState, stopStreamNeedsConfirmation(now: now) {
+            pendingStopStart = start
             return true
         }
         toggleStream()
         return false
     }
 
-    func confirmStreamStop() {
-        confirmingStreamStop = false
+    func confirmStreamStop(startedAt start: Date) {
+        // A dialog action may arrive after SwiftUI dismissed its binding.
+        guard streamState == .live(startedAt: start) else { return }
+        pendingStopStart = nil
         stopStream()
+    }
+
+    func destinationStatus(_ platform: StreamingPlatform) -> String {
+        if let route = routes[platform] { return route.title }
+        if failedDestinations.contains(platform) { return "Disconnected" }
+        switch streamState {
+        case .live: return routes.isEmpty ? "Sending" : "Waiting"
+        case .starting: return "Connecting"
+        case .stopping: return "Stopping"
+        case .reconnecting: return "Reconnecting"
+        default: return "Offline"
+        }
+    }
+
+    var stopMessage: String {
+        let sending = destinations.filter { destination in
+            guard destination.isEnabled, !failedDestinations.contains(destination.platform) else { return false }
+            return routes.isEmpty || routes[destination.platform] == .sending
+        }.map(\.platform.displayName)
+        var text = "Broadcast duration \(elapsedTimeText)."
+        if hasNoLiveOutput {
+            text += " No destination is receiving the stream."
+        } else if !sending.isEmpty {
+            text += " This will stop sending to \(sending.joined(separator: ", "))."
+        }
+        if recordingState.isPaused { text += " Your local recording stays paused." }
+        if recordingState.isRecording { text += " Your local recording keeps going." }
+        return text
+    }
+
+    var studioSubtitle: String {
+        if hasNoLiveOutput {
+            if recordingState.isRecording { return "No output · Recording" }
+            if recordingState.isPaused { return "No output · Recording paused" }
+            return "No output"
+        }
+        switch streamState {
+        case .live:
+            if recordingState.isPaused { return "Live · Recording paused" }
+            return recordingState.isRecording ? "Live and recording" : "Live · \(activeSourceSummary)"
+        case .starting: return "Connecting…"
+        case .reconnecting: return "Reconnecting…"
+        case .stopping: return "Stopping…"
+        default:
+            if recordingState.isRecording { return "Recording · \(activeSourceSummary)" }
+            if recordingState.isPaused { return "Recording paused" }
+            return activeSourceSummary
+        }
+    }
+
+    var streamMenuDisabled: Bool {
+        streamState == .stopping || (!streamState.isActive && !canStartStream)
+    }
+
+    func streamMenuTitle(showDuration: Bool) -> String {
+        guard streamState.isLive else { return streamButtonTitle }
+        let suffix = showDuration ? " (\(elapsedTimeText))" : ""
+        return streamButtonTitle + suffix + (stopStreamNeedsConfirmation() ? "…" : "")
+    }
+
+    var recordMenuTitle: String {
+        switch recordingState {
+        case .idle, .error: return "Start Recording…"
+        case .countdown: return "Cancel Countdown"
+        case .stopping: return "Saving…"
+        case .recording, .paused: return "Stop Recording"
+        }
     }
 
     // MARK: - Sleep and wake

@@ -8,28 +8,31 @@ struct PreflightView: View {
 
     var body: some View {
         let checks = (result.map { [$0] } ?? []) + model.preflight
-        let blocked = checks.filter { $0.result == .blocked }.count
+        let blockedChecks = checks.filter { $0.result == .blocked }
+        let blocked = blockedChecks.count
+        let ordered = blockedChecks + checks.filter { $0.result == .caution } + checks.filter { $0.result == .pass }
         let warnings = checks.filter { $0.result == .caution }.count
         let color = blocked > 0 ? StudioStyle.dangerInk : warnings > 0 ? StudioStyle.warningInk : StudioStyle.healthyInk
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Image(systemName: blocked > 0 ? "exclamationmark.octagon.fill" : warnings > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(.title).foregroundStyle(color)
+                    .font(.title).foregroundStyle(color).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(blocked > 0 ? "Setup incomplete" : warnings > 0 ? "Review before going live" : "Local setup ready")
-                        .font(.headline)
+                        .font(.headline).accessibilityAddTraits(.isHeader)
                     Text("Confirm your key and live status in the platform dashboard.")
                         .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
                 }
                 Spacer()
                 Text("\(checks.count - blocked - warnings) of \(checks.count) ready")
-                    .font(.callout.weight(.medium).monospacedDigit()).foregroundStyle(color)
+                    .font(.callout.weight(.medium).monospacedDigit()).fixedSize()
             }
-            .padding(13).background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12).padding(.vertical, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(checks.filter { $0.result != .pass } + checks.filter { $0.result == .pass }) { item in
+                    ForEach(ordered) { item in
                         row(item)
+                        if item.id != ordered.last?.id { Divider().padding(.leading, 28) }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -55,7 +58,12 @@ struct PreflightView: View {
                         }
                     }
                 }.disabled(testing || model.detectedFFmpegPath == nil || model.isEncodingActive)
-                Text("Test uses synthetic video and audio locally.").font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                .help(testDescription)
+                if testing {
+                    ProgressView().controlSize(.small).accessibilityLabel("Testing encoder")
+                }
+                Text(testDescription).font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if !model.streamState.isActive {
                     Button("Go Live") {
@@ -70,11 +78,19 @@ struct PreflightView: View {
         }
     }
 
+    private var testDescription: String {
+        if testing { return "Encoding a local sample…" }
+        if model.detectedFFmpegPath == nil { return "Set up FFmpeg in Output to test the encoder." }
+        if model.isEncodingActive { return "Stop active outputs to test the encoder." }
+        return "Uses synthetic video and audio on this Mac."
+    }
+
     private func row(_ item: PreflightCheck) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: item.result == .pass ? "checkmark.circle.fill" :
                     item.result == .blocked ? "xmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(item.result == .pass ? StudioStyle.healthyInk : item.result == .blocked ? StudioStyle.dangerInk : StudioStyle.warningInk)
+                .frame(width: 18)
                 .accessibilityLabel(item.result == .pass ? "Ready" : item.result == .blocked ? "Blocked" : "Warning")
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.label).fontWeight(.medium)
@@ -85,6 +101,7 @@ struct PreflightView: View {
             if item.result != .pass, let destination = item.destination {
                 Button(destination.rawValue) { model.reviewPreflightIssue(destination) }
                     .controlSize(.small).disabled(testing)
+                    .accessibilityLabel("Review \(item.label) in \(destination.rawValue)")
                     .help("Review \(item.label) in \(destination.rawValue)")
             }
         }.padding(.vertical, 9)
@@ -94,7 +111,7 @@ struct PreflightView: View {
 private struct ReadingStyle: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack {
-            configuration.label.foregroundStyle(.secondary)
+            configuration.label.foregroundStyle(StudioStyle.secondaryInk)
             Spacer()
             configuration.content.fontWeight(.medium)
         }
@@ -108,6 +125,7 @@ struct PerformanceView: View {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 let timing = model.renderTimings
                 let budget = 1000.0 / Double(model.qualityPreset.fps)
+                let utilization = timing.averageMs / budget
                 VStack(alignment: .leading, spacing: 14) {
                     Toggle("Performance mode · limit preview to 12 fps", isOn: $model.performanceMode)
                     GroupBox("Compositor") {
@@ -115,10 +133,12 @@ struct PerformanceView: View {
                             LabeledContent("Output slots", value: timing.frames.formatted())
                             LabeledContent("Missed slots", value: timing.missed.formatted())
                             LabeledContent("Average / peak render time", value: String(format: "%.2f / %.2f ms", timing.averageMs, timing.peakMs))
-                            ProgressView(value: min(1, timing.averageMs / budget))
-                                .tint(timing.averageMs > budget * 0.8 ? .orange : .accentColor)
+                            ProgressView(value: min(1, utilization))
+                                .accessibilityLabel("Average frame budget used")
+                                .accessibilityValue(utilization.formatted(.percent.precision(.fractionLength(0))))
+                                .tint(utilization > 0.8 ? StudioStyle.warningInk : Color.accentColor)
                             Text(String(format: "%.2f ms available per output frame · includes cached frames", budget))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }
                     GroupBox("Encoders") {
@@ -129,8 +149,8 @@ struct PerformanceView: View {
                             if let latency = model.telemetry.pipelineLatencyMs {
                                 LabeledContent("Video pipeline", value: String(format: "%.1f ms", latency))
                             }
-                            if let buffer = model.replayBuffer {
-                                LabeledContent("Replay available", value: "\(buffer.snapshot().duration) seconds")
+                            if model.replayBuffer != nil {
+                                LabeledContent("Replay available", value: "\(model.replayBufferedSeconds) seconds")
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }

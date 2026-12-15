@@ -7,9 +7,8 @@ struct BroadcastStrip: View {
 
     var body: some View {
         let profile = viewModel.publishingProfile
-        HStack(spacing: 16) {
+        HStack(spacing: 10) {
             destinationButton
-            Spacer(minLength: 0)
             separator
 
             if viewModel.hasNoLiveOutput {
@@ -34,9 +33,6 @@ struct BroadcastStrip: View {
                             icon: "timer") { viewModel.openOutput(.video) }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .background(StudioStyle.surfaceSubtle)
     }
 
     private var separator: some View {
@@ -61,11 +57,9 @@ struct BroadcastStrip: View {
                         .foregroundStyle(StudioStyle.accentInk)
                 }
                 if viewModel.hasNoLiveOutput {
-                    metric("Destinations", value: "0 of \(names.count) sending")
-                        .foregroundStyle(StudioStyle.warningInk).fixedSize()
+                    metric("Destinations", value: "0 of \(names.count) sending", ink: StudioStyle.warningInk).fixedSize()
                 } else if !disconnected.isEmpty {
-                    metric("Destinations", value: "\(disconnected.count) disconnected")
-                        .foregroundStyle(StudioStyle.warningInk).fixedSize()
+                    metric("Destinations", value: "\(disconnected.count) disconnected", ink: StudioStyle.warningInk).fixedSize()
                 } else if viewModel.streamState.isActive && !viewModel.routes.isEmpty {
                     let count = viewModel.routes.values.filter { $0 == .sending }.count
                     metric("Destinations", value: "\(count) of \(names.count) sending").fixedSize()
@@ -81,8 +75,11 @@ struct BroadcastStrip: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open destinations")
-        .accessibilityValue(names.map { name in
-            disconnected.contains { $0.displayName == name } ? "\(name), disconnected" : name
+        .accessibilityValue(enabled.isEmpty ? "None selected" : enabled.map { destination in
+            let platform = destination.platform
+            guard viewModel.streamState.isActive else { return platform.displayName }
+            let state = viewModel.destinationStatus(platform)
+            return "\(platform.displayName), \(state)"
         }.joined(separator: ", "))
         .help(names.isEmpty ? "Set up destinations" : "Open settings for " + names.joined(separator: ", "))
     }
@@ -97,10 +94,11 @@ struct BroadcastStrip: View {
             (limited || health == .fair ? StudioStyle.warningInk : StudioStyle.healthyInk)
         let status = connectionStatus(measured: measured, limited: limited, health: health)
         Button { openInspector(.output) } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Connection").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Connection").font(.callout).foregroundStyle(StudioStyle.secondaryInk)
                 Label(status, systemImage: limited ? "arrow.down.right" : "waveform.path.ecg")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.body.weight(.medium))
+                    .lineLimit(1).fixedSize()
                     .foregroundStyle(healthInk)
             }
             .contentShape(Rectangle())
@@ -113,7 +111,7 @@ struct BroadcastStrip: View {
         separator
         ViewThatFits(in: .horizontal) {
             if !viewModel.bitrateHistory.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: 5) {
                     metric("Bitrate", value: measured ? telemetry.bitrate : "—")
                     BitrateSparklineView(samples: viewModel.bitrateHistory, targetKbps: Double(profile.videoKbps), health: health)
                 }
@@ -156,7 +154,7 @@ struct BroadcastStrip: View {
         let blocks = checks.filter { $0.result == .blocked }.count
         let warnings = checks.filter { $0.result == .caution }.count
         let value = blocks > 0 ? (blocks == 1 ? "1 issue" : "\(blocks) issues") :
-                    warnings > 0 ? (warnings == 1 ? "1 warning" : "\(warnings) warnings") : "Local setup ready"
+                    warnings > 0 ? (warnings == 1 ? "1 warning" : "\(warnings) warnings") : "Ready"
         let symbol = blocks > 0 ? "exclamationmark.circle.fill" :
                      warnings > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
         return setupButton("Preflight", value: value, icon: symbol,
@@ -165,7 +163,7 @@ struct BroadcastStrip: View {
         }
     }
 
-    private func setupButton(_ title: String, value: String, icon: String, ink: Color = StudioStyle.accentInk,
+    private func setupButton(_ title: String, value: String, icon: String, ink: Color = StudioStyle.secondaryInk,
                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
@@ -182,10 +180,10 @@ struct BroadcastStrip: View {
     }
 
     private func metric(_ title: String, value: String, ink: Color = .primary) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.callout).foregroundStyle(StudioStyle.secondaryInk)
             Text(value)
-                .font(.system(.body, design: .rounded).weight(.semibold).monospacedDigit())
+                .font(.body.weight(.medium).monospacedDigit())
                 .foregroundStyle(ink)
                 .lineLimit(1)
                 .truncationMode(.middle)

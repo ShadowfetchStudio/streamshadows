@@ -299,12 +299,19 @@ extension LifecycleSafetyTests {
         try Data(repeating: 1, count: 2048).write(to: file)
         let item = try XCTUnwrap(RecordingLibrary.scan(dir).first)
         try Data(repeating: 2, count: 4096).write(to: file)
-        XCTAssertThrowsError(try RecordingLibrary.moveToTrash(item), "A file that changed since listing must not move")
+        // Keep both the original and the replacement on the disposable test volume.
+        let destination = dir.appendingPathComponent("MovedTake.mp4")
+        let move: RecordingLibrary.TrashMover = { url in
+            try FileManager.default.moveItem(at: url, to: destination)
+            return destination
+        }
+        XCTAssertThrowsError(try RecordingLibrary.moveToTrash(item, using: move), "A file that changed since listing must not move")
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
         let current = try XCTUnwrap(RecordingLibrary.scan(dir).first)
-        let trashed = try XCTUnwrap(RecordingLibrary.moveToTrash(current))
-        defer { try? FileManager.default.removeItem(at: trashed) }
+        let trashed = try XCTUnwrap(RecordingLibrary.moveToTrash(current, using: move))
+        XCTAssertEqual(trashed, destination)
+        XCTAssertEqual(try Data(contentsOf: trashed), Data(repeating: 2, count: 4096))
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: trashed.path), "The take must be in the Trash, not deleted")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trashed.path), "The fixture must retain the moved take")
     }
 }

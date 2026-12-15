@@ -198,7 +198,8 @@ public final class StreamViewModel: ObservableObject {
     var recoveryCancellation: CommandCancellation?
     /// Ask before ending a broadcast that has been live for a while.
     @Published var confirmBeforeStopping = true { didSet { storePreference(confirmBeforeStopping, forKey: "confirmBeforeStopping") } }
-    @Published var confirmingStreamStop = false
+    @Published var pendingStopStart: Date?
+    var confirmingStreamStop: Bool { pendingStopStart != nil }
     var pausedForSleep = false
     var sleepObservers: [NSObjectProtocol] = []
     var wakeRecoveryTask: Task<Void, Never>?
@@ -208,7 +209,13 @@ public final class StreamViewModel: ObservableObject {
     var finalizationLimit: TimeInterval = 120
 
     // MARK: - Live State
-    @Published public var streamState: StreamState = .idle
+    @Published public var streamState: StreamState = .idle {
+        didSet {
+            if let start = pendingStopStart, streamState != .live(startedAt: start) {
+                pendingStopStart = nil
+            }
+        }
+    }
     @Published public var isPreviewManuallyPaused = false {
         didSet { updateCompositorConfig() }
     }

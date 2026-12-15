@@ -125,14 +125,20 @@ enum RecordingLibrary {
         return target
     }
 
+    typealias TrashMover = @Sendable (URL) throws -> URL?
+
+    static func systemTrash(_ url: URL) throws -> URL? {
+        var trashed: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+        return trashed as URL?
+    }
+
     /// Move a recording to the Trash, never delete it. Refuses a file that changed
     /// since the Library listed it. Returns the file's location in the Trash.
     @discardableResult
-    static func moveToTrash(_ item: RecordingItem) throws -> URL? {
+    static func moveToTrash(_ item: RecordingItem, using move: TrashMover = systemTrash) throws -> URL? {
         try checkUnchanged(item)
-        var trashed: NSURL?
-        try FileManager.default.trashItem(at: item.url, resultingItemURL: &trashed)
-        return trashed as URL?
+        return try move(item.url)
     }
 
     static func recover(_ item: RecordingItem, ffmpeg: String, cancel: CommandCancellation? = nil) throws -> URL {

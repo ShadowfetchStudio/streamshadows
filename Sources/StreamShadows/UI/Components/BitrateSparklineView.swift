@@ -73,7 +73,7 @@ struct BitrateSparklineView: View {
                 context.fill(Path(ellipseIn: dotRect), with: .color(strokeColor))
             }
         }
-        .frame(width: 78, height: 18)
+        .frame(width: 52, height: 20)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Live bitrate trend")
         .accessibilityValue("\(health.label), \(Int((samples.last ?? 0).rounded())) kbps")

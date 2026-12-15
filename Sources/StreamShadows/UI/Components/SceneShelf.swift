@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SceneShelf: View {
     @ObservedObject var model: StreamViewModel
-
+    @State private var hovered: ScenePreset.ID?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -76,11 +76,19 @@ struct SceneShelf: View {
                 }
             }
             .padding(.horizontal, 8).frame(maxWidth: active ? 145 : 156, minHeight: 32)
-            .foregroundStyle(active ? Color.white : Color.primary)
-            .background(active ? StudioStyle.startButton : Color.primary.opacity(0.06), in: Capsule())
-            .contentShape(Capsule())
+            .foregroundStyle(Color.primary)
+            .background(active ? StudioStyle.accent.opacity(0.16) : Color.primary.opacity(hovered == scene.id ? 0.09 : 0.035),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(active ? StudioStyle.accentInk.opacity(0.6) : StudioStyle.border)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = scene.id }
+            else if hovered == scene.id { hovered = nil }
+        }
         .layoutPriority(active ? 1 : 0)
         .contextMenu {
             Button("Edit Scenes and Layers…") { model.studioTool = .scenes }

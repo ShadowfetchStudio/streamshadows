@@ -33,7 +33,7 @@ struct StudioTools: View {
                 section("Broadcast", tools: [.preflight, .performance])
                 section("Production", tools: [.scenes, .profiles, .recording, .library])
                 Spacer()
-                SettingsLink {
+                Button { model.studioTool = .workspace } label: {
                     Label("Settings…", systemImage: "gearshape")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10).frame(height: 34)
@@ -83,7 +83,6 @@ struct StudioTools: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .background(StudioStyle.canvas)
-        .tint(StudioStyle.accentInk)
     }
 
     private func section(_ heading: String, tools: [StudioTool]) -> some View {
@@ -95,13 +94,13 @@ struct StudioTools: View {
                 Button { model.studioTool = tool } label: {
                     HStack(spacing: 8) {
                         Image(systemName: tool.icon).frame(width: 20)
-                            .foregroundStyle(selected ? Color.white : StudioStyle.accentInk)
+                            .foregroundStyle(selected ? StudioStyle.accentInk : StudioStyle.secondaryInk)
                         Text(tool.rawValue).font(.body.weight(selected ? .semibold : .regular))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10).frame(height: 34)
-                    .foregroundStyle(selected ? Color.white : Color.primary)
-                    .background(selected ? StudioStyle.startButton : .clear, in: RoundedRectangle(cornerRadius: 9))
+                    .foregroundStyle(Color.primary)
+                    .background(selected ? StudioStyle.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 9))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

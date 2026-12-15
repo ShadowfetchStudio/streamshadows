@@ -10,6 +10,10 @@ final class RecordingSession {
     fileprivate var recordingSegmentStartDate: Date?
     fileprivate var countdownTask: Task<Void, Never>?
     fileprivate var warnedAboutSpace = false
+
+    // Partial filenames contain an app-generated UUID, even across folder aliases.
+    var recoveringPartialID: String?
+    var trashingPartialIDs: Set<String> = []
 }
 
 extension StreamViewModel {

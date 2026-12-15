@@ -103,16 +103,47 @@ extension StreamViewModel {
         }
     }
 
+    private func stillSaving(_ item: RecordingItem) -> Bool {
+        let id = item.url.lastPathComponent
+        return recorder.inProgressURL?.lastPathComponent == id || replaySaveURL?.lastPathComponent == id
+    }
+
+    func recoveryRestriction(for item: RecordingItem) -> String? {
+        if recovering { return "Finish or cancel the current recovery first." }
+        if shuttingDown { return "StreamShadows is closing." }
+        if take.trashingPartialIDs.contains(item.url.lastPathComponent) { return "Moving this take to the Trash." }
+        if stillSaving(item) { return "Wait for this take to finish saving." }
+        if detectedFFmpegPath == nil { return "Choose FFmpeg in Output → FFmpeg Engine to recover this take." }
+        return nil
+    }
+
+    func trashRestriction(for item: RecordingItem) -> String? {
+        if shuttingDown { return "StreamShadows is closing." }
+        if stillSaving(item) { return "Wait for this take to finish saving." }
+        if item.partial {
+            if take.recoveringPartialID == item.url.lastPathComponent {
+                return "Finish or cancel recovery before moving the original to the Trash."
+            }
+            if take.trashingPartialIDs.contains(item.url.lastPathComponent) { return "Moving this take to the Trash." }
+        }
+        return nil
+    }
+
     func recoverRecording(_ item: RecordingItem) async {
-        guard !recovering, !shuttingDown, let ffmpeg = detectedFFmpegPath,
-              item.url.lastPathComponent != recorder.inProgressURL?.lastPathComponent,
-              item.url.lastPathComponent != replaySaveURL?.lastPathComponent else { return }
+        guard item.partial, recoveryRestriction(for: item) == nil, let ffmpeg = detectedFFmpegPath else { return }
+        take.recoveringPartialID = item.url.lastPathComponent
         recovering = true
         updateSleepAssertion()
         let cancellation = CommandCancellation()
         recoveryCancellation = cancellation
         let task = Task {
-            defer { recovering = false; recoveryCancellation = nil; updateSleepAssertion() }
+            defer {
+                take.recoveringPartialID = nil
+                recoveryCancellation = nil
+                recoveryTask = nil
+                recovering = false
+                updateSleepAssertion()
+            }
             do {
                 let url = try await Task.detached(priority: .utility) {
                     try RecordingLibrary.recover(item, ffmpeg: ffmpeg, cancel: cancellation)
@@ -130,15 +161,23 @@ extension StreamViewModel {
         }
         recoveryTask = task
         await task.value
-        recoveryTask = nil
     }
 
     /// Move a Library item to the Trash. The take being recorded or saved is never touched.
-    func trashRecording(_ item: RecordingItem) async throws {
-        let busy = [recorder.inProgressURL, replaySaveURL].compactMap { $0?.lastPathComponent }
-        guard !busy.contains(item.url.lastPathComponent) else { throw RecordingLibrary.RecoveryError.changed }
-        try await Task.detached(priority: .utility) { _ = try RecordingLibrary.moveToTrash(item) }.value
-        if lastRecordingURL?.lastPathComponent == item.url.lastPathComponent { lastRecordingURL = nil }
+    func trashRecording(_ item: RecordingItem,
+                        using move: @escaping RecordingLibrary.TrashMover = RecordingLibrary.systemTrash) async throws {
+        guard trashRestriction(for: item) == nil else { throw RecordingLibrary.RecoveryError.changed }
+        if item.partial { take.trashingPartialIDs.insert(item.url.lastPathComponent) }
+        defer { if item.partial { take.trashingPartialIDs.remove(item.url.lastPathComponent) } }
+        let tracked = lastRecordingURL
+        let removedLast = try await Task.detached(priority: .utility) {
+            // Resolve aliases before moving the file, off the main actor. The last take
+            // can be in a different folder with exactly the same filename.
+            let matches = tracked?.resolvingSymlinksInPath() == item.url.resolvingSymlinksInPath()
+            try RecordingLibrary.moveToTrash(item, using: move)
+            return matches
+        }.value
+        if removedLast && lastRecordingURL == tracked { lastRecordingURL = nil }
     }
 
     /// Stop a running recovery. The original take is never modified, so this is always safe.

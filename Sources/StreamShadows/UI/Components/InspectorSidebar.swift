@@ -24,6 +24,8 @@ struct InspectorSidebar: View {
     let outputRequest: Int
     @State private var revealedKeys: Set<StreamingPlatform> = []
     @State private var windowSearchText: String = ""
+    @FocusState private var searchingWindows: Bool
+    @State private var followLogs = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,7 +36,8 @@ struct InspectorSidebar: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 12).frame(height: 44)
+            .padding(.horizontal, 14).frame(height: 46)
+            Divider()
 
             ScrollViewReader { scroll in
                 ScrollView {
@@ -49,8 +52,9 @@ struct InspectorSidebar: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .padding(.horizontal, 14).padding(.vertical, 14)
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .id(selectedTab)
                 .onChange(of: outputRequest, initial: true) {
                     guard selectedTab == .output else { return }
@@ -87,6 +91,10 @@ struct InspectorSidebar: View {
             try? await Task.sleep(for: .seconds(20))
             if !Task.isCancelled { revealedKeys.removeAll() }
         }
+        // Opening Settings leaves the app active, but the studio no longer has focus.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            revealedKeys.removeAll()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             revealedKeys.removeAll()
         }
@@ -95,32 +103,41 @@ struct InspectorSidebar: View {
     // MARK: - Sources Tab
 
     private var sourcesSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    sectionTitle("Source", icon: "rectangle.on.rectangle")
+                    sectionTitle("Capture source", icon: "rectangle.on.rectangle")
                     Spacer()
-                    Button("Layers…") { viewModel.studioTool = .scenes }.buttonStyle(.borderless)
+                    Button("Layers…") { viewModel.studioTool = .scenes }
+                        .controlSize(.small)
                         .help("Edit text, images and browser layers")
                 }
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(StreamSourceMode.allCases) { mode in
                         let selected = viewModel.sourceMode == mode
                         Button { viewModel.chooseMode(mode) } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: mode.symbolName).frame(width: 18)
-                                Text(mode.title).lineLimit(1)
+                                Image(systemName: mode.symbolName)
+                                    .font(.body)
+                                    .foregroundStyle(selected ? StudioStyle.accentInk : StudioStyle.secondaryInk)
+                                    .frame(width: 17)
+                                Text(mode.title)
+                                    .font(.callout.weight(selected ? .semibold : .medium))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(StudioStyle.accentInk)
+                                        .accessibilityHidden(true)
+                                }
                             }
-                            .font(.callout.weight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                            .foregroundStyle(selected ? Color.white : .primary)
-                            .background(selected ? StudioStyle.startButton : StudioStyle.surface, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? .clear : StudioStyle.border, lineWidth: 1)
-                            }
-                            .contentShape(Rectangle())
+                            .frame(minHeight: 23)
+                            .modifier(CaptureRowSurface(selected: selected))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(mode.title)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .help(mode == .slate ? "Switch to a title card and mute both sources" : "Switch to \(mode.title)")
                     }
@@ -150,8 +167,13 @@ struct InspectorSidebar: View {
                             Button {
                                 Task { await viewModel.refreshScreenSources() }
                             } label: {
-                                Image(systemName: "arrow.clockwise")
+                                if viewModel.refreshingScreenSources {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                }
                             }
+                            .frame(width: 22, height: 22)
                             .buttonStyle(.borderless)
                             .disabled(viewModel.refreshingScreenSources)
                             .accessibilityLabel("Refresh capture sources")
@@ -171,30 +193,30 @@ struct InspectorSidebar: View {
 
                         if viewModel.screenTargetMode == .display {
                             if viewModel.displays.isEmpty {
-                                Text("No displays detected.")
+                                Text(viewModel.refreshingScreenSources ? "Looking for displays…" : "Connect a display, then refresh the list.")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(StudioStyle.secondaryInk)
                             } else {
                                 if viewModel.selectedDisplayID == nil {
                                     HStack(spacing: 8) {
                                         Image(systemName: "exclamationmark.triangle.fill")
-                                            .foregroundStyle(.orange)
+                                            .foregroundStyle(StudioStyle.warningInk)
                                             .font(.caption)
                                         Text("Saved display unavailable.")
                                             .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(StudioStyle.secondaryInk)
                                         Spacer()
                                         Button("Use Main") {
                                             viewModel.selectPrimaryDisplay()
                                         }
                                         .buttonStyle(.borderedProminent)
                                         .tint(StudioStyle.startButton)
-                                        .controlSize(.mini)
+                                        .controlSize(.small)
                                     }
                                     .padding(8)
                                     .background(
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(Color.orange.opacity(0.12))
+                                            .fill(StudioStyle.warningInk.opacity(0.08))
                                     )
                                 }
 
@@ -208,7 +230,7 @@ struct InspectorSidebar: View {
                                             HStack(spacing: 9) {
                                                 Image(systemName: "display")
                                                     .font(.body.weight(.medium))
-                                                    .foregroundStyle(isSelected ? StudioStyle.accentInk : Color.secondary)
+                                                    .foregroundStyle(isSelected ? StudioStyle.accentInk : StudioStyle.secondaryInk)
                                                     .frame(width: 30, height: 30)
                                                     .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
                                                 VStack(alignment: .leading, spacing: 3) {
@@ -217,7 +239,7 @@ struct InspectorSidebar: View {
                                                         .lineLimit(2)
                                                     Text(display.subtitleLabel)
                                                         .font(.caption.monospacedDigit())
-                                                        .foregroundStyle(.secondary)
+                                                        .foregroundStyle(StudioStyle.secondaryInk)
                                                 }
                                                 Spacer(minLength: 3)
                                                 if isSelected { selectionIndicator(hasFrame: isLiveFrame) }
@@ -241,9 +263,9 @@ struct InspectorSidebar: View {
                         } else {
                             if viewModel.windows.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text("No shareable windows found. Open an app or game, then click Refresh.")
+                                    Text(viewModel.refreshingScreenSources ? "Looking for windows…" : "Open an app or game, then refresh the list.")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(StudioStyle.secondaryInk)
                                     Button {
                                         Task { await viewModel.refreshScreenSources() }
                                     } label: {
@@ -258,18 +280,20 @@ struct InspectorSidebar: View {
                                 HStack(spacing: 6) {
                                     Image(systemName: "magnifyingglass")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(StudioStyle.secondaryInk)
                                     TextField("Filter windows…", text: $windowSearchText)
                                         .textFieldStyle(.plain)
                                         .font(.callout)
+                                        .focused($searchingWindows)
                                         .accessibilityLabel("Filter windows")
                                     if !windowSearchText.isEmpty {
                                         Button {
                                             windowSearchText = ""
+                                            searchingWindows = true
                                         } label: {
                                             Image(systemName: "xmark.circle.fill")
                                                 .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(StudioStyle.secondaryInk)
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel("Clear window filter")
@@ -281,12 +305,19 @@ struct InspectorSidebar: View {
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                                         .fill(StudioStyle.canvas)
                                 )
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .strokeBorder(searchingWindows ? StudioStyle.accentInk : StudioStyle.border,
+                                                      lineWidth: searchingWindows ? 2 : 1)
+                                        .allowsHitTesting(false)
+                                }
 
                                 let filteredWindows = viewModel.windows.filter { $0.matchesSearch(windowSearchText) }
                                 if filteredWindows.isEmpty {
-                                    Text("No windows match \"\(windowSearchText)\".")
+                                    Text("No matching windows. Try a different name.")
+                                        .fixedSize(horizontal: false, vertical: true)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(StudioStyle.secondaryInk)
                                         .padding(.vertical, 4)
                                 } else {
                                     ScrollView {
@@ -300,9 +331,9 @@ struct InspectorSidebar: View {
                                 }
                             }
 
-                            Text("Games on another Space are labeled “Other Space.” For exclusive fullscreen, choose Full Screen.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            Text("For exclusive fullscreen games, choose Full Screen.")
+                                .font(.caption)
+                                .foregroundStyle(StudioStyle.secondaryInk)
                         }
 
                     }
@@ -316,9 +347,9 @@ struct InspectorSidebar: View {
                         sectionTitle("Camera", icon: "video")
 
                         if viewModel.cameras.isEmpty {
-                            Text("No camera detected.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text("Connect a camera. It will appear here automatically.")
+                                .font(.callout)
+                                .foregroundStyle(StudioStyle.secondaryInk)
                         } else {
                             Picker("Select Camera", selection: Binding(
                                 get: { viewModel.selectedCameraID ?? "" },
@@ -331,7 +362,7 @@ struct InspectorSidebar: View {
                             .labelsHidden()
                         }
 
-                        Toggle("Mirror Camera Horizontally", isOn: $viewModel.mirrorCamera)
+                        Toggle("Mirror camera horizontally", isOn: $viewModel.mirrorCamera)
                             .font(.callout)
 
                         if viewModel.sourceMode == .screenWithCameraPiP {
@@ -351,15 +382,13 @@ struct InspectorSidebar: View {
                         title: "Screen Recording",
                         granted: viewModel.hasScreenPermission,
                         action: { viewModel.requestScreenPermission() },
-                        settingsPane: "Privacy_ScreenCapture",
-                        previewAsks: viewModel.sourceMode.usesScreen
+                        settingsPane: "Privacy_ScreenCapture"
                     )
                     permissionRow(
                         title: "Camera",
                         granted: viewModel.hasCameraPermission,
                         action: { viewModel.requestCameraPermission() },
-                        settingsPane: "Privacy_Camera",
-                        previewAsks: viewModel.sourceMode == .cameraOnly
+                        settingsPane: "Privacy_Camera"
                     )
                     permissionRow(
                         title: "Microphone",
@@ -388,7 +417,7 @@ struct InspectorSidebar: View {
                         .accessibilityHidden(true)
                 } else {
                     Image(systemName: "macwindow")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(StudioStyle.secondaryInk)
                         .frame(width: 28)
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -402,8 +431,8 @@ struct InspectorSidebar: View {
                             .truncationMode(.middle)
                     }
                     Text(win.isOnScreen ? win.resolutionLabel : "\(win.resolutionLabel) · Other Space")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(StudioStyle.secondaryInk)
                 }
                 Spacer(minLength: 3)
                 if isSelected { selectionIndicator(hasFrame: isLiveFrame) }
@@ -420,14 +449,15 @@ struct InspectorSidebar: View {
     private func selectionIndicator(hasFrame: Bool) -> some View {
         Image(systemName: hasFrame ? "checkmark.circle.fill" : "hourglass")
             .font(.callout.weight(.semibold))
-            .foregroundStyle(hasFrame ? StudioStyle.accentInk : Color.secondary)
+            .foregroundStyle(hasFrame ? StudioStyle.accentInk : StudioStyle.secondaryInk)
             .accessibilityHidden(true)
     }
 
     private func sectionTitle(_ title: String, icon: String) -> some View {
         HStack(spacing: 7) {
             Image(systemName: icon)
-                .foregroundStyle(StudioStyle.accentInk)
+                .foregroundStyle(StudioStyle.secondaryInk)
+                .frame(width: 17)
                 .accessibilityHidden(true)
             Text(title).accessibilityAddTraits(.isHeader)
         }
@@ -438,22 +468,20 @@ struct InspectorSidebar: View {
         title: String,
         granted: Bool,
         action: @escaping () -> Void,
-        settingsPane: String,
-        previewAsks: Bool = false
+        settingsPane: String
     ) -> some View {
         HStack {
-            Image(systemName: granted ? "checkmark.circle.fill" : "circle")
+            Image(systemName: granted ? "checkmark.circle.fill" : "lock")
                 .foregroundStyle(granted ? StudioStyle.healthyInk : StudioStyle.secondaryInk)
                 .accessibilityHidden(true)
             Text(title).font(.callout)
+                .accessibilityLabel(granted ? title : "\(title), access needed")
             Spacer(minLength: 4)
             if granted {
                 Text("Allowed").font(.callout).foregroundStyle(StudioStyle.secondaryInk)
             } else {
-                if !previewAsks {
-                    Button("Allow", action: action).controlSize(.small)
-                        .accessibilityLabel("Allow \(title)")
-                }
+                Button("Allow", action: action).controlSize(.small)
+                    .accessibilityLabel("Allow \(title)")
                 Button { viewModel.openSystemSettingsPrivacy(settingsPane) } label: {
                     Image(systemName: "gearshape").frame(width: 22, height: 20)
                 }
@@ -480,7 +508,7 @@ struct InspectorSidebar: View {
                         LabeledContent("Preset", value: viewModel.qualityPreset.rawValue)
                         LabeledContent("Encoder", value: viewModel.encoderPreference == .hardwareVideoToolbox ? "VideoToolbox" : "x264")
                         Label("Stop streaming, recording and replay to change video settings.", systemImage: "lock")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(StudioStyle.secondaryInk)
                     } else {
                         Picker("Canvas orientation", selection: Binding(
                             get: { viewModel.qualityPreset.portrait }, set: viewModel.selectOrientation
@@ -496,7 +524,7 @@ struct InspectorSidebar: View {
                             }
                         }
                         .labelsHidden()
-                        Text("Encoder").font(.subheadline.weight(.semibold))
+                        Text("Encoder").font(.callout.weight(.medium))
                         Picker("Encoder", selection: $viewModel.encoderPreference) {
                             Text("VideoToolbox").tag(VideoEncoderPreference.hardwareVideoToolbox)
                             Text("x264").tag(VideoEncoderPreference.softwareX264)
@@ -505,6 +533,7 @@ struct InspectorSidebar: View {
                         .help("VideoToolbox uses Apple hardware. x264 uses the CPU.")
                     }
 
+                    Divider()
                     if viewModel.sourceMode.usesScreen {
                         Toggle("Crop screen to fill canvas", isOn: $viewModel.fillScreen)
                             .help("Center-crops the screen to the output aspect ratio.")
@@ -512,10 +541,15 @@ struct InspectorSidebar: View {
                     Toggle("Performance mode", isOn: $viewModel.performanceMode)
                         .help("Limits preview to 12 fps and 640 pixels on the long edge. Output quality is unchanged.")
 
+                }
+            }.id(OutputSection.video)
+
+            GroupBox {
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionTitle("Stream connection", icon: "antenna.radiowaves.left.and.right")
                     if viewModel.streamState.isActive {
                         LabeledContent("Stream latency", value: viewModel.latencyMode.shortLabel)
                     } else {
-                        Text("Stream latency").font(.subheadline.weight(.semibold))
                         Picker("Stream latency", selection: $viewModel.latencyMode) {
                             ForEach(StreamLatencyMode.allCases) { mode in Text(mode.shortLabel).tag(mode) }
                         }
@@ -533,7 +567,7 @@ struct InspectorSidebar: View {
                         .font(.callout)
                         .padding(.top, 4)
                 }
-            }.id(OutputSection.video)
+            }
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
@@ -543,7 +577,7 @@ struct InspectorSidebar: View {
                         if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
                             Text(viewModel.recordingElapsedText)
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(viewModel.recordingState.isPaused ? .orange : .red)
+                                .foregroundStyle(viewModel.recordingState.isPaused ? StudioStyle.warningInk : StudioStyle.dangerInk)
                         }
                     }
 
@@ -573,24 +607,26 @@ struct InspectorSidebar: View {
                         encoder: viewModel.encoderPreference,
                         highQuality: viewModel.highQualityRecording
                     ))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(StudioStyle.secondaryInk)
 
-                    Toggle("Ask where to save when clicking Record", isOn: $viewModel.askRecordingLocationOnRecord)
+                    Divider()
+                    Toggle("Ask where to save on Record", isOn: $viewModel.askRecordingLocationOnRecord)
                         .font(.callout)
 
-                    Toggle("3-second countdown before recording", isOn: $viewModel.recordingCountdownEnabled)
+                    Toggle("Start with a 3-second countdown", isOn: $viewModel.recordingCountdownEnabled)
                         .font(.callout)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Default Folder")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        Text("Default folder")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(StudioStyle.secondaryInk)
                         Text(viewModel.recordingDirectoryPath)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(StudioStyle.secondaryInk)
                             .lineLimit(2)
                             .truncationMode(.middle)
+                            .help(viewModel.recordingDirectoryPath)
                             .textSelection(.enabled)
                     }
 
@@ -624,12 +660,12 @@ struct InspectorSidebar: View {
                         Spacer()
                         if viewModel.detectedFFmpegPath != nil {
                             Label("Detected", systemImage: "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(StudioStyle.accentInk)
+                                .font(.callout)
+                                .foregroundStyle(StudioStyle.healthyInk)
                         } else {
                             Label("Missing", systemImage: "exclamationmark.triangle")
-                                .font(.caption)
-                                .foregroundStyle(.primary)
+                                .font(.callout)
+                                .foregroundStyle(StudioStyle.warningInk)
                         }
                         Button {
                             viewModel.refreshFFmpegDetection()
@@ -643,21 +679,21 @@ struct InspectorSidebar: View {
 
                     if let path = viewModel.detectedFFmpegPath {
                         Text(path)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(StudioStyle.secondaryInk)
                             .textSelection(.enabled)
                     } else if viewModel.customFFmpegPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text("Install FFmpeg with Homebrew (`brew install ffmpeg`) or enter its executable path.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(StudioStyle.secondaryInk)
                     } else {
                         Text("Enter the path to an executable FFmpeg file, or clear the field for automatic detection.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(StudioStyle.secondaryInk)
                     }
 
                     HStack(spacing: 6) {
-                        TextField("Custom FFmpeg path (optional)", text: $viewModel.customFFmpegPath)
+                        TextField("Custom path", text: $viewModel.customFFmpegPath)
                             .textFieldStyle(.roundedBorder)
                             .font(.caption.monospaced())
                             .accessibilityLabel("Custom FFmpeg executable path")
@@ -675,7 +711,7 @@ struct InspectorSidebar: View {
                                 viewModel.clearCustomFFmpegPath()
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(StudioStyle.secondaryInk)
                             }
                             .buttonStyle(.borderless)
                             .disabled(viewModel.isEncodingActive)
@@ -705,40 +741,49 @@ struct InspectorSidebar: View {
                         .disabled(viewModel.logs.isEmpty)
                     }
 
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 4) {
-                                if viewModel.logs.isEmpty {
-                                    Text("No log messages yet.")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                } else {
+                    if viewModel.logs.isEmpty {
+                        Text("Connection messages will appear here.")
+                            .font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                    } else {
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 6) {
                                     ForEach(Array(viewModel.logs.enumerated()), id: \.offset) { index, line in
                                         Text(line)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
+                                            .font(.caption.monospaced())
                                             .textSelection(.enabled)
                                             .id(index)
                                     }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            // The log rotates at 250 entries. A count-only observer misses new messages.
+                            .onChange(of: InspectorLogTail(lines: viewModel.logs, following: followLogs), initial: true) {
+                                _, tail in
+                                if let index = tail.target { proxy.scrollTo(index, anchor: .bottom) }
+                            }
                         }
-                        .onChange(of: viewModel.logs.count) { _, count in
-                            guard count > 0 else { return }
-                            proxy.scrollTo(count - 1, anchor: .bottom)
-                        }
+                        .frame(height: 150)
+                        .padding(8)
+                        .background(StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 7))
+                        Toggle("Follow new messages", isOn: $followLogs).font(.callout)
                     }
-                    .frame(height: 150)
-                    .padding(8)
-                    .background(StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 7))
                 }
             }.id(OutputSection.logs)
         }
     }
 }
 
+struct InspectorLogTail: Equatable {
+    let lines: [String]
+    let following: Bool
+
+    var target: Int? { following ? lines.indices.last : nil }
+}
+
 private struct InspectorGroupStyle: GroupBoxStyle {
+    @Environment(\.colorSchemeContrast) private var contrast
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.content
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -746,7 +791,7 @@ private struct InspectorGroupStyle: GroupBoxStyle {
             .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(StudioStyle.border, lineWidth: 1)
+                    .strokeBorder(contrast == .increased ? StudioStyle.secondaryInk : StudioStyle.border, lineWidth: 1)
                     .allowsHitTesting(false)
             }
     }
@@ -754,17 +799,27 @@ private struct InspectorGroupStyle: GroupBoxStyle {
 
 private struct CaptureRowSurface: ViewModifier {
     let selected: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovering = false
 
     func body(content: Content) -> some View {
+        let strong = contrast == .increased
+        let outline = selected ? StudioStyle.accentInk : (strong || hovering ? StudioStyle.secondaryInk : StudioStyle.border)
         content
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? StudioStyle.accent.opacity(0.13) : StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+            .background {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? StudioStyle.accent.opacity(0.08) : Color.primary.opacity(hovering ? 0.04 : 0))
+                    .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                    .allowsHitTesting(false)
+            }
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(selected ? StudioStyle.accent.opacity(0.65) : StudioStyle.border, lineWidth: 1)
+                    .strokeBorder(outline, lineWidth: strong && selected ? 2 : 1)
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
+            .onHover { hovering = $0 }
     }
 }

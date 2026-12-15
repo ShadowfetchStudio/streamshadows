@@ -1,6 +1,15 @@
 import SwiftUI
 import QuickLook
 
+/// Both the row menu and the context menu share this ordered set of actions.
+enum LibraryAction: Hashable {
+    case preview, open, rename, copyPath, reveal, trash
+
+    static func actions(for item: RecordingItem) -> [Self] {
+        item.partial ? [.reveal, .trash] : [.preview, .open, .rename, .copyPath, .reveal, .trash]
+    }
+}
+
 struct LibraryView: View {
     @ObservedObject var model: StreamViewModel
     @State private var items: [RecordingItem] = []
@@ -62,9 +71,18 @@ struct LibraryView: View {
                     Button("Cancel Recovery", action: model.cancelRecovery).controlSize(.small)
                 }
             }
+            if !loading && !model.recovering && model.detectedFFmpegPath == nil,
+               let partial = results.visible.first, partial.partial,
+               let issue = model.recoveryRestriction(for: partial) {
+                Label(issue, systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(StudioStyle.warningInk)
+            }
             if let error { Text(error).foregroundStyle(StudioStyle.dangerInk).textSelection(.enabled) }
             if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else if items.isEmpty {
+            else if items.isEmpty && error != nil {
+                ContentUnavailableView("Couldn’t Load Recordings", systemImage: "folder.badge.questionmark",
+                                       description: Text("Check folder access, then refresh the Library."))
+            } else if items.isEmpty {
                 ContentUnavailableView("No Recordings Yet", systemImage: "film.stack",
                                        description: Text("MP4, MKV and MOV files in your recording folder appear here."))
             } else if results.visible.isEmpty {
@@ -120,9 +138,6 @@ struct LibraryView: View {
         }
         .onChange(of: model.lastRecordingURL) { refresh += 1 }
         .onChange(of: model.recordingDirectoryPath) { refresh += 1 }
-        .onDeleteCommand {
-            if let item = results.item(selection) { trashing = item }
-        }
         .confirmationDialog(trashing.map { "Move “\($0.title)” to the Trash?" } ?? "",
                             isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
                             presenting: trashing) { item in
@@ -131,8 +146,8 @@ struct LibraryView: View {
                     do {
                         try await model.trashRecording(item)
                         model.statusBanner = "Moved \(item.title) to the Trash."
+                        refresh += 1
                     } catch { self.error = "Could not move \(item.title) to the Trash. \(error.localizedDescription)" }
-                    refresh += 1
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -173,17 +188,13 @@ struct LibraryView: View {
             }
         }
         .listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 12))
+        .onDeleteCommand {
+            guard let item = results.item(selection) else { return }
+            if let issue = model.trashRestriction(for: item) { error = issue }
+            else { trashing = item }
+        }
         .contextMenu(forSelectionType: URL.self) { urls in
-            if let item = results.item(urls.first) {
-                if !item.partial {
-                    Button("Quick Look") { preview = item.url }
-                    fileActions(item)
-                    Divider()
-                }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
-                Divider()
-                Button("Move to Trash…", role: .destructive) { trashing = item }
-            }
+            if let item = results.item(urls.first) { fileActions(item) }
         } primaryAction: { urls in
             if let item = results.item(urls.first), !item.partial { preview = item.url }
         }
@@ -197,17 +208,32 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func fileActions(_ item: RecordingItem) -> some View {
-        Button("Open") { NSWorkspace.shared.open(item.url) }
-        Button("Rename…") {
-            filename = item.url.deletingPathExtension().lastPathComponent
-            rename = item
+        ForEach(LibraryAction.actions(for: item), id: \.self) { action in
+            switch action {
+            case .preview:
+                Button("Quick Look") { preview = item.url }
+            case .open:
+                Button("Open") { NSWorkspace.shared.open(item.url) }
+            case .rename:
+                Button("Rename…") {
+                    filename = item.url.deletingPathExtension().lastPathComponent
+                    rename = item
+                }
+            case .copyPath:
+                Button("Copy File Path") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(item.url.path, forType: .string)
+                }
+            case .reveal:
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+            case .trash:
+                let issue = model.trashRestriction(for: item)
+                Divider()
+                Button("Move to Trash…", role: .destructive) { trashing = item }
+                    .disabled(issue != nil)
+                    .help(issue ?? "Move this take to the Trash after confirmation")
+            }
         }
-        Button("Copy File Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(item.url.path, forType: .string)
-        }
-        Divider()
-        Button("Move to Trash…", role: .destructive) { trashing = item }
     }
 
     private func itemRow(_ item: RecordingItem) -> some View {
@@ -226,16 +252,19 @@ struct LibraryView: View {
             }
             Spacer(minLength: 4)
             if item.partial {
+                let issue = model.recoveryRestriction(for: item)
                 Button("Recover Copy") {
                     Task { await model.recoverRecording(item); refresh += 1 }
-                }.disabled(model.recovering || model.detectedFFmpegPath == nil)
-                    .help("Attempt to repair a copy and keep the original file")
+                }
+                .disabled(issue != nil)
+                .accessibilityLabel("Recover copy of \(item.title)")
+                .help(issue ?? "Attempt to repair a copy and keep the original file")
             } else {
                 Button("Preview") { preview = item.url }
                     .accessibilityLabel("Preview \(item.title)")
-                Menu { fileActions(item) } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Options for \(item.title)")
             }
+            Menu { fileActions(item) } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Options for \(item.title)")
             Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
                 Image(systemName: "folder")
             }.help("Reveal in Finder").accessibilityLabel("Reveal \(item.title) in Finder")

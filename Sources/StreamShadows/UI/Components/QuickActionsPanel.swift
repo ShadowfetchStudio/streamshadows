@@ -82,9 +82,12 @@ struct QuickActionsPanel: View {
         Button { model.runQuickAction(item.id) } label: {
             HStack(spacing: 10) {
                 Image(systemName: item.symbol).font(.title3.weight(.medium))
-                    .foregroundStyle(StudioStyle.accentInk).frame(width: 25)
+                    .foregroundStyle(selected ? StudioStyle.accentInk : StudioStyle.secondaryInk).frame(width: 25)
                 Text(item.title).font(.body.weight(.medium)).lineLimit(1)
                 Spacer()
+                if selected {
+                    Image(systemName: "return").foregroundStyle(StudioStyle.secondaryInk).accessibilityHidden(true)
+                }
                 Text(item.group).font(.callout).foregroundStyle(StudioStyle.secondaryInk).fixedSize()
                 if let shortcut = item.shortcut { KeyCap(text: shortcut) }
             }

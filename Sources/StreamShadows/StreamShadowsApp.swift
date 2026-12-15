@@ -121,7 +121,7 @@ struct StreamShadowsApp: App {
 
     var body: some Scene {
         Window("StreamShadows", id: "main") {
-            ContentView(viewModel: viewModel)
+            StudioWindow(viewModel: viewModel)
                 .preferredColorScheme(viewModel.studioAppearance.colorScheme)
                 .frame(minWidth: 900, minHeight: 640)
                 .task { await viewModel.bootstrap() }
@@ -200,7 +200,7 @@ struct StreamShadowsApp: App {
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(!viewModel.replayActive || viewModel.replaySaving)
                 Divider()
-                Button(viewModel.recordingState.isActive ? "Stop Recording" : "Start Recording…") {
+                Button(viewModel.recordMenuTitle) {
                     viewModel.toggleRecording()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
@@ -214,11 +214,11 @@ struct StreamShadowsApp: App {
 
                 Divider()
 
-                Button(viewModel.streamState.isActive ? "Stop Stream…" : viewModel.reviewBeforeLive ? "Review Before Going Live…" : "Go Live") {
+                Button(viewModel.streamMenuTitle(showDuration: false)) {
                     if viewModel.requestStreamToggle() { viewModel.revealStudio?() }
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
-                .disabled(!viewModel.streamState.isActive && !viewModel.canStartStream)
+                .disabled(viewModel.streamMenuDisabled)
 
                 Divider()
 
@@ -303,7 +303,7 @@ struct StreamShadowsApp: App {
 
         Divider()
 
-        Button(viewModel.recordingState.isActive ? "Stop Recording (\(viewModel.recordingElapsedText))" : "Start Recording…") {
+        Button(viewModel.recordMenuTitle + (viewModel.recordingState.isRecording || viewModel.recordingState.isPaused ? " (\(viewModel.recordingElapsedText))" : "")) {
             viewModel.toggleRecording()
         }
         .disabled(viewModel.recordingState == .stopping || (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
@@ -314,10 +314,10 @@ struct StreamShadowsApp: App {
             }
         }
 
-        Button(viewModel.streamState.isActive ? "Stop Stream (\(viewModel.elapsedTimeText))…" : viewModel.reviewBeforeLive ? "Review Before Going Live…" : "Go Live") {
+        Button(viewModel.streamMenuTitle(showDuration: true)) {
             if viewModel.requestStreamToggle() { viewModel.revealStudio?() }
         }
-        .disabled(!viewModel.streamState.isActive && !viewModel.canStartStream)
+        .disabled(viewModel.streamMenuDisabled)
 
         Divider()
 
