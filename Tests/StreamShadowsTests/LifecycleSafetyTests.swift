@@ -289,3 +289,22 @@ final class LifecycleSafetyTests: XCTestCase {
         vm.streamState = .idle
     }
 }
+
+extension LifecycleSafetyTests {
+    func testMoveToTrashRefusesAChangedFileAndNeverDeletes() throws {
+        let dir = TestStorage.root.appendingPathComponent("ss-trash-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Take.mp4")
+        try Data(repeating: 1, count: 2048).write(to: file)
+        let item = try XCTUnwrap(RecordingLibrary.scan(dir).first)
+        try Data(repeating: 2, count: 4096).write(to: file)
+        XCTAssertThrowsError(try RecordingLibrary.moveToTrash(item), "A file that changed since listing must not move")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        let current = try XCTUnwrap(RecordingLibrary.scan(dir).first)
+        let trashed = try XCTUnwrap(RecordingLibrary.moveToTrash(current))
+        defer { try? FileManager.default.removeItem(at: trashed) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trashed.path), "The take must be in the Trash, not deleted")
+    }
+}

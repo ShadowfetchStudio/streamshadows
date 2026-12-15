@@ -19,6 +19,7 @@ struct LibraryView: View {
     @State private var error: String?
     @State private var refresh = 0
     @State private var loading = true
+    @State private var trashing: RecordingItem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -53,7 +54,14 @@ struct LibraryView: View {
                     ForEach(LibraryFilter.Order.allCases) { sort in Text(sort.rawValue).tag(sort) }
                 }.labelsHidden().fixedSize().accessibilityLabel("Sort by")
             }
-            if model.recovering { ProgressView("Recovering a copy…").controlSize(.small) }
+            if model.recovering {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Recovering a copy… The original is not changed.").font(.callout)
+                    Spacer()
+                    Button("Cancel Recovery", action: model.cancelRecovery).controlSize(.small)
+                }
+            }
             if let error { Text(error).foregroundStyle(StudioStyle.dangerInk).textSelection(.enabled) }
             if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             else if items.isEmpty {
@@ -112,6 +120,27 @@ struct LibraryView: View {
         }
         .onChange(of: model.lastRecordingURL) { refresh += 1 }
         .onChange(of: model.recordingDirectoryPath) { refresh += 1 }
+        .onDeleteCommand {
+            if let item = results.item(selection) { trashing = item }
+        }
+        .confirmationDialog(trashing.map { "Move “\($0.title)” to the Trash?" } ?? "",
+                            isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
+                            presenting: trashing) { item in
+            Button("Move to Trash", role: .destructive) {
+                Task {
+                    do {
+                        try await model.trashRecording(item)
+                        model.statusBanner = "Moved \(item.title) to the Trash."
+                    } catch { self.error = "Could not move \(item.title) to the Trash. \(error.localizedDescription)" }
+                    refresh += 1
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text(item.partial
+                 ? "This interrupted take can no longer be recovered from the Library. You can still restore it from the Trash."
+                 : "\(LocalRecorder.formatByteCount(item.size)) will move to the Trash. You can restore it from there.")
+        }
         .alert("Rename recording", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }),
                presenting: rename) { item in
             TextField("Filename without extension", text: $filename)
@@ -152,6 +181,8 @@ struct LibraryView: View {
                     Divider()
                 }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                Divider()
+                Button("Move to Trash…", role: .destructive) { trashing = item }
             }
         } primaryAction: { urls in
             if let item = results.item(urls.first), !item.partial { preview = item.url }
@@ -175,6 +206,8 @@ struct LibraryView: View {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.url.path, forType: .string)
         }
+        Divider()
+        Button("Move to Trash…", role: .destructive) { trashing = item }
     }
 
     private func itemRow(_ item: RecordingItem) -> some View {

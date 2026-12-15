@@ -133,6 +133,14 @@ extension StreamViewModel {
         recoveryTask = nil
     }
 
+    /// Move a Library item to the Trash. The take being recorded or saved is never touched.
+    func trashRecording(_ item: RecordingItem) async throws {
+        let busy = [recorder.inProgressURL, replaySaveURL].compactMap { $0?.lastPathComponent }
+        guard !busy.contains(item.url.lastPathComponent) else { throw RecordingLibrary.RecoveryError.changed }
+        try await Task.detached(priority: .utility) { _ = try RecordingLibrary.moveToTrash(item) }.value
+        if lastRecordingURL?.lastPathComponent == item.url.lastPathComponent { lastRecordingURL = nil }
+    }
+
     /// Stop a running recovery. The original take is never modified, so this is always safe.
     func cancelRecovery() {
         recoveryCancellation?.cancel()

@@ -125,6 +125,16 @@ enum RecordingLibrary {
         return target
     }
 
+    /// Move a recording to the Trash, never delete it. Refuses a file that changed
+    /// since the Library listed it. Returns the file's location in the Trash.
+    @discardableResult
+    static func moveToTrash(_ item: RecordingItem) throws -> URL? {
+        try checkUnchanged(item)
+        var trashed: NSURL?
+        try FileManager.default.trashItem(at: item.url, resultingItemURL: &trashed)
+        return trashed as URL?
+    }
+
     static func recover(_ item: RecordingItem, ffmpeg: String, cancel: CommandCancellation? = nil) throws -> URL {
         guard isPartial(item.url), item.partial else { throw RecoveryError.changed }
         try checkUnchanged(item)
