@@ -5,6 +5,8 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var inspectorTab: InspectorTab
     @State private var outputRequest = 0
+    @State private var slowSaveURL: URL?
+    @State private var confirmForceStop = false
 
     init(viewModel: StreamViewModel, inspectorTab: InspectorTab = .sources) {
         self.viewModel = viewModel
@@ -50,6 +52,25 @@ struct ContentView: View {
             StudioTools(model: viewModel)
         }
         .tint(StudioStyle.accent)
+        .task(id: viewModel.recordingState == .stopping) {
+            slowSaveURL = nil
+            confirmForceStop = false
+            guard viewModel.recordingState == .stopping, let url = viewModel.recorder.inProgressURL else { return }
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled, viewModel.recordingState == .stopping,
+                  viewModel.recorder.inProgressURL == url else { return }
+            slowSaveURL = url
+        }
+        .confirmationDialog("Stop saving this recording?", isPresented: $confirmForceStop) {
+            Button("Force Stop", role: .destructive) {
+                guard viewModel.recordingState == .stopping, let slowSaveURL,
+                      viewModel.recorder.inProgressURL == slowSaveURL else { return }
+                viewModel.recorder.forceStop()
+            }
+            Button("Keep Waiting", role: .cancel) {}
+        } message: {
+            Text("Force stopping can leave an incomplete recording. If possible, wait for the file to finish saving.")
+        }
     }
 
     private var header: some View {
@@ -96,12 +117,17 @@ struct ContentView: View {
                 .help(viewModel.recordingState.isPaused ? "Resume recording (⌘⇧P)" : "Pause recording (⌘⇧P)")
             }
 
-            Button(action: viewModel.toggleRecording) {
-                Label(recordButtonTitle, systemImage: viewModel.recordingState.isActive ? "stop.circle.fill" : "record.circle")
+            if slowSaveURL != nil, viewModel.recordingState == .stopping {
+                Button("Force Stop…", role: .destructive) { confirmForceStop = true }
+                    .help("Saving is taking longer than expected. Stop only if FFmpeg is stuck.")
+            } else {
+                Button(action: viewModel.toggleRecording) {
+                    Label(recordButtonTitle, systemImage: viewModel.recordingState.isActive ? "stop.circle.fill" : "record.circle")
+                }
+                .disabled(viewModel.recordingState == .stopping ||
+                          (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
+                .help(recordingHelp)
             }
-            .disabled(viewModel.recordingState == .stopping ||
-                      (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
-            .help(recordingHelp)
 
             Button(action: streamAction) {
                 Label(streamButtonTitle, systemImage: viewModel.streamState.isActive ? "stop.fill" : "dot.radiowaves.left.and.right")

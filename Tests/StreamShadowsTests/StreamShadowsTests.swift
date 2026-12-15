@@ -120,7 +120,7 @@ final class StreamShadowsTests: XCTestCase {
     }
 
     func testEncoderUsesInstalledCABundleAndRespectsCustomTrust() throws {
-        let cert = FileManager.default.temporaryDirectory.appendingPathComponent("ss-ca-\(UUID())")
+        let cert = TestStorage.root.appendingPathComponent("ss-ca-\(UUID())")
         try Data().write(to: cert)
         defer { try? FileManager.default.removeItem(at: cert) }
         XCTAssertEqual(RTMPStreamer.encoderEnvironment(["PATH": "/bin"], caBundle: cert.path),
@@ -152,7 +152,7 @@ final class StreamShadowsTests: XCTestCase {
     }
 
     func testInvalidExplicitEncoderPathIsReported() {
-        let folder = FileManager.default.temporaryDirectory
+        let folder = TestStorage.root
         XCTAssertNil(RTMPStreamer.detectFFmpegPath(customPath: folder.path))
         XCTAssertNil(RTMPStreamer.detectFFmpegPath(customPath: folder.appendingPathComponent(UUID().uuidString).path))
         XCTAssertEqual(RTMPStreamer.detectFFmpegPath(customPath: "  /bin/sh  "), "/bin/sh")
@@ -187,7 +187,7 @@ final class StreamShadowsTests: XCTestCase {
 
     func testPrivateServerParametersDoNotAlterPublisherTelemetryOrFailedRoute() throws {
         let manager = FileManager.default
-        let folder = manager.temporaryDirectory.appendingPathComponent("ss-telemetry-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-telemetry-\(UUID())")
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: folder) }
         let encoder = folder.appendingPathComponent("fixture-encoder")

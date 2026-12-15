@@ -5,7 +5,7 @@ import Darwin
 extension PublisherIntegrationTests {
     func testDiskFullEncoderExitPreservesPartialAndPreviousTake() throws {
         let manager = FileManager.default
-        let directory = manager.temporaryDirectory.appendingPathComponent("ss-full-\(UUID())")
+        let directory = TestStorage.root.appendingPathComponent("ss-full-\(UUID())")
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: directory) }
         let output = directory.appendingPathComponent("take.mkv")
@@ -43,7 +43,7 @@ extension PublisherIntegrationTests {
 
     func testRecordingDestinationSizePollingSeesGrowthAndFinalizesAfterCachedZero() throws {
         let manager = FileManager.default
-        let folder = manager.temporaryDirectory.appendingPathComponent("ss-size-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-size-\(UUID())")
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: folder) }
         let output = folder.appendingPathComponent("take.mkv")
@@ -95,7 +95,7 @@ extension PublisherIntegrationTests {
 
     func testRecordingDestinationInspectionFailureKeepsUnexpectedStagingItem() throws {
         let manager = FileManager.default
-        let folder = manager.temporaryDirectory.appendingPathComponent("ss-inspection-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-inspection-\(UUID())")
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: folder) }
         let output = folder.appendingPathComponent("take.mkv")
@@ -127,7 +127,7 @@ extension PublisherIntegrationTests {
 
     func testRecordingDestinationCreatedDuringCapturePreservesBothFiles() throws {
         let manager = FileManager.default
-        let directory = manager.temporaryDirectory.appendingPathComponent("ss-destination-\(UUID())")
+        let directory = TestStorage.root.appendingPathComponent("ss-destination-\(UUID())")
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: directory) }
         let output = directory.appendingPathComponent("take.mkv")
@@ -160,7 +160,7 @@ extension PublisherIntegrationTests {
 
     func testAutomaticRecordingResolvesCollisionsAtFinalization() throws {
         let manager = FileManager.default
-        let directory = manager.temporaryDirectory.appendingPathComponent("ss-automatic-\(UUID())")
+        let directory = TestStorage.root.appendingPathComponent("ss-automatic-\(UUID())")
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: directory) }
         let fixedDate = Date(timeIntervalSince1970: 1_800_000_000)
@@ -180,7 +180,7 @@ extension PublisherIntegrationTests {
 
     func testApprovedReplacementChecksOriginalAtFinalization() throws {
         let manager = FileManager.default
-        let directory = manager.temporaryDirectory.appendingPathComponent("ss-approved-\(UUID())")
+        let directory = TestStorage.root.appendingPathComponent("ss-approved-\(UUID())")
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: directory) }
         let url = directory.appendingPathComponent("take.mkv")
@@ -205,7 +205,7 @@ extension PublisherIntegrationTests {
 
     func testRecordingFolderConflictPreservesExistingFile() throws {
         guard RTMPStreamer.detectFFmpegPath() != nil else { throw XCTSkip("FFmpeg is required") }
-        let taken = FileManager.default.temporaryDirectory.appendingPathComponent("ss-folder-\(UUID())")
+        let taken = TestStorage.root.appendingPathComponent("ss-folder-\(UUID())")
         let original = Data("existing file".utf8)
         try original.write(to: taken)
         defer { try? FileManager.default.removeItem(at: taken) }
@@ -247,7 +247,7 @@ extension PublisherIntegrationTests {
             XCTFail("STREAMSHADOWS_ENDURANCE_SESSION_SECONDS must be between 4 and 3600 seconds")
             return
         }
-        let folder = FileManager.default.temporaryDirectory
+        let folder = TestStorage.root
         let start = ProcessInfo.processInfo.systemUptime
         let before = try ResourceUsage.measure()
         var cycle = 0
@@ -283,7 +283,7 @@ extension PublisherIntegrationTests {
             throw XCTSkip("Set STREAMSHADOWS_MOTION_BENCHMARK=1 to benchmark a known moving source.")
         }
         guard let ffmpeg = RTMPStreamer.detectFFmpegPath() else { throw XCTSkip("FFmpeg is required") }
-        let recording = FileManager.default.temporaryDirectory
+        let recording = TestStorage.root
             .appendingPathComponent("ss-motion-\(UUID()).mkv")
         defer { try? FileManager.default.removeItem(at: recording) }
         let recorder = LocalRecorder()

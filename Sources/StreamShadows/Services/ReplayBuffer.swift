@@ -17,16 +17,15 @@ final class ReplayBuffer: @unchecked Sendable {
             return Int(last.timestamp &- first.start) / 1000
         }
 
-        func save(in directory: URL, binary: String) throws -> URL {
+        func save(in directory: URL, binary: String, id: UUID = UUID()) throws -> URL {
             guard let first = groups.first, duration >= 1 else { throw ReplayError.warmingUp }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let size = groups.reduce(0) { $0 + $1.bytes }
             if let free = LocalRecorder.availableDiskSpaceBytes(for: directory), free < Int64(size) + LocalRecorder.minimumFreeDiskBytes {
                 throw RecordingLibrary.RecoveryError.space
             }
-            let stage = directory.appendingPathComponent(".streamshadows-\(UUID()).mp4")
-            let name = LocalRecorder.makeRecordingURL(in: directory, format: .mp4).lastPathComponent
-            let output = directory.appendingPathComponent("Replay_" + name)
+            let stage = Self.stagingURL(in: directory, id: id)
+            let output = RecordingDestination.replay(in: directory)
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: binary)
             proc.arguments = ["-hide_banner", "-loglevel", "error", "-n", "-abort_on", "empty_output+empty_output_stream",
@@ -60,8 +59,11 @@ final class ReplayBuffer: @unchecked Sendable {
             }
             proc.waitUntilExit()
             guard proc.terminationStatus == 0 else { throw ReplayError.saveFailed }
-            try FileManager.default.moveItem(at: stage, to: output)
-            return output
+            return try output.finalize(staging: stage)
+        }
+
+        static func stagingURL(in directory: URL, id: UUID) -> URL {
+            directory.appendingPathComponent(".streamshadows-\(id).mp4")
         }
     }
 

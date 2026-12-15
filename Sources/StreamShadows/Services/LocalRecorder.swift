@@ -37,6 +37,11 @@ struct RecordingDestination: Sendable {
         Self(url: LocalRecorder.makeRecordingURL(in: directory, format: format, date: date), policy: .automatic)
     }
 
+    static func replay(in directory: URL, date: Date = Date()) -> Self {
+        let name = LocalRecorder.makeRecordingURL(in: directory, format: .mp4, date: date).lastPathComponent
+        return Self(url: directory.appendingPathComponent("Replay_" + name), policy: .automatic)
+    }
+
     static func selected(_ url: URL, format: RecordingFormat) throws -> Self {
         let normalized = LocalRecorder.normalizedOutputURL(url, format: format)
         return try Self(url: normalized, policy: .selected(FileVersion(at: normalized)))

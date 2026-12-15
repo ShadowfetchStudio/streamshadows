@@ -60,6 +60,27 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(widgets.load(account: id), "")
     }
 
+    @MainActor
+    func testLibraryHidesReplayUntilTheSaveFinishes() async throws {
+        let folder = TestStorage.root.appendingPathComponent(UUID().uuidString)
+        let suite = "StreamShadowsActiveSave-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let model = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let alias = folder.appendingPathComponent("same-folder")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+        model.recordingDirectoryPath = folder.path
+        let stage = ReplayBuffer.Clip.stagingURL(in: alias, id: UUID())
+        model.replaySaveURL = stage
+        try Data([1, 2, 3]).write(to: stage)
+        let whileSaving = try await model.libraryItems()
+        XCTAssertTrue(whileSaving.isEmpty)
+        model.replaySaveURL = nil
+        let afterInterruption = try await model.libraryItems()
+        XCTAssertEqual(afterInterruption.map { $0.url.lastPathComponent }, [stage.lastPathComponent])
+    }
+
     func testConnectionHistoryRetainsBriefQueueSpikesAndExpiresOldBars() {
         var history = UplinkHistory()
         var stats = StreamTelemetry(fps: "30", bitrate: "6000kbits/s", speed: "1x", framesSent: 300)
@@ -226,7 +247,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let folder = TestStorage.root.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let executable = folder.appendingPathComponent("fail")
@@ -595,7 +616,7 @@ final class WorkflowTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
-        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID()).mp4")
+        let missing = TestStorage.root.appendingPathComponent("missing-\(UUID()).mp4")
         vm.lastRecordingURL = missing
         vm.revealLastRecordingInFinder()
         XCTAssertNil(vm.lastRecordingURL)

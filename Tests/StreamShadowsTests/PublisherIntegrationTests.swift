@@ -157,7 +157,7 @@ final class PublisherIntegrationTests: XCTestCase {
                      format: RecordingFormat, seconds: Double, offline: StreamingPlatform? = nil,
                      disconnect: StreamingPlatform? = nil, restoreDestination: Bool = false, highQuality: Bool = false,
                      manualRestart: Bool = false) throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-health-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-health-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let ffmpeg = try executable("ffmpeg")
@@ -310,7 +310,7 @@ final class PublisherIntegrationTests: XCTestCase {
 
     func testProtectedPublishingDeliversExactKeysAndServerQueries() throws {
         let binary = try executable("ffmpeg")
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-protocol-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-protocol-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         for (index, key) in ["K", "special%=|?name=α&value=1", String(repeating: "abc-", count: 30)].enumerated() {
@@ -357,7 +357,7 @@ final class PublisherIntegrationTests: XCTestCase {
     func testProtectedPublishingRejectsUntrustedTLSBeforeSendingMedia() throws {
         let binary = try executable("ffmpeg")
         let openssl = try executable("openssl")
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-tls-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-tls-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let cert = folder.appendingPathComponent("test.pem"), key = folder.appendingPathComponent("test.key")
@@ -396,7 +396,7 @@ final class PublisherIntegrationTests: XCTestCase {
     }
 
     func testPublisherKeepsSpecificFailureAndClearsItForNextSession() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-diagnostics-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-diagnostics-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let publisher = RTMPStreamer()
@@ -425,7 +425,7 @@ final class PublisherIntegrationTests: XCTestCase {
     }
 
     func testRecorderKeepsSplitEncoderCauseAheadOfExitSummary() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-recorder-diagnostics-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-recorder-diagnostics-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = """
@@ -452,7 +452,7 @@ final class PublisherIntegrationTests: XCTestCase {
     }
 
     func testActiveEncodersRejectASecondStart() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-lifecycle-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-lifecycle-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let encoder = folder.appendingPathComponent("encoder")
@@ -489,7 +489,7 @@ final class PublisherIntegrationTests: XCTestCase {
     }
 
     func testStartupFailureProtectsPreviousTake() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-startup-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-startup-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let previous = Data("previous recording".utf8)
@@ -596,7 +596,7 @@ final class PublisherIntegrationTests: XCTestCase {
     }
 
     func testSoftwarePublisherDropsExpiredPCMAndKeepsRestartIsolated() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-publisher-restart-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-publisher-restart-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         func reader(named name: String, body: String) throws -> URL {
@@ -778,7 +778,7 @@ final class PublisherIntegrationTests: XCTestCase {
     func testRecordedAudioClipsAtStartAndResumeAndFlushesBeforeRestart() throws {
         let clock = RecorderTestClock()
         let recorder = LocalRecorder(uptimeNanoseconds: { clock.now })
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ss-raw-clock-\(UUID())")
+        let directory = TestStorage.root.appendingPathComponent("ss-raw-clock-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let encoder = directory.appendingPathComponent("capture-input")
@@ -832,7 +832,7 @@ final class PublisherIntegrationTests: XCTestCase {
         let clock = RecorderTestClock()
         let recorder = LocalRecorder(uptimeNanoseconds: { clock.now })
         let pool = FrameBufferPool()
-        let output = FileManager.default.temporaryDirectory.appendingPathComponent("ss-clock-\(UUID()).mkv")
+        let output = TestStorage.root.appendingPathComponent("ss-clock-\(UUID()).mkv")
         defer { try? FileManager.default.removeItem(at: output) }
         let done = expectation(description: "saved after a capture gap")
         recorder.onFinished = { url, _, error in
@@ -932,7 +932,7 @@ final class PublisherIntegrationTests: XCTestCase {
     /// absolute deadlines. A mixer timer can legitimately skip expired 20 ms blocks under
     /// load, and the recorder pads those gaps, so neither can be the audio oracle here.
     private func publishKnownCapture(fps: Int, seconds: Int, gap: Range<Double>? = nil, lateJoin: Bool = false) throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ss-publisher-clock-\(UUID())")
+        let directory = TestStorage.root.appendingPathComponent("ss-publisher-clock-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let ffmpeg = try executable("ffmpeg")
@@ -1105,7 +1105,7 @@ final class PublisherIntegrationTests: XCTestCase {
 
     func testHighQualityRetainsMoreDetailOnTheSameFrames() throws {
         let ffmpeg = try executable("ffmpeg")
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-quality-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-quality-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
@@ -1166,7 +1166,7 @@ final class PublisherIntegrationTests: XCTestCase {
     }
 
     private func assertConstantBitrateOnLowMotionScene(encoder: VideoEncoderPreference) throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ss-cbr-\(UUID())")
+        let folder = TestStorage.root.appendingPathComponent("ss-cbr-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let ffmpeg = try executable("ffmpeg")

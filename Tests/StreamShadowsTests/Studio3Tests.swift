@@ -6,7 +6,7 @@ import WebKit
 
 final class Studio3Tests: XCTestCase {
     func folder() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = TestStorage.root.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return url
@@ -285,6 +285,30 @@ final class Studio3Tests: XCTestCase {
         let result = try RecordingLibrary.rename(item, to: "Creative")
         XCTAssertEqual(result.lastPathComponent, "Creative.mov")
         XCTAssertEqual(try Data(contentsOf: result), Data([1,2,3]))
+    }
+
+    func testLibraryRejectsSameSizeFileChangedAfterScan() throws {
+        let dir = try folder()
+        let url = dir.appendingPathComponent("take.mp4")
+        try Data([4, 5, 6]).write(to: url)
+        let item = try XCTUnwrap(RecordingLibrary.scan(dir).first)
+        try Data([1, 2, 3]).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: item.date.addingTimeInterval(10)], ofItemAtPath: url.path)
+        XCTAssertThrowsError(try RecordingLibrary.rename(item, to: "moved"))
+        XCTAssertEqual(try Data(contentsOf: url), Data([1, 2, 3]))
+    }
+
+    func testTwoReplaysSavedInTheSameSecondDoNotCollide() throws {
+        let dir = try folder()
+        let date = Date()
+        for value in UInt8(1)...2 {
+            let stage = ReplayBuffer.Clip.stagingURL(in: dir, id: UUID())
+            try Data([value]).write(to: stage)
+            let saved = try RecordingDestination.replay(in: dir, date: date).finalize(staging: stage)
+            XCTAssertTrue(saved.lastPathComponent.hasPrefix("Replay_"))
+            XCTAssertEqual(try Data(contentsOf: saved), Data([value]))
+        }
+        XCTAssertEqual(try RecordingLibrary.scan(dir).count, 2)
     }
 
     func testStorageReservesRoomForFinalization() {

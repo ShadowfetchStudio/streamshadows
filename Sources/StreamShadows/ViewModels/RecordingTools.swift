@@ -55,11 +55,13 @@ extension StreamViewModel {
         guard !shuttingDown, !replaySaving, !replayStopping, let clip = replayBuffer?.snapshot(),
               let binary = detectedFFmpegPath else { return }
         let folder = recordingsFolder
+        let id = UUID()
+        replaySaveURL = ReplayBuffer.Clip.stagingURL(in: folder, id: id)
         replaySaving = true
         replaySaveTask = Task {
-            defer { replaySaving = false; replaySaveTask = nil; updateSleepAssertion() }
+            defer { replaySaving = false; replaySaveTask = nil; replaySaveURL = nil; updateSleepAssertion() }
             do {
-                let url = try await Task.detached(priority: .utility) { try clip.save(in: folder, binary: binary) }.value
+                let url = try await Task.detached(priority: .utility) { try clip.save(in: folder, binary: binary, id: id) }.value
                 lastRecordingURL = url
                 statusBanner = "Saved \(clip.duration) seconds of replay to \(url.lastPathComponent)."
             } catch { statusBanner = error.localizedDescription }
@@ -71,10 +73,14 @@ extension StreamViewModel {
     func libraryItems() async throws -> [RecordingItem] {
         let folder = recordingsFolder
         let recorder = self.recorder
-        return try await Task.detached(priority: .utility) {
-            let items = try RecordingLibrary.scan(folder, excluding: recorder.inProgressURL)
-            return items.filter { $0.url != recorder.inProgressURL }
+        let saving = replaySaveURL
+        let items = try await Task.detached(priority: .utility) {
+            try RecordingLibrary.scan(folder, excluding: recorder.inProgressURL)
         }.value
+        // An alias or symlink can give the same folder two different URLs.
+        // A staging filename contains an app-generated UUID.
+        let active = [recorder.inProgressURL, saving, replaySaveURL].compactMap { $0?.lastPathComponent }
+        return items.filter { !active.contains($0.url.lastPathComponent) }
     }
 
     func findInterruptedRecordings() async {
@@ -87,10 +93,13 @@ extension StreamViewModel {
     }
 
     func recoverRecording(_ item: RecordingItem) async {
-        guard !recovering, !shuttingDown, let ffmpeg = detectedFFmpegPath, item.url != recorder.inProgressURL else { return }
+        guard !recovering, !shuttingDown, let ffmpeg = detectedFFmpegPath,
+              item.url.lastPathComponent != recorder.inProgressURL?.lastPathComponent,
+              item.url.lastPathComponent != replaySaveURL?.lastPathComponent else { return }
         recovering = true
+        updateSleepAssertion()
         let task = Task {
-            defer { recovering = false }
+            defer { recovering = false; updateSleepAssertion() }
             do {
                 let url = try await Task.detached(priority: .utility) {
                     try RecordingLibrary.recover(item, ffmpeg: ffmpeg)

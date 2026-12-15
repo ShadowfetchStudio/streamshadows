@@ -209,6 +209,7 @@ public final class StreamViewModel: ObservableObject {
     let replayEncoder = RTMPStreamer()
     var replayBuffer: ReplayBuffer?
     var replaySaveTask: Task<Void, Never>?
+    var replaySaveURL: URL?
     @Published var replayActive = false
     @Published var replayStopping = false
     @Published var replaySaving = false
@@ -1005,7 +1006,7 @@ public final class StreamViewModel: ObservableObject {
     }
 
     func updateSleepAssertion() {
-        if isEncodingActive || schedule != nil {
+        if isEncodingActive || schedule != nil || recovering {
             sleepPreventer.beginPreventingSleep()
         } else {
             sleepPreventer.endPreventingSleep()

@@ -161,7 +161,7 @@ extension StreamViewModel {
     }
 
     public func stopRecording() {
-        guard recordingState.isActive else { return }
+        guard recordingState.isActive, recordingState != .stopping else { return }
         if recordingState.isCountdown {
             take.countdownTask?.cancel()
             take.countdownTask = nil

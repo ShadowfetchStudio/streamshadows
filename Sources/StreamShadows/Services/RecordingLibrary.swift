@@ -37,11 +37,21 @@ enum RecordingLibrary {
         }.sorted { $0.date > $1.date }
     }
 
+    // NSFileManager can cache resource values on the URL returned from a scan.
+    // Re-read both the size and the modification time before acting on that row.
+    private static func checkUnchanged(_ item: RecordingItem) throws {
+        let current = URL(fileURLWithPath: item.url.path)
+        guard try LocalRecorder.recordingFileSize(at: current) == item.size,
+              try current.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate == item.date
+        else { throw RecoveryError.changed }
+    }
+
     static func rename(_ item: RecordingItem, to name: String) throws -> URL {
         let stem = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !item.partial, !item.url.lastPathComponent.hasPrefix("."), !stem.isEmpty, !stem.hasPrefix("."),
-              stem.rangeOfCharacter(from: CharacterSet(charactersIn: "/:").union(.controlCharacters)) == nil,
-              try LocalRecorder.recordingFileSize(at: item.url) == item.size else { throw CocoaError(.fileWriteInvalidFileName) }
+              stem.rangeOfCharacter(from: CharacterSet(charactersIn: "/:").union(.controlCharacters)) == nil
+        else { throw CocoaError(.fileWriteInvalidFileName) }
+        try checkUnchanged(item)
         let target = item.url.deletingLastPathComponent().appendingPathComponent(stem).appendingPathExtension(item.url.pathExtension)
         if target == item.url { return target }
         try FileManager.default.moveItem(at: item.url, to: target)
@@ -49,9 +59,8 @@ enum RecordingLibrary {
     }
 
     static func recover(_ item: RecordingItem, ffmpeg: String) throws -> URL {
-        guard isPartial(item.url), item.partial, try LocalRecorder.recordingFileSize(at: item.url) == item.size else {
-            throw RecoveryError.changed
-        }
+        guard isPartial(item.url), item.partial else { throw RecoveryError.changed }
+        try checkUnchanged(item)
         let folder = item.url.deletingLastPathComponent()
         let media = item.url.pathExtension.lowercased()
         let staging = folder.appendingPathComponent(".repair-\(UUID()).\(media)")
@@ -65,6 +74,7 @@ enum RecordingLibrary {
         try MediaCommand.run(ffmpeg, options + ["-fflags", "+discardcorrupt", "-i", item.url.path,
                                                "-map", "0:v:0", "-map", "0:a?", "-c", "copy", staging.path])
         try MediaCommand.run(ffmpeg, options + ["-i", staging.path, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"])
+        try checkUnchanged(item)
         try FileManager.default.moveItem(at: staging, to: destination)
         return destination
     }
@@ -73,7 +83,7 @@ enum RecordingLibrary {
         case changed, space
         var errorDescription: String? {
             switch self {
-            case .changed: "The partial file changed. Refresh the library and try again."
+            case .changed: "The file changed. Refresh the library and try again."
             case .space: "Free space for a copy before attempting recovery."
             }
         }

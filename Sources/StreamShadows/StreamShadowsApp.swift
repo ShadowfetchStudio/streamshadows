@@ -11,9 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // Keep running in the menu bar if actively streaming or recording
+        // Closing the window must leave scheduled recordings and repairs running.
         guard let vm = viewModel else { return true }
-        return !vm.isEncodingActive
+        return !vm.isEncodingActive && vm.schedule == nil && !vm.recovering
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -58,7 +58,7 @@ private struct FinalizingView: View {
     var body: some View {
         VStack(spacing: 12) {
             ProgressView().controlSize(.small)
-            Text("Finalizing recording…").font(.headline)
+            Text(model.recovering ? "Recovering a recording…" : model.replaySaving ? "Saving replay…" : "Finalizing recording…").font(.headline)
             Text("Keep the recording drive connected.").foregroundStyle(.secondary)
             if allowForce && model.recordingState.isActive {
                 Button("Force Stop…", role: .destructive) { confirm = true }
@@ -111,7 +111,7 @@ struct StreamShadowsApp: App {
                     viewModel.toggleRecording()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!viewModel.recordingState.isActive && !viewModel.canStartRecording)
+                .disabled(viewModel.recordingState == .stopping || (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
 
                 Button(viewModel.recordingState.isPaused ? "Resume Recording" : "Pause Recording") {
                     viewModel.togglePauseRecording()
@@ -209,7 +209,7 @@ struct StreamShadowsApp: App {
         Button(viewModel.recordingState.isActive ? "Stop Recording (\(viewModel.recordingElapsedText))" : "Start Recording…") {
             viewModel.toggleRecording()
         }
-        .disabled(!viewModel.recordingState.isActive && !viewModel.canStartRecording)
+        .disabled(viewModel.recordingState == .stopping || (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
 
         if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
             Button(viewModel.recordingState.isPaused ? "Resume Recording" : "Pause Recording") {
