@@ -44,7 +44,7 @@ struct StudioTools: View {
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button("Done") { dismiss() }
-                        .keyboardShortcut(.cancelAction).buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.cancelAction).buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
                 }
                 if let message = model.statusBanner {
                     HStack {
@@ -76,7 +76,7 @@ struct StudioTools: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .background(StudioStyle.canvas)
-        .tint(StudioStyle.accent)
+        .tint(StudioStyle.accentInk)
     }
 
     private func section(_ heading: String, tools: [StudioTool]) -> some View {

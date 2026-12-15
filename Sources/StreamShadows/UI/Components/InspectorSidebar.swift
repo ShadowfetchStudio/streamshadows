@@ -59,6 +59,11 @@ struct InspectorSidebar: View {
                 .onChange(of: selectedTab) { _, tab in
                     if tab != .output { viewModel.outputSection = .top }
                 }
+                .onChange(of: viewModel.destinationRequest, initial: true) {
+                    if selectedTab == .destinations, let platform = viewModel.destinationRequest {
+                        scroll.scrollTo(platform, anchor: .top)
+                    }
+                }
                 .onChange(of: viewModel.visiblePlatforms) { previous, current in
                     if selectedTab == .destinations, let added = current.first(where: { !previous.contains($0) }) {
                         scroll.scrollTo(added, anchor: .top)
@@ -73,6 +78,14 @@ struct InspectorSidebar: View {
         }
         .onChange(of: viewModel.isEncodingActive) { _, active in
             if active { revealedKeys.removeAll() }
+        }
+        .onChange(of: viewModel.showsCommands || viewModel.studioTool != nil) { _, covered in
+            if covered { revealedKeys.removeAll() }
+        }
+        .task(id: revealedKeys) {
+            guard !revealedKeys.isEmpty else { return }
+            try? await Task.sleep(for: .seconds(20))
+            if !Task.isCancelled { revealedKeys.removeAll() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             revealedKeys.removeAll()
@@ -175,7 +188,7 @@ struct InspectorSidebar: View {
                                             viewModel.selectPrimaryDisplay()
                                         }
                                         .buttonStyle(.borderedProminent)
-                                        .tint(StudioStyle.accent)
+                                        .tint(StudioStyle.startButton)
                                         .controlSize(.mini)
                                     }
                                     .padding(8)
@@ -494,16 +507,27 @@ struct InspectorSidebar: View {
                         Label("Stop streaming, recording and replay to change video settings.", systemImage: "lock")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
+                        Picker("Canvas orientation", selection: Binding(
+                            get: { viewModel.qualityPreset.portrait }, set: viewModel.selectOrientation
+                        )) {
+                            Text("Landscape").tag(false)
+                            Text("Portrait").tag(true)
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        .help("Switch the canvas orientation. Restores your last size and frame rate for this orientation.")
                         Picker("Preset", selection: $viewModel.qualityPreset) {
-                            ForEach(VideoQualityPreset.allCases) { preset in Text(preset.title).tag(preset) }
+                            ForEach(VideoQualityPreset.allCases.filter { $0.portrait == viewModel.qualityPreset.portrait }) { preset in
+                                Text("\(preset.resolution) · \(preset.fps) fps · \(preset.videoBitrateKbps.formatted()) kbps").tag(preset)
+                            }
                         }
                         .labelsHidden()
-
                         Text("Encoder").font(.subheadline.weight(.semibold))
                         Picker("Encoder", selection: $viewModel.encoderPreference) {
-                            ForEach(VideoEncoderPreference.allCases) { encoder in Text(encoder.title).tag(encoder) }
+                            Text("VideoToolbox").tag(VideoEncoderPreference.hardwareVideoToolbox)
+                            Text("x264").tag(VideoEncoderPreference.softwareX264)
                         }
-                        .labelsHidden()
+                        .pickerStyle(.segmented).labelsHidden()
+                        .help("VideoToolbox uses Apple hardware. x264 uses the CPU.")
                     }
 
                     if viewModel.sourceMode.usesScreen {
@@ -525,8 +549,8 @@ struct InspectorSidebar: View {
                     }
 
                     Text(viewModel.latencyMode.summary)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                        .foregroundStyle(StudioStyle.secondaryInk)
 
                     Toggle("Auto-reconnect on stream drop", isOn: $viewModel.autoReconnectEnabled)
                         .disabled(viewModel.streamState.isActive)

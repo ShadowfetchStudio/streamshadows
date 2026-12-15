@@ -277,7 +277,7 @@ struct AudioMixerPanel: View {
                 .accessibilityLabel(title)
                 .accessibilityAddTraits(.isHeader)
                 if showsDuckingBadge {
-                    DuckingBadgeView(meters: viewModel.meterDisplay)
+                    DuckingBadgeView(meters: viewModel.meterDisplay).layoutPriority(-1)
                 }
                 Spacer(minLength: 0)
                 if let isEnabled {
@@ -354,14 +354,20 @@ private struct DuckingBadgeView: View {
 
     var body: some View {
         if meters.value.isDucking {
-            Text("DUCK")
-                .font(.system(size: 9, weight: .bold))
-                .tracking(0.4)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1.5)
-                .background(Color.orange.opacity(0.18), in: Capsule())
-                .foregroundStyle(.orange)
-                .accessibilityLabel("Auto-ducking active")
+            ViewThatFits(in: .horizontal) {
+                Text("DUCK")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.4)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Color.orange.opacity(0.18), in: Capsule())
+                    .fixedSize()
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.caption.weight(.semibold)).fixedSize()
+            }
+            .foregroundStyle(StudioStyle.warningInk)
+            .help("Desktop sound is lowered while you speak")
+            .accessibilityLabel("Auto-ducking active")
         }
     }
 }

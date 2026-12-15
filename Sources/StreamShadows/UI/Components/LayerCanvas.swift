@@ -18,7 +18,7 @@ struct LayerCanvas: View {
                     PreviewLayerView(image: image, accessibilityLabel: "Scene preview")
                     if model.isPreviewManuallyPaused {
                         Button("Resume Preview", action: model.togglePreviewPaused)
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
                     } else {
                         if model.guidesVisible { PreviewGrid(guides: model.visibleGuides, image: size) }
                         if let selected = model.layers.first(where: { $0.id == selection && $0.visible }),

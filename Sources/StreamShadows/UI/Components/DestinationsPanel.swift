@@ -7,25 +7,38 @@ struct DestinationsPanel: View {
     @Binding var revealedKeys: Set<StreamingPlatform>
     @State private var expanded: Set<StreamingPlatform> = []
     @State private var pendingRemoval: StreamingPlatform?
+    @State private var enabledOnly = false
 
     private var isLocked: Bool { viewModel.streamState.isActive }
 
     var body: some View {
         let cards = viewModel.visibleDestinations
-        let visible = isLocked ? cards.filter(\.isEnabled) + cards.filter { !$0.isEnabled } : cards
-        let enabledCount = visible.filter(\.isEnabled).count
+        let active = cards.filter(\.isEnabled)
+        let enabledCount = active.count
+        let visible = (isLocked || enabledOnly) && !active.isEmpty ? active : cards
         VStack(alignment: .leading, spacing: 12) {
-            header(enabledCount: enabledCount, total: visible.count)
+            header(enabledCount: enabledCount, total: cards.count)
             if enabledCount > 0 { publishingSummary }
             if visible.isEmpty {
                 emptyState
             } else {
                 ForEach(visible) { dest in destinationCard(for: dest).id(dest.platform) }
-                if !viewModel.addablePlatforms.isEmpty {
+                if !isLocked && !viewModel.addablePlatforms.isEmpty {
                     addMenu(label: Label("Add another destination", systemImage: "plus.circle"))
                         .menuStyle(.button).buttonStyle(.bordered).controlSize(.regular)
                         .frame(maxWidth: .infinity)
                 }
+            }
+        }
+        .onChange(of: enabledCount) { _, count in
+            if count == 0 { enabledOnly = false }
+        }
+        .onChange(of: viewModel.destinationRequest, initial: true) {
+            guard let platform = viewModel.destinationRequest else { return }
+            enabledOnly = false
+            expanded.insert(platform)
+            Task { @MainActor in
+                if viewModel.destinationRequest == platform { viewModel.destinationRequest = nil }
             }
         }
         .confirmationDialog(
@@ -51,14 +64,27 @@ struct DestinationsPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(enabledCount == 0 ? "No destinations enabled" : "\(enabledCount) of \(total) enabled")
                     .font(.subheadline.weight(.semibold))
-                Label("Stream keys stay in macOS Keychain", systemImage: "key")
-                    .font(.caption2).foregroundStyle(.secondary)
+                Label("Keys in Keychain", systemImage: "key")
+                    .font(.caption).foregroundStyle(StudioStyle.secondaryInk)
             }
             Spacer(minLength: 6)
-            addMenu(label: Label("Add", systemImage: "plus"))
-                .menuStyle(.button).buttonStyle(.borderedProminent).tint(StudioStyle.accent).controlSize(.small)
-                .fixedSize()
-                .help("Add a streaming service")
+            if isLocked {
+                Label("Locked", systemImage: "lock.fill").font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                    .help("Stop streaming to edit connections.")
+            } else {
+                if enabledCount > 0 && enabledCount < total {
+                    StudioIconButton(title: enabledOnly ? "Show All Destinations" : "Show Enabled Only",
+                                     symbol: enabledOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
+                                     selected: enabledOnly) {
+                        enabledOnly.toggle()
+                        revealedKeys.removeAll()
+                    }
+                }
+                addMenu(label: Label("Add", systemImage: "plus"))
+                    .menuStyle(.button).buttonStyle(.borderedProminent).tint(StudioStyle.startButton).controlSize(.small)
+                    .fixedSize()
+                    .help("Add a streaming service")
+            }
         }
     }
 
@@ -68,6 +94,7 @@ struct DestinationsPanel: View {
                 Section(category.title) {
                     ForEach(platforms) { platform in
                         Button(platform.displayName) {
+                            enabledOnly = false
                             viewModel.addDestination(platform)
                             expanded.insert(platform)
                         }
@@ -92,7 +119,7 @@ struct DestinationsPanel: View {
             .foregroundStyle(StudioStyle.accentInk)
             if !profile.adjustments.isEmpty {
                 Text("Lowered to fit the strictest service you enabled. Local recording keeps the full Output preset.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -110,7 +137,7 @@ struct DestinationsPanel: View {
             Text("Add YouTube, Twitch, Kick or any of \(StreamingPlatform.allCases.count - 4) other services, or a custom RTMP server.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             addMenu(label: Label("Add Destination", systemImage: "plus"))
-                .menuStyle(.button).buttonStyle(.borderedProminent).tint(StudioStyle.accent)
+                .menuStyle(.button).buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
                 .fixedSize()
         }
         .padding(.vertical, 24)
@@ -140,8 +167,15 @@ struct DestinationsPanel: View {
             default: return (state.title, .orange)
             }
         }
-        if viewModel.streamState.isLive { return ("Sending", .green) }
         if viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform) { return ("Disconnected", .red) }
+        if viewModel.streamState.isLive { return ("Sending", .green) }
+        if viewModel.streamState.isActive {
+            switch viewModel.streamState {
+            case .reconnecting: return ("Reconnecting", .orange)
+            case .stopping: return ("Stopping", .secondary)
+            default: return ("Connecting", .orange)
+            }
+        }
         if !dest.hasValidIngestURL { return (dest.platform.requiresAssignedServer ? "Server required" : "Invalid URL", .red) }
         if !dest.isReadyToStream { return ("Key required", .orange) }
         return ("Ready", .green)
@@ -160,13 +194,13 @@ struct DestinationsPanel: View {
                             .lineLimit(1)
                             .accessibilityAddTraits(.isHeader)
                         if let (text, color) = status(for: dest) {
-                            Text(text).font(.caption2.weight(.semibold))
+                            Text(text).font(.caption.weight(.semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 1)
                                 .background(Capsule().fill(color.opacity(0.2)))
                                 .fixedSize()
                         } else {
                             Text(platform.category.title)
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -241,21 +275,21 @@ struct DestinationsPanel: View {
                             : "Balanced mode (\(kf)s keyframes). Switch to Ultra-Low in Output for interactive streams.",
                         systemImage: viewModel.latencyMode == .ultraLow ? "bolt.fill" : "clock"
                     )
-                    .font(.caption2).foregroundStyle(viewModel.latencyMode == .ultraLow ? StudioStyle.accentInk : .secondary)
+                    .font(.caption).foregroundStyle(viewModel.latencyMode == .ultraLow ? StudioStyle.accentInk : .secondary)
                 }
                 if dest.isEnabled {
                     let profile = viewModel.publishingProfile
                     ForEach(profile.notes(for: platform)) { note in
                         let isWarning = profile.warnings.contains(note)
                         Label(note.message, systemImage: isWarning ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(isWarning ? Color.orange : .primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if isExpanded {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(platform.setupHint).font(.caption2).foregroundStyle(.secondary)
+                        Text(platform.setupHint).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if let url = platform.dashboardURL {
                             Spacer(minLength: 0)
@@ -281,7 +315,7 @@ struct DestinationsPanel: View {
                 Spacer()
                 if !platform.requiresAssignedServer && dest.ingestURL != platform.defaultIngestURL {
                     Button("Reset") { viewModel.resetIngestURL(for: platform) }
-                        .font(.caption2).buttonStyle(.borderless)
+                        .font(.caption).buttonStyle(.borderless)
                         .disabled(isLocked)
                         .accessibilityLabel("Reset \(platform.displayName) server URL")
                         .help("Restore \(platform.displayName)'s default server")
@@ -300,7 +334,7 @@ struct DestinationsPanel: View {
             if URLComponents(string: dest.ingestURL.trimmingCharacters(in: .whitespacesAndNewlines))?.user != nil {
                 Label("The server login will be visible in FFmpeg’s process arguments. Use a separate stream key if available.",
                       systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption2).foregroundStyle(StudioStyle.warningInk)
+                    .font(.caption).foregroundStyle(StudioStyle.warningInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if dest.isEnabled && !dest.hasValidIngestURL {
@@ -308,18 +342,18 @@ struct DestinationsPanel: View {
                       ? "\(platform.displayName) assigns your server. Paste the rtmp:// or rtmps:// URL it shows."
                       : "Enter a valid rtmp:// or rtmps:// server URL.",
                       systemImage: "exclamationmark.circle.fill")
-                    .font(.caption2).foregroundStyle(.red)
+                    .font(.caption).foregroundStyle(.red)
             } else if dest.isEnabled && !dest.isEncryptedIngestURL {
                 if platform.defaultIsUnencrypted && dest.ingestURL == platform.defaultIngestURL {
                     Label("\(platform.displayName) publishes plain RTMP ingest only, so the key is not encrypted in transit.",
                           systemImage: "lock.open")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary)
                 } else if !platform.requiresAssignedServer && !platform.defaultIsUnencrypted {
                     Label("Unencrypted RTMP. Click Reset for encrypted RTMPS.", systemImage: "lock.open.fill")
-                        .font(.caption2).foregroundStyle(.orange)
+                        .font(.caption).foregroundStyle(.orange)
                 } else {
                     Label("Unencrypted RTMP. Use an rtmps:// URL if the service offers one.", systemImage: "lock.open.fill")
-                        .font(.caption2).foregroundStyle(.orange)
+                        .font(.caption).foregroundStyle(.orange)
                 }
             }
         }
@@ -337,7 +371,7 @@ struct DestinationsPanel: View {
                 .disabled(isLocked)
 
                 Button {
-                    if isRevealed { revealedKeys.remove(platform) } else { revealedKeys.insert(platform) }
+                    if isRevealed { revealedKeys.remove(platform) } else { revealedKeys = [platform] }
                 } label: {
                     Image(systemName: isRevealed ? "eye.slash" : "eye")
                 }
@@ -345,7 +379,7 @@ struct DestinationsPanel: View {
                 .disabled(viewModel.isEncodingActive)
                 .accessibilityLabel("\(isRevealed ? "Hide" : "Show") \(platform.displayName) connection credentials")
                 .help(viewModel.isEncodingActive ? "Credentials stay hidden during recording and streaming." :
-                      (isRevealed ? "Hide server URL and stream key" : "Show server URL and stream key"))
+                      (isRevealed ? "Hide server URL and stream key" : "Reveal server URL and stream key for 20 seconds"))
             }
         }
     }

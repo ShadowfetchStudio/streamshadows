@@ -116,7 +116,26 @@ public final class StreamViewModel: ObservableObject {
     @Published public var destinations: [StreamDestinationConfig] = []
     /// Destinations shown in the inspector, in the user's order. Hidden services keep no key.
     @Published public internal(set) var visiblePlatforms: [StreamingPlatform] = StreamingPlatform.defaultVisible
-    @Published public var qualityPreset: VideoQualityPreset = .p1080_30 { didSet { storePreference(qualityPreset.rawValue, forKey: "qualityPreset"); updateCompositorConfig(); Task { await reconfigureScreenCapture() } } }
+    @Published public var qualityPreset: VideoQualityPreset = .p1080_30 {
+        didSet {
+            if !restoringPreferences && oldValue.portrait != qualityPreset.portrait { lastOtherOrientation = oldValue }
+            storePreference(qualityPreset.rawValue, forKey: "qualityPreset")
+            updateCompositorConfig()
+            Task { await reconfigureScreenCapture() }
+        }
+    }
+    private var lastOtherOrientation: VideoQualityPreset?
+
+    func selectOrientation(portrait: Bool) {
+        guard !isEncodingActive, !shuttingDown, portrait != qualityPreset.portrait else { return }
+        if let lastOtherOrientation, lastOtherOrientation.portrait == portrait {
+            qualityPreset = lastOtherOrientation
+        } else if portrait {
+            qualityPreset = qualityPreset.height == 720 ? .vertical720 : qualityPreset.fps == 60 ? .vertical1080_60 : .vertical1080
+        } else {
+            qualityPreset = qualityPreset.width == 720 ? .p720_30 : qualityPreset.fps == 60 ? .p1080_60 : .p1080_30
+        }
+    }
     @Published var studioAppearance: StudioAppearance = .system { didSet { storePreference(studioAppearance.rawValue, forKey: "studioAppearance") } }
     @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox { didSet { storePreference(encoderPreference.rawValue, forKey: "encoderPreference") } }
     @Published public var latencyMode: StreamLatencyMode = .ultraLow { didSet { storePreference(latencyMode.rawValue, forKey: "streamLatencyMode") } }
@@ -125,6 +144,7 @@ public final class StreamViewModel: ObservableObject {
     @Published var mixerCollapsed = false { didSet { storePreference(mixerCollapsed, forKey: "mixerCollapsed") } }
     @Published var inspectorTab: InspectorTab = .sources
     @Published var outputRequest = 0
+    @Published var destinationRequest: StreamingPlatform?
     var outputSection: OutputSection = .top
     @Published var showsCommands = false
     @Published var reviewBeforeLive = false { didSet { storePreference(reviewBeforeLive, forKey: "reviewBeforeLive") } }

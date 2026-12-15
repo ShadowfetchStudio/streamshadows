@@ -179,6 +179,64 @@ final class StudioExperienceTests: XCTestCase {
     }
 
     @MainActor
+    func testDestinationSearchFindsExactPlatformsWithoutSilentlyEnablingThem() throws {
+        let suite = "Studio-Platform-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        let commands = model.quickActions
+        for platform in StreamingPlatform.allCases {
+            XCTAssertEqual(QuickAction.matches(platform.displayName, in: commands).first?.id, .destination(platform))
+            XCTAssertEqual(QuickAction.matches(platform.rawValue, in: commands).first?.id, .destination(platform))
+        }
+        XCTAssertTrue(model.addablePlatforms.contains(.kick))
+        model.isFocusPreview = true
+        model.runQuickAction(.destination(.kick))
+        model.runQuickAction(.destination(.kick))
+        XCTAssertEqual(model.destinationRequest, .kick)
+        XCTAssertEqual(model.inspectorTab, .destinations)
+        XCTAssertTrue(model.inspectorVisible)
+        XCTAssertEqual(model.visiblePlatforms.filter { $0 == .kick }.count, 1)
+        XCTAssertTrue(model.readyDestinations.isEmpty)
+        XCTAssertFalse(try XCTUnwrap(model.visibleDestinations.first { $0.platform == .kick }).isEnabled)
+        model.streamState = .starting
+        let locked = model.quickActions
+        XCTAssertEqual(QuickAction.matches("kick", in: locked).first?.id, .inspector(.destinations))
+        XCTAssertFalse(locked.contains { if case .destination = $0.id { true } else { false } })
+        model.runQuickAction(.destination(.instagram))
+        XCTAssertFalse(model.visiblePlatforms.contains(.instagram))
+        XCTAssertEqual(model.destinationRequest, .kick)
+    }
+
+    @MainActor
+    func testOrientationRemembersBothPresetsAndLocksDuringOutput() throws {
+        let suite = "Studio-Orientation-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        model.qualityPreset = .p1440_60
+        model.selectOrientation(portrait: true)
+        XCTAssertEqual(model.qualityPreset, .vertical1080_60)
+        model.qualityPreset = .vertical720
+        model.selectOrientation(portrait: false)
+        XCTAssertEqual(model.qualityPreset, .p1440_60)
+        model.qualityPreset = .p720_60
+        model.selectOrientation(portrait: true)
+        XCTAssertEqual(model.qualityPreset, .vertical720)
+        model.replayActive = true
+        model.selectOrientation(portrait: false)
+        XCTAssertEqual(model.qualityPreset, .vertical720)
+        model.replayActive = false
+        model.streamState = .starting
+        model.selectOrientation(portrait: false)
+        XCTAssertEqual(model.qualityPreset, .vertical720)
+        model.streamState = .idle
+        model.selectOrientation(portrait: false)
+        XCTAssertEqual(model.qualityPreset, .p720_60)
+        XCTAssertEqual(studio(defaults).qualityPreset, .p720_60)
+    }
+
+    @MainActor
     func testCommandFieldHandlesArrowReturnFilterAndEscape() async throws {
         _ = NSApplication.shared
         let suite = "Studio-Keyboard-\(UUID())"

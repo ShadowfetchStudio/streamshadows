@@ -137,7 +137,7 @@ struct SceneEditor: View {
 
             if let scene = model.currentScene {
                 Button(model.hasSceneEdits ? "Save Changes" : "Save Layout") { model.saveCurrentLayoutToScene(scene.id) }
-                    .buttonStyle(.borderedProminent).disabled(!model.hasSceneEdits)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.startButton).disabled(!model.hasSceneEdits)
                 Menu {
                     Button("Rename…") { ask(.rename(scene.id), initial: scene.name) }
                     Button("Duplicate Saved Scene") { model.duplicateScene(scene.id) }

@@ -206,6 +206,21 @@ final class StudioSnapshotTests: XCTestCase {
         try await render(model, tab: .destinations, appearance: .dark, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-no-output.png"))
         model.clearRoutes()
+        model.streamState = .reconnecting(attempt: 9, maxAttempts: 10)
+        model.displays = [DisplayOption(id: 1, name: "Extended Display — Studio production monitor", width: 1920, height: 1080, isMain: true)]
+        model.microphones = [CaptureDeviceOption(id: "sample-mic", name: "Studio Microphone with an extended input channel name")]
+        model.audioDuckingAmount = 0.5
+        model.meterDisplay.value = AudioLevels(systemPeak: 0.19, micPeak: 0.8, masterPeak: 0.84, isDucking: true)
+        model.isPreviewManuallyPaused = true
+        model.statusBanner = "Reconnecting to your destinations. You can still save a replay on this Mac."
+        try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-reconnecting.png"))
+        model.statusBanner = nil
+        model.isPreviewManuallyPaused = false
+        model.displays = [display]
+        model.microphones = [CaptureDeviceOption(id: "sample-mic", name: "Studio Microphone")]
+        model.audioDuckingAmount = 0
+        model.meterDisplay.value = AudioLevels(systemPeak: 0.38, micPeak: 0.55, masterPeak: 0.63)
         model.recordingState = .idle
         model.streamState = .idle
         model.statusBanner = nil
@@ -216,6 +231,10 @@ final class StudioSnapshotTests: XCTestCase {
         model.replayActive = false
         model.replayBuffer = nil
         model.studioTool = nil
+        model.runQuickAction(.destination(.kick))
+        try await render(model, tab: .destinations, appearance: .light, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-connection.png"))
+        XCTAssertNil(model.destinationRequest)
         model.saveProfile(named: "Game night")
         model.qualityPreset = .vertical1080
         model.fillScreen = true

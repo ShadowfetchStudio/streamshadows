@@ -20,12 +20,18 @@ struct BroadcastStrip: View {
             } else if viewModel.streamState.isLive {
                 liveReadings(profile: profile)
             } else {
-                routeButton("Capture", value: viewModel.captureSetupIssue == nil ? viewModel.activeSourceSummary : "Check source",
-                            tab: .sources, icon: viewModel.sourceMode.symbolName)
+                if viewModel.streamState.isActive {
+                    setupButton("Capture", value: viewModel.captureSetupIssue == nil ? viewModel.activeSourceSummary : "Check source",
+                                icon: viewModel.sourceMode.symbolName) { openInspector(.sources) }
+                } else {
+                    preflightButton
+                }
                 separator
-                routeButton("Live output", value: "\(viewModel.qualityPreset.resolution) · \(profile.fps) fps", tab: .output, icon: "rectangle.stack")
+                setupButton("Video bitrate", value: "\(profile.videoKbps.formatted()) kbps",
+                            icon: "speedometer") { viewModel.openOutput(.video) }
                 separator
-                routeButton("Latency mode", value: viewModel.latencyMode.shortLabel, tab: .output, icon: "timer")
+                setupButton("Latency mode", value: viewModel.latencyMode.shortLabel,
+                            icon: "timer") { viewModel.openOutput(.video) }
             }
         }
         .padding(.horizontal, 20)
@@ -145,19 +151,34 @@ struct BroadcastStrip: View {
         return measured ? health.label : "Measuring…"
     }
 
-    private func routeButton(_ title: String, value: String, tab: InspectorTab, icon: String) -> some View {
-        Button { openInspector(tab) } label: {
+    private var preflightButton: some View {
+        let checks = viewModel.preflight
+        let blocks = checks.filter { $0.result == .blocked }.count
+        let warnings = checks.filter { $0.result == .caution }.count
+        let value = blocks > 0 ? (blocks == 1 ? "1 issue" : "\(blocks) issues") :
+                    warnings > 0 ? (warnings == 1 ? "1 warning" : "\(warnings) warnings") : "Local setup ready"
+        let symbol = blocks > 0 ? "exclamationmark.circle.fill" :
+                     warnings > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+        return setupButton("Preflight", value: value, icon: symbol,
+                           ink: blocks > 0 ? StudioStyle.dangerInk : warnings > 0 ? StudioStyle.warningInk : StudioStyle.healthyInk) {
+            viewModel.studioTool = .preflight
+        }
+    }
+
+    private func setupButton(_ title: String, value: String, icon: String, ink: Color = StudioStyle.accentInk,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: icon).foregroundStyle(StudioStyle.accentInk)
+                Image(systemName: icon).foregroundStyle(ink)
                 metric(title, value: value)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityLabel("Open \(tab.rawValue.lowercased()) settings for \(title.lowercased())")
+        .accessibilityLabel("Open \(title.lowercased())")
         .accessibilityValue(value)
-        .help("Open \(tab.rawValue)")
+        .help("Open \(title.lowercased())")
     }
 
     private func metric(_ title: String, value: String, ink: Color = .primary) -> some View {

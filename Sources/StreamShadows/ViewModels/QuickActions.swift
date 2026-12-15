@@ -8,7 +8,7 @@ enum OutputSection: String, CaseIterable {
 /// an empty result, and selecting a setup page can never start a live broadcast.
 struct QuickAction: Identifiable, Equatable {
     enum Action: Hashable {
-        case tool(StudioTool), inspector(InspectorTab), output(OutputSection), scene(String)
+        case tool(StudioTool), inspector(InspectorTab), output(OutputSection), scene(String), destination(StreamingPlatform)
         case guides, guide(PreviewGuide), focus, mixer, sidebar, pause, snapshot, saveReplay, resetLayout
     }
     var id: Action
@@ -23,10 +23,25 @@ struct QuickAction: Identifiable, Equatable {
     static func matches(_ query: String, in actions: [QuickAction]) -> [QuickAction] {
         let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !terms.isEmpty else { return actions }
-        return actions.filter { item in
-            let searchable = [item.title, item.group, item.keywords, item.shortcut ?? ""].joined(separator: " ")
-            return terms.allSatisfy { searchable.localizedStandardContains($0) }
+        // Prefer specific targets over incidental matches in a category or keyword.
+        // Keep the original ordering within each rank, including numbered scenes.
+        let phrase = terms.joined(separator: " ")
+        var exact = [QuickAction](), titles = [QuickAction](), related = [QuickAction]()
+        for item in actions {
+            let platformName: Bool
+            if case .destination(let platform) = item.id {
+                platformName = [platform.rawValue, platform.displayName].contains { $0.localizedCaseInsensitiveCompare(phrase) == .orderedSame }
+            } else { platformName = false }
+            if platformName || item.title.localizedCaseInsensitiveCompare(phrase) == .orderedSame {
+                exact.append(item)
+            } else if terms.allSatisfy({ item.title.localizedStandardContains($0) }) {
+                titles.append(item)
+            } else {
+                let searchable = [item.title, item.group, item.keywords, item.shortcut ?? ""].joined(separator: " ")
+                if terms.allSatisfy({ searchable.localizedStandardContains($0) }) { related.append(item) }
+            }
         }
+        return exact + titles + related
     }
 }
 
@@ -65,7 +80,9 @@ extension StreamViewModel {
             let keywords: String
             switch tab {
             case .sources: keywords = "screen display window camera microphone permissions capture"
-            case .destinations: keywords = "server platform key route youtube twitch kick rtmp"
+            case .destinations:
+                keywords = "server platform key route rtmp"
+                    + (streamState.isActive ? " " + visiblePlatforms.map(\.displayName).joined(separator: " ") : "")
             case .output: keywords = "network uplink diagnostic connection latency"
             }
             return QuickAction(id: .inspector(tab), title: tab.rawValue, symbol: tab.symbol,
@@ -110,6 +127,14 @@ extension StreamViewModel {
                         group: "Switch Scene", shortcut: index < 9 ? "⌘\(index + 1)" : nil,
                         keywords: scene.sourceMode.title)
         }
+        if !streamState.isActive {
+            items += StreamingPlatform.allCases.map { platform in
+                let action = visiblePlatforms.contains(platform) ? "Set Up " : "Add "
+                return QuickAction(id: .destination(platform), title: action + platform.displayName,
+                                   symbol: "antenna.radiowaves.left.and.right", group: "Destinations",
+                                   keywords: "connection platform server key " + platform.category.title)
+            }
+        }
         return items
     }
 
@@ -120,6 +145,11 @@ extension StreamViewModel {
         case .tool(let tool): studioTool = tool
         case .inspector(let tab): openInspector(tab)
         case .output(let section): openOutput(section)
+        case .destination(let platform):
+            guard !streamState.isActive else { return }
+            openInspector(.destinations)
+            addDestination(platform)
+            destinationRequest = platform
         case .scene(let id):
             guard let scene = scenes.first(where: { $0.id == id }) else { return }
             applyScene(scene)

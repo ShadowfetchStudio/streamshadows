@@ -58,7 +58,7 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { viewModel.studioTool != nil }, set: { if !$0 { viewModel.studioTool = nil } })) {
             StudioTools(model: viewModel)
         }
-        .tint(StudioStyle.accent)
+        .tint(StudioStyle.accentInk)
         .task(id: viewModel.recordingState == .stopping) {
             slowSaveURL = nil
             confirmForceStop = false
@@ -305,7 +305,7 @@ struct ContentView: View {
                     replayControl.buttonStyle(.bordered).controlSize(.small)
                 }
                 Spacer(minLength: 4)
-                Button { viewModel.openInspector(.output) } label: {
+                Button { viewModel.openOutput(.video) } label: {
                     Text(verbatim: "\(viewModel.qualityPreset.resolution) · \(viewModel.qualityPreset.fps) fps")
                         .font(.callout.monospacedDigit()).foregroundStyle(StudioStyle.secondaryInk)
                         .fixedSize().frame(height: 30).contentShape(Rectangle())
@@ -363,7 +363,7 @@ struct ContentView: View {
                             .font(.caption.weight(.bold))
                             .tracking(0.6)
                         Button("Resume Live Preview", action: viewModel.togglePreviewPaused)
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
                             .controlSize(.small)
                     }
                     .padding(.horizontal, 16)
@@ -456,7 +456,7 @@ struct ContentView: View {
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 220, alignment: .leading)
         .foregroundStyle(Color.primary)
         .accessibilityLabel("Preview source, \(viewModel.activeSourceSummary)")
-        .help("Change capture source · \(viewModel.sourceMode.title)")
+        .help("\(viewModel.activeSourceSummary) · Change capture source")
     }
 
     private func notice(_ message: String, isError: Bool, dismiss: @escaping () -> Void) -> some View {
@@ -533,9 +533,9 @@ private struct PreviewPicture: View {
     @ViewBuilder
     private var recoveryActions: some View {
         if viewModel.sourceMode.usesScreen && !viewModel.hasScreenPermission {
-            Button("Allow Screen Recording", action: viewModel.requestScreenPermission).buttonStyle(.borderedProminent)
+            Button("Allow Screen Recording", action: viewModel.requestScreenPermission).buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
         } else if viewModel.sourceMode == .cameraOnly && !viewModel.hasCameraPermission {
-            Button("Allow Camera", action: viewModel.requestCameraPermission).buttonStyle(.borderedProminent)
+            Button("Allow Camera", action: viewModel.requestCameraPermission).buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
         } else if viewModel.sourceMode == .cameraOnly && viewModel.selectedCameraID == nil {
             Button("Open Sources", action: onOpenSources)
         } else if viewModel.sourceMode.usesScreen && viewModel.screenTargetMode == .display &&

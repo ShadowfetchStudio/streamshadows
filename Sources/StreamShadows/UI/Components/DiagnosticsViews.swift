@@ -63,7 +63,7 @@ struct PreflightView: View {
                         dismiss()
                         model.startStream()
                     }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
                         .disabled(testing || !model.canStartStream || result?.result == .blocked)
                 }
             }

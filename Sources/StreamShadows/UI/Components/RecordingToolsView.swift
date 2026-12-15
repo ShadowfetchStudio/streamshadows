@@ -78,7 +78,7 @@ struct RecordingToolsView: View {
                         HStack {
                             Button(model.replaySaving ? "Saving…" : "Save \(buffered)s", action: model.saveReplay)
                                 .monospacedDigit()
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.borderedProminent).tint(StudioStyle.startButton)
                                 .disabled(buffered < 1 || model.replaySaving || model.replayStopping)
                                 .help("Save the whole replay (⌘⇧S)")
                             Menu("Shorter Clip") { ReplayClipMenu(model: model, buffered: buffered) }
