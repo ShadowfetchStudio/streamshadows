@@ -188,6 +188,20 @@ final class Studio3Tests: XCTestCase {
         XCTAssertThrowsError(try beforeCredentials.feed(handshake + media))
     }
 
+    func testReplayDurationHandlesEarlierAudioAndTimestampWrap() {
+        let replay = ReplayBuffer(seconds: 30)
+        let preamble = Data([1])
+        let start = UInt32.max - 1_000
+        replay.append(.fixture(timestamp: start), preamble: preamble)
+        replay.append(.fixture(timestamp: start - 25, keyframe: false), preamble: preamble)
+        XCTAssertEqual(replay.snapshot().duration, 0)
+        replay.append(.fixture(timestamp: 1_000), preamble: preamble)
+        XCTAssertEqual(replay.snapshot().duration, 2)
+        replay.append(.fixture(timestamp: 31_200), preamble: preamble)
+        XCTAssertEqual(replay.snapshot().duration, 30)
+        XCTAssertEqual(replay.snapshot().groups.first?.start, 1_000)
+    }
+
     func testReplayRetainsOnlyRecentDecodableGroupsAndCanSaveWhileArmed() throws {
         let encoder = RTMPStreamer()
         let binary = try XCTUnwrap(RTMPStreamer.detectFFmpegPath())

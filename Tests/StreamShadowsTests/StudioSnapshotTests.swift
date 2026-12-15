@@ -175,8 +175,49 @@ final class StudioSnapshotTests: XCTestCase {
         model.routeChanged(.kick, state: .disconnected)
         try await render(model, tab: .destinations, appearance: .dark, size: CGSize(width: 1220, height: 780),
                          to: output.appendingPathComponent("studio-disconnected.png"))
+        model.routeChanged(.kick, state: .stopped)
+        model.routeChanged(.youtube, state: .disconnected)
+        model.recordingState = .paused(accumulated: 42, fileURL: output.appendingPathComponent("sample.mp4"))
+        model.recordingFileSizeText = "82 MB"
+        let replay = ReplayBuffer(seconds: 60)
+        replay.append(.fixture(timestamp: 0), preamble: Data([1]))
+        replay.append(.fixture(timestamp: 28_000), preamble: Data([1]))
+        model.replayBuffer = replay
+        model.replayActive = true
+        let scheduled = Date(timeIntervalSince1970: 1_799_942_400)
+        model.schedule = RecordingSchedule(start: scheduled, end: scheduled.addingTimeInterval(3600))
+        try await render(model, tab: .destinations, appearance: .dark, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-no-output.png"))
+        model.clearRoutes()
+        model.recordingState = .idle
         model.streamState = .idle
         model.statusBanner = nil
+        model.studioTool = .recording
+        try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 765, height: 555),
+                         to: output.appendingPathComponent("studio-recording.png"))
+        model.schedule = nil
+        model.replayActive = false
+        model.replayBuffer = nil
+        model.studioTool = nil
+        model.saveProfile(named: "Game night")
+        model.qualityPreset = .vertical1080
+        model.fillScreen = true
+        model.destinations = multipleDestinations.map { destination in
+            var updated = destination
+            updated.isEnabled = destination.platform == .youtube
+            return updated
+        }
+        model.saveProfile(named: "Vertical video")
+        model.previewDisplay.value = try XCTUnwrap(mountainLakeFrame(portrait: true).cropping(to: CGRect(x: 438, y: 0, width: 405, height: 720)))
+        try await render(model, tab: .output, appearance: .dark, size: CGSize(width: 1220, height: 780),
+                         to: output.appendingPathComponent("studio-portrait.png"))
+        model.studioTool = .profiles
+        try await render(model, tab: .output, appearance: .light, size: CGSize(width: 765, height: 555),
+                         to: output.appendingPathComponent("studio-profiles.png"))
+        model.previewDisplay.value = try mountainLakeFrame()
+        model.destinations = multipleDestinations
+        model.qualityPreset = .p1080_60
+        model.fillScreen = false
         for tool in [StudioTool.preflight, .scenes, .performance, .shortcuts] {
             model.studioTool = tool
             try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 765, height: 555),
@@ -278,7 +319,7 @@ final class StudioSnapshotTests: XCTestCase {
     }
 
     /// A deterministic, original sample frame; it has no dependency on a game, device or media library.
-    private func mountainLakeFrame() throws -> CGImage {
+    private func mountainLakeFrame(portrait: Bool = false) throws -> CGImage {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 1280, height: 720, bitsPerComponent: 8,
                                           bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
@@ -315,7 +356,7 @@ final class StudioSnapshotTests: XCTestCase {
             ctx.fillEllipse(in: CGRect(x: x, y: y, width: width, height: 1 + unit() * 2))
         }
         ctx.setFillColor(color(0xFFDCAC))
-        ctx.fillEllipse(in: CGRect(x: 832, y: 410, width: 106, height: 106))
+        ctx.fillEllipse(in: CGRect(x: portrait ? 652 : 832, y: 410, width: 106, height: 106))
 
         // Silhouettes descend toward the right-hand gap in the valley.
         func ridge(_ heights: [CGFloat], jaggedness: CGFloat, fill: UInt32) {

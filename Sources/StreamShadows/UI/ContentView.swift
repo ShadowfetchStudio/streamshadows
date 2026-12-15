@@ -106,9 +106,17 @@ struct ContentView: View {
                     .accessibilityLabel("Stream duration \(viewModel.elapsedTimeText)")
             }
             Spacer(minLength: 8)
+            if let schedule = viewModel.schedule, !schedule.running {
+                Button { viewModel.studioTool = .recording } label: {
+                    Label(schedule.start.formatted(date: .omitted, time: .shortened), systemImage: "clock.badge.checkmark")
+                        .labelStyle(.titleAndIcon).font(.caption.monospacedDigit()).fixedSize()
+                }
+                .help("Recording scheduled for \(schedule.start.formatted())")
+                .accessibilityLabel("Scheduled recording starts \(schedule.start.formatted())")
+            }
 
             if viewModel.recordingState.isRecording || viewModel.recordingState.isPaused {
-                recordingStatus
+                recordingStatus(compact: compact)
                 Button(action: viewModel.togglePauseRecording) {
                     Image(systemName: viewModel.recordingState.isPaused ? "play.fill" : "pause.fill")
                         .frame(width: 14)
@@ -122,7 +130,7 @@ struct ContentView: View {
                     .help("Saving is taking longer than expected. Stop only if FFmpeg is stuck.")
             } else {
                 Button(action: viewModel.toggleRecording) {
-                    Label(recordButtonTitle, systemImage: viewModel.recordingState.isActive ? "stop.circle.fill" : "record.circle")
+                    Label(recordButtonTitle, systemImage: viewModel.recordingState.isActive ? "stop.circle.fill" : "record.circle").fixedSize()
                 }
                 .disabled(viewModel.recordingState == .stopping ||
                           (!viewModel.recordingState.isActive && !viewModel.canStartRecording))
@@ -131,6 +139,7 @@ struct ContentView: View {
 
             Button(action: streamAction) {
                 Label(streamButtonTitle, systemImage: viewModel.streamState.isActive ? "stop.fill" : "dot.radiowaves.left.and.right")
+                    .fixedSize()
                     .frame(minWidth: 80)
                     .foregroundStyle(.white)
             }
@@ -168,14 +177,29 @@ struct ContentView: View {
         }
     }
 
-    private var recordingStatus: some View {
+    private var replayControl: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let buffered = viewModel.replayBufferedSeconds
+            let waiting = viewModel.replayStopping || buffered == 0
+            let title = viewModel.replaySaving ? "Saving…" : viewModel.replayStopping ? "Stopping…" : "Replay \(buffered)s"
+            Button(action: viewModel.saveReplay) {
+                Label(title, systemImage: "gobackward")
+                    .monospacedDigit().font(.caption).fixedSize()
+            }
+            .disabled(waiting || viewModel.replaySaving)
+            .help("Save the last \(buffered) seconds of replay (⌘⇧S)")
+            .accessibilityLabel("Save replay, \(buffered) seconds buffered")
+        }
+    }
+
+    private func recordingStatus(compact: Bool) -> some View {
         HStack(spacing: 5) {
             Image(systemName: viewModel.recordingState.isPaused ? "pause.fill" : "record.circle.fill")
                 .foregroundStyle(viewModel.recordingState.isPaused ? .orange : .red)
             Text(viewModel.recordingState.isPaused ? "Paused" : "REC")
                 .fontWeight(.bold)
             Text(viewModel.recordingElapsedText)
-            if !viewModel.recordingFileSizeText.isEmpty {
+            if !viewModel.recordingFileSizeText.isEmpty && (!compact || viewModel.schedule == nil) {
                 Text(viewModel.recordingFileSizeText)
                     .foregroundStyle(.secondary)
             }
@@ -249,10 +273,8 @@ struct ContentView: View {
                         .truncationMode(.middle)
                         .accessibilityAddTraits(.isHeader)
                 }
-                if viewModel.replayActive {
-                    Button(action: viewModel.saveReplay) { Image(systemName: "gobackward") }
-                        .buttonStyle(.borderless).disabled(viewModel.replaySaving)
-                        .accessibilityLabel("Save replay").help("Save replay (⌘⇧S)")
+                if viewModel.replayActive || viewModel.replaySaving {
+                    replayControl.buttonStyle(.bordered).controlSize(.small)
                 }
                 if viewModel.recordingState.isRecording {
                     monitorBadge("REC", color: StudioStyle.dangerInk)

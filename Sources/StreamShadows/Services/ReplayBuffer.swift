@@ -14,7 +14,10 @@ final class ReplayBuffer: @unchecked Sendable {
         let groups: [Group]
         var duration: Int {
             guard let first = groups.first, let last = groups.last?.packets.last else { return 0 }
-            return Int(last.timestamp &- first.start) / 1000
+            let elapsed = last.timestamp &- first.start
+            // Audio queued just before a keyframe may be delivered after it.
+            // Do not interpret a few milliseconds of skew as a 49-day clip.
+            return elapsed <= UInt32(Int32.max) ? Int(elapsed / 1000) : 0
         }
 
         func save(in directory: URL, binary: String, id: UUID = UUID()) throws -> URL {
@@ -99,8 +102,7 @@ final class ReplayBuffer: @unchecked Sendable {
             groups[index].bytes += packet.data.count
             bytes += packet.data.count
             while !groups.isEmpty && (bytes > maxBytes ||
-                    (groups.count > 1 && packet.timestamp >= groups[1].start &&
-                     packet.timestamp - groups[1].start >= limitMs)) {
+                    (groups.count > 1 && (limitMs...UInt32(Int32.max)).contains(packet.timestamp &- groups[1].start))) {
                 bytes -= groups.removeFirst().bytes
             }
         }

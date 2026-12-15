@@ -187,10 +187,12 @@ struct StreamShadowsApp: App {
             Label("SENDING", systemImage: "dot.radiowaves.left.and.right")
         } else if viewModel.recordingState.isRecording {
             Label("REC", systemImage: "record.circle.fill")
-        } else if viewModel.replayActive {
-            Label("REPLAY", systemImage: "gobackward")
         } else if viewModel.recordingState.isPaused {
             Label("PAUSED", systemImage: "pause.circle.fill")
+        } else if viewModel.replayActive {
+            Label("REPLAY", systemImage: "gobackward")
+        } else if viewModel.schedule != nil {
+            Label("SCHEDULED", systemImage: "clock.badge.checkmark")
         } else {
             Image(systemName: "dot.radiowaves.left.and.right")
         }
@@ -199,6 +201,10 @@ struct StreamShadowsApp: App {
     @ViewBuilder
     private var menuBarContent: some View {
         ShowMainWindowButton()
+        if let schedule = viewModel.schedule {
+            Text(schedule.running ? "Recording until \(schedule.end.formatted())" : "Recording starts \(schedule.start.formatted())")
+            Button(schedule.running ? "Cancel Automatic Stop" : "Cancel Schedule", action: viewModel.cancelSchedule)
+        }
         if viewModel.replayActive {
             Button("Save Replay", action: viewModel.saveReplay).disabled(viewModel.replaySaving)
             Button("Stop Replay Buffer", action: viewModel.toggleReplay)

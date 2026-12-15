@@ -51,6 +51,10 @@ extension StreamViewModel {
         updateSleepAssertion()
     }
 
+    var replayBufferedSeconds: Int {
+        replayBuffer?.snapshot().duration ?? 0
+    }
+
     func saveReplay() {
         guard !shuttingDown, !replaySaving, !replayStopping, let clip = replayBuffer?.snapshot(),
               let binary = detectedFFmpegPath else { return }
@@ -119,7 +123,11 @@ extension StreamViewModel {
     }
 
     func armSchedule(start: Date, end: Date) {
-        guard !shuttingDown, schedule == nil, start > Date(), end > start else { return }
+        guard !shuttingDown, schedule == nil else { return }
+        guard start > Date(), end > start else {
+            statusBanner = "Choose a future start time and an end time after it."
+            return
+        }
         schedule = RecordingSchedule(start: start, end: end)
         updateSleepAssertion()
         scheduleTask = Task { [weak self] in

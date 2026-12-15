@@ -12,7 +12,12 @@ struct BroadcastStrip: View {
             Spacer(minLength: 0)
             separator
 
-            if viewModel.streamState.isLive {
+            if viewModel.hasNoLiveOutput {
+                Label("No destination is receiving the stream", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(StudioStyle.warningInk)
+                Spacer()
+                Button("Manage Destinations") { openInspector(.destinations) }.controlSize(.small)
+            } else if viewModel.streamState.isLive {
                 liveReadings(profile: profile)
             } else {
                 routeButton("Capture", value: viewModel.captureSetupIssue == nil ? viewModel.activeSourceSummary : "Check source",
@@ -49,7 +54,10 @@ struct BroadcastStrip: View {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .foregroundStyle(StudioStyle.accentInk)
                 }
-                if !disconnected.isEmpty {
+                if viewModel.hasNoLiveOutput {
+                    metric("Destinations", value: "0 of \(names.count) sending")
+                        .foregroundStyle(StudioStyle.warningInk).fixedSize()
+                } else if !disconnected.isEmpty {
                     metric("Destinations", value: "\(disconnected.count) disconnected")
                         .foregroundStyle(StudioStyle.warningInk).fixedSize()
                 } else if viewModel.streamState.isActive && !viewModel.routes.isEmpty {

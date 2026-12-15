@@ -83,7 +83,7 @@ struct DestinationsPanel: View {
         let profile = viewModel.publishingProfile
         return VStack(alignment: .leading, spacing: 6) {
             Label {
-                Text("Every destination receives \(String(profile.width))×\(String(profile.height)) · \(profile.fps) fps · \(profile.videoKbps.formatted()) kbps · \(profile.audioKbps) kbps audio · \(profile.keyframeSeconds) s keyframes")
+                Text("Output per destination · \(String(profile.width))×\(String(profile.height)) · \(profile.fps) fps · \(profile.videoKbps.formatted()) kbps · \(profile.audioKbps) kbps audio · \(profile.keyframeSeconds) s keyframes")
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "dot.radiowaves.left.and.right")
@@ -297,6 +297,12 @@ struct DestinationsPanel: View {
             .textFieldStyle(.roundedBorder).font(.callout.monospaced()).privacySensitive()
             .accessibilityLabel("\(platform.displayName) server URL")
             .disabled(isLocked)
+            if URLComponents(string: dest.ingestURL.trimmingCharacters(in: .whitespacesAndNewlines))?.user != nil {
+                Label("The server login will be visible in FFmpeg’s process arguments. Use a separate stream key if available.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2).foregroundStyle(StudioStyle.warningInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if dest.isEnabled && !dest.hasValidIngestURL {
                 Label(platform.requiresAssignedServer
                       ? "\(platform.displayName) assigns your server. Paste the rtmp:// or rtmps:// URL it shows."

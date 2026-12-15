@@ -97,7 +97,7 @@ private struct ProfileEditor: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(profile.name).font(.headline)
-                        Text("\(profile.quality.resolution) · \(profile.quality.fps) fps · \(profile.encoder.rawValue)")
+                        Text("\(profile.quality.resolution) · \(profile.quality.fps) fps · \(profile.encoder.title)")
                         Text(profile.platforms.isEmpty ? "Recording only" : profile.platforms.map(\.displayName).joined(separator: ", "))
                             .foregroundStyle(.secondary)
                     }.font(.caption).padding(.vertical, 5)
@@ -240,6 +240,14 @@ private struct RecordingToolsView: View {
                         .disabled(model.replayStopping || (!model.replayActive && model.detectedFFmpegPath == nil))
                     Button(model.replaySaving ? "Saving…" : "Save Replay", action: model.saveReplay)
                         .disabled(!model.replayActive || model.replaySaving || model.replayStopping)
+                }
+                if model.replayActive {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let seconds = model.replayBufferedSeconds
+                        ProgressView(value: Double(min(seconds, model.replaySeconds)), total: Double(model.replaySeconds)) {
+                            Text("\(seconds) seconds buffered").font(.caption.monospacedDigit())
+                        }
+                    }
                 }
                 Text("Keeps recent mixed video and audio in memory with a separate encoder. Save a clip as MP4 in your recording folder with ⌘⇧S.")
                     .font(.caption).foregroundStyle(.secondary)
