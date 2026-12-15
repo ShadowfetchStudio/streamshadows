@@ -131,6 +131,15 @@ struct DestinationsPanel: View {
 
     private func status(for dest: StreamDestinationConfig) -> (String, Color)? {
         guard dest.isEnabled else { return nil }
+        if viewModel.streamState.isActive, let state = viewModel.routes[dest.platform] {
+            switch state {
+            case .sending: return (state.title, .green)
+            case .disconnected: return (state.title, .red)
+            case .stopped: return (state.title, .secondary)
+            default: return (state.title, .orange)
+            }
+        }
+        if viewModel.streamState.isLive { return ("Sending", .green) }
         if viewModel.streamState.isActive && viewModel.failedDestinations.contains(dest.platform) { return ("Disconnected", .red) }
         if !dest.hasValidIngestURL { return (dest.platform.requiresAssignedServer ? "Server required" : "Invalid URL", .red) }
         if !dest.isReadyToStream { return ("Key required", .orange) }
@@ -186,6 +195,14 @@ struct DestinationsPanel: View {
                     .disabled(isLocked && platform.dashboardURL == nil)
                     .accessibilityLabel("\(platform.displayName) options")
                     .help("More options")
+                }
+
+                if viewModel.streamState.isLive || viewModel.streamState == .starting,
+                   let route = viewModel.routes[platform] {
+                    let resume = route == .stopped || route == .disconnected
+                    Button(resume ? "Retry Destination" : route == .sending ? "Stop Destination" : "Cancel Connection") {
+                        viewModel.setRoute(platform, enabled: resume)
+                    }.controlSize(.small)
                 }
 
                 Button {

@@ -180,7 +180,7 @@ struct ContentView: View {
             switch viewModel.streamState {
             case .idle: return ("OFFLINE", .secondary)
             case .starting: return ("CONNECTING", .orange)
-            case .live: return ("SENDING", .red)
+            case .live: return viewModel.isWaitingForRoutes ? ("NO OUTPUT", .orange) : ("SENDING", .red)
             case .reconnecting(let attempt, let limit): return ("RECONNECT \(attempt)/\(limit)", .orange)
             case .stopping: return ("STOPPING", .orange)
             case .error: return ("ERROR", .red)

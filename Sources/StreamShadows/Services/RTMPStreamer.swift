@@ -44,6 +44,13 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var lastProgress = DispatchTime.now()
     private var watchdog: DispatchSourceTimer?
     private var platforms: [StreamingPlatform] = []
+    private var destinationHub: DestinationHub?
+    var onRouteChange: (@Sendable (StreamingPlatform, RouteState) -> Void)?
+
+    func setDestination(_ platform: StreamingPlatform, enabled: Bool) {
+        lock.withLock { destinationHub }?.setEnabled(enabled, for: platform)
+    }
+
     public var onDestinationFailure: (@Sendable (StreamingPlatform) -> Void)?
 
     // Latest-frame 1-slot video mailbox: under backpressure, replaces the stale waiting frame
@@ -167,7 +174,8 @@ public final class RTMPStreamer: @unchecked Sendable {
         platforms: [StreamingPlatform] = [],
         autoReconnect: Bool = true,
         latencyMode: StreamLatencyMode = .ultraLow,
-        useNativeVideoToolbox: Bool? = nil
+        useNativeVideoToolbox: Bool? = nil,
+        localFLV: Bool = false
     ) -> [String] {
         let profile = PublishingProfile(preset: preset, platforms: platforms, latencyMode: latencyMode)
         let fps = profile.fps
@@ -255,6 +263,10 @@ public final class RTMPStreamer: @unchecked Sendable {
             "-ac", "2"
         ])
 
+        if localFLV {
+            args += ["-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", "pipe:1"]
+            return args
+        }
         let sendBuffer = sendBufferBytes(profile: profile, latencyMode: latencyMode)
         if destinationURLs.count == 1, let onlyURL = destinationURLs.first {
             if onlyURL.lowercased().hasPrefix("rtmps://") {
@@ -348,15 +360,24 @@ public final class RTMPStreamer: @unchecked Sendable {
         for note in profile.adjustments { onLogLine?(note.message) }
     }
 
+    func startReplay(preset: VideoQualityPreset, encoder: VideoEncoderPreference, customFFmpegPath: String,
+                     receive: @escaping @Sendable (FLVPacket, Data) -> Void) throws {
+        try lifecycle.withLock {
+            guard lock.withLock({ process == nil }) else { throw RTMPStreamerError.alreadyStreaming }
+            try launch(activeDestinations: [], preset: preset, encoder: encoder, customFFmpegPath: customFFmpegPath,
+                       autoReconnect: false, latencyMode: .ultraLow, replay: receive)
+        }
+    }
+
     private func launch(activeDestinations: [StreamDestinationConfig], preset: VideoQualityPreset,
                         encoder: VideoEncoderPreference, customFFmpegPath: String, autoReconnect: Bool,
-                        latencyMode: StreamLatencyMode) throws {
+                        latencyMode: StreamLatencyMode, replay: (@Sendable (FLVPacket, Data) -> Void)? = nil) throws {
         guard let ffmpegPath = Self.detectFFmpegPath(customPath: customFFmpegPath) else {
             throw RTMPStreamerError.ffmpegNotFound
         }
 
         let urls = activeDestinations.compactMap { $0.fullRTMPURL }
-        guard !urls.isEmpty else {
+        guard !urls.isEmpty || replay != nil else {
             throw RTMPStreamerError.noValidDestinations
         }
 
@@ -375,11 +396,11 @@ public final class RTMPStreamer: @unchecked Sendable {
         let args = Self.buildFFmpegArguments(
             preset: preset,
             encoder: encoder,
-            destinationURLs: urls,
+            destinationURLs: activeDestinations.map { $0.ingestURL },
             platforms: platforms,
             autoReconnect: autoReconnect,
             latencyMode: latencyMode,
-            useNativeVideoToolbox: useNativeVT
+            useNativeVideoToolbox: useNativeVT, localFLV: activeDestinations.count != 1
         )
 
         let proc = Process()
@@ -398,9 +419,28 @@ public final class RTMPStreamer: @unchecked Sendable {
         let stderrPipe = Pipe()
         proc.standardError = stderrPipe
         proc.standardOutput = FileHandle.nullDevice
+        var hub: DestinationHub?
+        let reader: FLVReader?
+        if let replay {
+            reader = FLVReader(process: proc, receive: replay)
+        } else if activeDestinations.count > 1 {
+            let routes = try DestinationHub(destinations: activeDestinations, binary: ffmpegPath, profile: profile,
+                                            latency: latencyMode, reconnect: autoReconnect) { [weak self, weak proc] platform, state in
+                guard let self, let proc, self.lock.withLock({ self.process === proc && !self.isStopping }) else { return }
+                self.onRouteChange?(platform, state)
+                if state == .disconnected { self.onDestinationFailure?(platform) }
+            }
+            hub = routes
+            reader = FLVReader(process: proc) { packet, header in routes.receive(packet, preamble: header) }
+        } else {
+            reader = nil
+            try PublishingEndpoint(activeDestinations[0]).configure(proc, arguments: args)
+        }
+        let routes = hub
 
         lock.lock()
         self.process = proc
+        self.destinationHub = routes
         self.stdinHandle = useNativeVT ? stdinPipe.fileHandleForWriting : nil
         self.isStopping = false
         self.secretsToRedact = secrets
@@ -464,6 +504,8 @@ public final class RTMPStreamer: @unchecked Sendable {
         proc.terminationHandler = { [weak self] terminatedProc in
             defer { completion.leave() }
             diagnostics.finish()
+            reader?.finish()
+            routes?.finish()
             guard let self else { return }
             let code = terminatedProc.terminationStatus
             let (wasStopping, detail): (Bool, String?) = self.lock.withLock {
@@ -1029,6 +1071,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         liveQueue.removeAll()
         liveDrainScheduled = false
         process = nil
+        destinationHub = nil
         watchdog?.cancel()
         watchdog = nil
         lock.unlock()

@@ -82,6 +82,23 @@ final class Studio3Tests: XCTestCase {
         }
     }
 
+    func testFFmpegKeyUsesAnonymousPipeAndNoArgumentsOrDisk() throws {
+        let endpoint = try PublishingEndpoint(StreamDestinationConfig(platform: .youtube, isEnabled: true,
+            ingestURL: "rtmps://server.invalid:443/live2/?token=private", streamKey: "my-key?param=a=b"))
+        let process = Process()
+        try endpoint.configure(process, arguments: ["-f", "flv", "oldtarget"])
+        let arguments = try XCTUnwrap(process.arguments)
+        XCTAssertFalse(arguments.joined().contains("my-key"))
+        XCTAssertFalse(arguments.joined().contains("private"))
+        XCTAssertEqual(arguments.last, "rtmps://server.invalid:443/live/stream")
+        let handle = try XCTUnwrap(process.standardOutput as? FileHandle)
+        let text = String(decoding: try XCTUnwrap(handle.readToEnd()), as: UTF8.self)
+        XCTAssertTrue(text.contains("rtmp_playpath=my-key?param=a=b\n"))
+        XCTAssertTrue(text.contains("rtmp_app=live2?token=private\n"))
+        XCTAssertThrowsError(try PublishingEndpoint(StreamDestinationConfig(platform: .youtube, isEnabled: true,
+            streamKey: "x\nrtmp_app=other")))
+    }
+
     func testStorageReservesRoomForFinalization() {
         let gb: Int64 = 1_000_000_000
         func estimate(_ free: Int64) -> StorageEstimate {

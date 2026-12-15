@@ -123,6 +123,16 @@ public final class StreamViewModel: ObservableObject {
         didSet { updateCompositorConfig() }
     }
     let previewDisplay = DisplayValue<CGImage?>(nil)
+    @Published private(set) var routes: [StreamingPlatform: RouteState] = [:]
+    var isWaitingForRoutes: Bool {
+        !routes.isEmpty && !routes.values.contains(.sending)
+    }
+
+    func setRoute(_ platform: StreamingPlatform, enabled: Bool) {
+        guard streamState.isLive || streamState == .starting, routes[platform] != nil else { return }
+        streamer.setDestination(platform, enabled: enabled)
+    }
+
     @Published public private(set) var failedDestinations: Set<StreamingPlatform> = []
     @Published public var telemetry = StreamTelemetry()
     // Updated alongside telemetry, which already publishes one UI refresh.
@@ -1046,6 +1056,7 @@ public final class StreamViewModel: ObservableObject {
     private func launchStreamerProcess() {
         uplinkHistory.beginConnection()
         failedDestinations.removeAll()
+        routes = readyDestinations.count > 1 ? Dictionary(uniqueKeysWithValues: readyDestinations.map { ($0.platform, .connecting) }) : [:]
         streamState = .starting
         telemetry = StreamTelemetry()
         bitrateHistory.removeAll()
@@ -1490,7 +1501,7 @@ public final class StreamViewModel: ObservableObject {
                 guard let self, self.streamState == .starting || self.streamState.isLive else { return }
                 if case .live(let start) = self.streamState, Date().timeIntervalSince(start) >= 30 { self.reconnectAttempt = 0 }
                 self.recordTelemetry(stats)
-                if self.streamState == .starting && stats.framesSent > 0 {
+                if self.streamState == .starting && stats.framesSent > 0 && !self.isWaitingForRoutes {
                     let startTime = Date()
                     self.streamState = .live(startedAt: startTime)
                     self.startUptimeTimer(from: startTime)
@@ -1498,11 +1509,19 @@ public final class StreamViewModel: ObservableObject {
                 }
             }
         }
+        streamer.onRouteChange = { [weak self] platform, state in
+            Task { @MainActor in
+                guard let self, self.streamState == .starting || self.streamState.isLive else { return }
+                self.routes[platform] = state
+                if state != .disconnected { self.failedDestinations.remove(platform) }
+                self.appendLog("\(platform.displayName) · \(state.title)")
+            }
+        }
         streamer.onDestinationFailure = { [weak self] platform in
             Task { @MainActor in
                 guard let self, self.streamState == .starting || self.streamState.isLive else { return }
                 self.failedDestinations.insert(platform)
-                self.statusBanner = "\(platform.displayName) disconnected. Check its server and key before restarting the stream."
+                self.statusBanner = "\(platform.displayName) disconnected. Retry it in Destinations."
             }
         }
         streamer.onLogLine = { [weak self] line in
