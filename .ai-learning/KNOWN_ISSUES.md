@@ -11,8 +11,8 @@ Ranked by user impact. Updated 2026-12-15 for 3.2.0 (commit range bee1ea1..HEAD)
 ## Open
 1. **Inspector is a custom split view**, not `.inspector(isPresented:)`; toolbar items are not in snapshot renders. Low impact.
 2. **`RTMPStreamer.onDestinationFailure` is only used by tests** (route failures reach the UI through `onRouteChange`). Kept as a test hook; not a functional bug.
-3. **Cancel Start can still wait on the main actor** in one narrow race: if `stopStream()` is reached after the launch task finished but before it cleared `launchTask`… it cannot (both run on the main actor). Remaining wait: `stopAndWait` at quit runs detached. No known block left; listed so the next cycle re-checks after any change to `RTMPStreamer.start` locking.
-4. **Idle CPU of a launched studio without capture permission is ~1–3 %** (compositor and mixer run with no sources). See PERFORMANCE_BASELINE.md. Worth profiling.
+3. **`stopStream()` during a launch defers the stop to the launch task.** Correct by design (no main-actor wait), but any change to `RTMPStreamer.start` locking must keep `testStreamStartDoesNotBlockAndCancelDuringLaunchEndsIdle` green.
+4. **CPU with only the preview running is ~2–16 % (median ~7 %)** on a loaded host, display capture included. See PERFORMANCE_BASELINE.md. Worth profiling.
 5. **Sleep during a live stream** relies on the existing reconnect path. Verified only by unit test of the wake handler, not on real hardware sleep.
 
 ## Release blockers observed (not code)
