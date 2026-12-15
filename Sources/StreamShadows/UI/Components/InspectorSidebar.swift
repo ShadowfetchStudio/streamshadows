@@ -336,32 +336,7 @@ struct InspectorSidebar: View {
 
                         if viewModel.sourceMode == .screenWithCameraPiP {
                             Divider()
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Picture-in-Picture Placement")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-
-                                Picker("Corner", selection: $viewModel.pipPosition) {
-                                    ForEach(PiPPosition.allCases) { pos in
-                                        Text(pos.title).tag(pos)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-
-                                Picker("Size", selection: $viewModel.pipSize) {
-                                    ForEach(PiPSize.allCases) { size in
-                                        Text(size.title).tag(size)
-                                    }
-                                }
-                                .pickerStyle(.segmented)
-
-                                Picker("Shape", selection: $viewModel.pipShape) {
-                                    ForEach(PiPShape.allCases) { shape in
-                                        Text(shape.title).tag(shape)
-                                    }
-                                }
-                                .pickerStyle(.segmented)
-                            }
+                            CameraControls(model: viewModel)
                         }
                     }
                 }

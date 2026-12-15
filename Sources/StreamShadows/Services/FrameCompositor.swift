@@ -647,7 +647,7 @@ public final class FrameCompositor: @unchecked Sendable {
             .cropped(to: target)
     }
 
-    private static func pipFrame(
+    static func pipFrame(
         canvasWidth: CGFloat,
         canvasHeight: CGFloat,
         position: PiPPosition,

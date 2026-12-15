@@ -166,6 +166,52 @@ final class CapturePipelineTests: XCTestCase {
         return buffer
     }
 
+    func testCameraPlacementMatchesEncodedPixelsInEveryCornerAndOrientation() throws {
+        let camera = try solidCameraFrame(white: true)
+        for metal in [false, true] {
+            for portrait in [false, true] {
+                let width = portrait ? 180 : 320, height = portrait ? 320 : 180
+                let canvas = CGSize(width: width, height: height)
+                let picture = PreviewGuide.fittedRect(image: canvas, in: CGRect(x: 14, y: 7, width: 455, height: 392))
+                let compositor = metal ? FrameCompositor() : FrameCompositor(metalDevice: nil)
+                var config = CompositorConfig()
+                config.width = width
+                config.height = height
+                config.mode = .screenWithCameraPiP
+                config.isStreaming = true
+                config.pipShape = .circle
+                config.isPreviewPaused = true
+                let detected = OSAllocatedUnfairLock(initialState: PiPPosition?.none)
+                compositor.onEncodedVideoFrame = { frame in
+                    defer { frame.recycle() }
+                    let matches = PiPPosition.allCases.filter { corner in
+                        let rect = corner.previewFrame(canvas: canvas, picture: picture, size: .medium, shape: .circle)
+                        let x = Int((rect.midX - picture.minX) * canvas.width / picture.width)
+                        let y = Int((rect.midY - picture.minY) * canvas.height / picture.height)
+                        return frame.pointer.load(fromByteOffset: (y * width + x) * 4, as: UInt8.self) > 240
+                    }
+                    detected.withLock { $0 = matches.count == 1 ? matches[0] : nil }
+                }
+                compositor.updateConfig(config)
+                compositor.updateCameraFrame(camera)
+                compositor.start()
+                defer { compositor.stop() }
+                for corner in PiPPosition.allCases {
+                    for shape in PiPShape.allCases {
+                        for size in PiPSize.allCases {
+                            let rect = corner.previewFrame(canvas: canvas, picture: picture, size: size, shape: shape)
+                            XCTAssertTrue(picture.contains(rect))
+                            XCTAssertEqual(PiPPosition.nearest(to: CGPoint(x: rect.midX, y: rect.midY), in: picture), corner)
+                        }
+                    }
+                    config.pipPosition = corner
+                    compositor.updateConfig(config)
+                    XCTAssertTrue(eventually { detected.withLock { $0 } == corner }, "Corner \(corner), Metal \(metal), portrait \(portrait)")
+                }
+            }
+        }
+    }
+
     func testStaticPreviewIsNotRedrawnWhileEncoderKeepsRunning() throws {
         let compositor = FrameCompositor()
         var config = CompositorConfig()

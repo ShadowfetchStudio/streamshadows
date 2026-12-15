@@ -494,8 +494,14 @@ private struct PreviewPicture: View {
         if issue == nil, let image = preview.value {
             PreviewLayerView(image: image, accessibilityLabel: "\(viewModel.sourceMode.title) preview")
                 .overlay {
+                    let size = CGSize(width: image.width, height: image.height)
                     if viewModel.guidesVisible {
-                        PreviewGrid(guides: viewModel.visibleGuides, image: CGSize(width: image.width, height: image.height))
+                        PreviewGrid(guides: viewModel.visibleGuides, image: size)
+                    }
+                    if viewModel.sourceMode == .screenWithCameraPiP, !viewModel.isPreviewManuallyPaused,
+                       viewModel.hasCameraPermission, viewModel.captured.hasCameraFrame,
+                       viewModel.selectedCameraID != nil, viewModel.captured.cameraID == viewModel.selectedCameraID {
+                        CameraPlacement(model: viewModel, image: size)
                     }
                 }
         } else {

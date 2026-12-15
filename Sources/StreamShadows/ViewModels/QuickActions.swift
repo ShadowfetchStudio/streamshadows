@@ -79,7 +79,7 @@ extension StreamViewModel {
         items += InspectorTab.allCases.map { tab in
             let keywords: String
             switch tab {
-            case .sources: keywords = "screen display window camera microphone permissions capture"
+            case .sources: keywords = "screen display window camera microphone permissions capture picture in picture pip mirror"
             case .destinations:
                 keywords = "server platform key route rtmp"
                     + (streamState.isActive ? " " + visiblePlatforms.map(\.displayName).joined(separator: " ") : "")

@@ -290,6 +290,103 @@ final class StudioExperienceTests: XCTestCase {
         XCTAssertFalse(model.isEncodingActive)
     }
 
+    @MainActor
+    func testCameraDragCommitsOnlyOnDropInsideThePreview() async throws {
+        _ = NSApplication.shared
+        let suite = "Studio-Camera-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        let frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        let canvas = CGSize(width: 1920, height: 1080)
+        model.sourceMode = .screenWithCameraPiP
+        let overlay = CameraPlacement(model: model, image: canvas)
+        let host = NSHostingView(rootView: overlay.frame(width: frame.width, height: frame.height))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        let picture = PreviewGuide.fittedRect(image: canvas, in: frame)
+        func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: frame.height - y),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        for target in [CGPoint(x: 40, y: 20), CGPoint(x: 40, y: 100)] {
+            let start = model.pipPosition.previewFrame(canvas: canvas, picture: picture, size: model.pipSize, shape: model.pipShape)
+            let down = try event(.leftMouseDown, start.midX, start.midY)
+            let handle = try XCTUnwrap(host.hitTest(down.locationInWindow) as? PreviewDragArea.Handle)
+            handle.mouseDown(with: down)
+            handle.mouseDragged(with: try event(.leftMouseDragged, target.x, target.y))
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(model.pipPosition, .bottomRight)
+            handle.mouseUp(with: try event(.leftMouseUp, target.x, target.y))
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(model.pipPosition, picture.contains(target) ? .topLeft : .bottomRight)
+            let menu = try XCTUnwrap(handle.menu(for: try event(.rightMouseDown, start.midX, start.midY)))
+            let circle = try XCTUnwrap(menu.item(withTitle: "Circle"))
+            menu.performActionForItem(at: menu.index(of: circle))
+            XCTAssertEqual(model.pipShape, .circle)
+        }
+    }
+
+    @MainActor
+    func testLayerCanvasTracksMouseMovementWhileTheHandleMoves() async throws {
+        _ = NSApplication.shared
+        let suite = "Studio-Canvas-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = studio(defaults)
+        model.sourceMode = .slate
+        let backdrop = try XCTUnwrap(SlateBackground.aurora.image)
+        model.previewDisplay.value = backdrop
+        let path = TestStorage.root.appendingPathComponent("\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: path) }
+        try PreviewExporter.write(backdrop, to: path)
+        let frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        let canvas = PreviewGuide.fittedRect(image: CGSize(width: backdrop.width, height: backdrop.height), in: frame)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        for layer in [StudioLayer(kind: .text, content: "Lower third", x: 0.25, y: 0.5),
+                      StudioLayer(kind: .image, content: path.path, x: 0.25, y: 0.5)] {
+            model.layers = [layer]
+            for _ in 0..<100 where model.layerRenderer.imageSize(for: layer.id) == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let size = try XCTUnwrap(model.layerRenderer.imageSize(for: layer.id))
+            let editor = LayerCanvas(frame: model.previewDisplay, model: model, selection: layer.id)
+            let host = NSHostingView(rootView: editor.frame(width: frame.width, height: frame.height))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            for offset in [CGFloat(1), -1] {
+                let rect = model.layers[0].previewRect(in: canvas, imageSize: size)
+                func event(_ type: NSEvent.EventType, _ delta: CGFloat) throws -> NSEvent {
+                    let point = CGPoint(x: rect.midX + delta, y: frame.height - rect.midY + delta)
+                    return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                }
+                let down = try event(.leftMouseDown, 0)
+                let handle = try XCTUnwrap(host.hitTest(down.locationInWindow) as? PreviewDragArea.Handle)
+                handle.mouseDown(with: down)
+                for step in [12, 30, 45] {
+                    let movement = CGFloat(step) * offset
+                    handle.mouseDragged(with: try event(.leftMouseDragged, movement))
+                    try await Task.sleep(for: .milliseconds(40))
+                    let actual = model.layers[0].previewRect(in: canvas, imageSize: size)
+                    XCTAssertEqual(actual.minX - rect.minX, movement, accuracy: 0.01)
+                    XCTAssertEqual(actual.minY - rect.minY, -movement, accuracy: 0.01)
+                }
+                handle.mouseUp(with: try event(.leftMouseUp, 45 * offset))
+                try await Task.sleep(for: .milliseconds(40))
+            }
+        }
+    }
+
     func testDraggingLayerUsesActualArtworkBoundsAndStaysOnCanvas() throws {
         var layer = StudioLayer(kind: .text, content: "Title", width: 0.32, x: 0.34, y: 0.65)
         let image = try XCTUnwrap(layer.staticImage())

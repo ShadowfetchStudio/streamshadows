@@ -1,4 +1,6 @@
 import AppKit
+import CoreVideo
+import os
 import ImageIO
 import Security
 import SwiftUI
@@ -280,6 +282,35 @@ final class StudioSnapshotTests: XCTestCase {
                              to: output.appendingPathComponent("studio-\(tool.rawValue.lowercased()).png"))
         }
         model.studioTool = nil
+        model.sourceMode = .screenWithCameraPiP
+        model.activeSceneID = "gameplay_cam"
+        model.pipShape = .circle
+        model.captured.cameraID = model.selectedCameraID
+        model.captured.hasCameraFrame = true
+        model.previewDisplay.value = try await cameraSample()
+        try await render(model, tab: .sources, appearance: .dark, size: CGSize(width: 1220, height: 836),
+                         to: output.appendingPathComponent("studio-camera.png"))
+        model.sourceMode = .screenOnly
+        model.activeSceneID = "gameplay"
+        model.pipShape = .rounded
+        model.captured.cameraID = nil
+        model.captured.hasCameraFrame = false
+        model.screenTargetMode = .window
+        model.windows = [
+            WindowOption(id: 10, bundleIdentifier: "test.studio", processID: 999001, appName: "Mountain Lake",
+                         title: "Early morning", width: 1920, height: 1080),
+            WindowOption(id: 11, bundleIdentifier: "test.editor", processID: 999002, appName: "Editor",
+                         title: "Session notes", width: 1280, height: 960, isOnScreen: false)
+        ]
+        model.selectWindow(10)
+        model.captured.window = model.selectedWindow
+        model.previewDisplay.value = try mountainLakeFrame()
+        try await render(model, tab: .sources, appearance: .light, size: CGSize(width: 900, height: 640),
+                         to: output.appendingPathComponent("studio-window.png"))
+        model.screenTargetMode = .display
+        model.selectWindow(nil)
+        model.windows = []
+        model.captured.window = nil
         model.previewDisplay.value = nil
         model.meterDisplay.value = AudioLevels()
         model.captured.hasScreenFrame = false
@@ -399,6 +430,45 @@ final class StudioSnapshotTests: XCTestCase {
     }
 
     /// A deterministic, original sample frame; it has no dependency on a game, device or media library.
+    @MainActor
+    private func cameraSample() async throws -> CGImage {
+        func buffer(_ image: CGImage, avatar: Bool) throws -> CVPixelBuffer {
+            var result: CVPixelBuffer?
+            let width = image.width, height = image.height
+            XCTAssertEqual(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &result), kCVReturnSuccess)
+            let pixel = try XCTUnwrap(result)
+            CVPixelBufferLockBaseAddress(pixel, [])
+            defer { CVPixelBufferUnlockBaseAddress(pixel, []) }
+            let context = try XCTUnwrap(CGContext(data: CVPixelBufferGetBaseAddress(pixel), width: width, height: height,
+                                                  bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixel),
+                                                  space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            if avatar {
+                context.scaleBy(x: CGFloat(width), y: CGFloat(height))
+                context.setFillColor(gray: 1, alpha: 0.86)
+                context.fillEllipse(in: CGRect(x: 0.335, y: 0.47, width: 0.33, height: 0.33))
+                context.fillEllipse(in: CGRect(x: 0.125, y: -0.23, width: 0.75, height: 0.64))
+            }
+            return pixel
+        }
+        let compositor = FrameCompositor()
+        let frame = OSAllocatedUnfairLock(initialState: CGImage?.none)
+        var config = CompositorConfig()
+        config.mode = .screenWithCameraPiP
+        config.pipShape = .circle
+        compositor.updateConfig(config)
+        compositor.updateScreenFrame(try buffer(mountainLakeFrame(), avatar: false))
+        compositor.updateCameraFrame(try buffer(XCTUnwrap(SlateBackground.dusk.image), avatar: true))
+        compositor.onPreviewFrame = { image in frame.withLock { $0 = image } }
+        compositor.start()
+        defer { compositor.stop() }
+        for _ in 0..<100 where frame.withLock({ $0 == nil }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return try XCTUnwrap(frame.withLock { $0 })
+    }
+
     private func mountainLakeFrame(portrait: Bool = false) throws -> CGImage {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 1280, height: 720, bitsPerComponent: 8,

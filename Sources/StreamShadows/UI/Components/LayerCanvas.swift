@@ -30,7 +30,6 @@ struct LayerCanvas: View {
                     Label("Waiting for preview", systemImage: "film").foregroundStyle(.white.opacity(0.8))
                 }
             }
-            .coordinateSpace(name: "SceneCanvas")
             .clipShape(RoundedRectangle(cornerRadius: 11))
         }
         .onChange(of: selection) { dragStart = nil }
@@ -49,17 +48,16 @@ struct LayerCanvas: View {
         }
         .frame(width: rect.width, height: rect.height)
         .frame(minWidth: 24, minHeight: 24)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("SceneCanvas"))
-            .onChanged { value in
+        .overlay {
+            PreviewDragArea(moved: { _, delta in
                 guard let index = model.layers.firstIndex(where: { $0.id == layer.id }) else { return }
                 let start = dragStart ?? CGPoint(x: layer.x, y: layer.y)
                 dragStart = start
                 var moved = model.layers[index]
-                moved.move(from: start, by: value.translation, in: canvas.size, rendered: rect.size)
+                moved.move(from: start, by: delta, in: canvas.size, rendered: rect.size)
                 if model.layers[index] != moved { model.layers[index] = moved }
-            }
-            .onEnded { _ in dragStart = nil })
+            }, ended: { _ in dragStart = nil })
+        }
         .position(x: rect.midX, y: rect.midY)
         .help("Drag to reposition the layer")
         .accessibilityHidden(true)
