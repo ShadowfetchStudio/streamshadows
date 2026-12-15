@@ -37,7 +37,8 @@ fi
 archive="StreamShadows-$version-mac-arm64.zip"
 stage="$(mktemp -d "$PWD/dist/.package.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
-ditto -c -k --keepParent "$app" "$stage/$archive"
+# The app's signature is embedded. Omit machine-specific metadata and AppleDouble entries.
+ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$stage/$archive"
 ditto -x -k "$stage/$archive" "$stage/unpacked"
 codesign --verify --deep --strict "$stage/unpacked/StreamShadows.app"
 cmp "$app/Contents/MacOS/StreamShadows" "$stage/unpacked/StreamShadows.app/Contents/MacOS/StreamShadows"

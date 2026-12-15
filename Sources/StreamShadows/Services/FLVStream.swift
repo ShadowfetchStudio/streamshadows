@@ -13,7 +13,10 @@ struct FLVPacket: Sendable {
 
     func rebased(to start: UInt32) -> Data {
         guard start != 0 else { return data }
-        let ms = timestamp >= start ? timestamp - start : 0
+        // Relative timestamps can cross the 32-bit FLV millisecond rollover.
+        // Clamp an audio packet just before the first keyframe to zero.
+        let elapsed = timestamp &- start
+        let ms = timestamp >= start || elapsed <= UInt32(Int32.max) ? elapsed : 0
         var result = data
         result[4] = UInt8(truncatingIfNeeded: ms >> 16)
         result[5] = UInt8(truncatingIfNeeded: ms >> 8)

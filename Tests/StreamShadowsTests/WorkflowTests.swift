@@ -117,6 +117,56 @@ final class WorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testMutesSurviveRelaunchAndSlateRestartsSilent() throws {
+        let suite = "StreamShadowsMutes-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        XCTAssertFalse(first.masterMuted || first.micAudioMuted || first.systemAudioMuted)
+        first.systemAudioMuted = true
+        first.micAudioMuted = true
+        first.masterMuted = true
+        let second = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        XCTAssertTrue(second.systemAudioMuted && second.micAudioMuted && second.masterMuted)
+        XCTAssertFalse(second.mixMonitoringEnabled || second.micMonitoringEnabled)
+        second.masterMuted = false
+        second.applyScene(at: 3)
+        second.micAudioMuted = false
+        let slate = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        XCTAssertEqual(slate.sourceMode, .slate)
+        XCTAssertFalse(slate.masterMuted)
+        XCTAssertTrue(slate.micAudioMuted && slate.systemAudioMuted)
+    }
+
+    @MainActor
+    func testMigrationKeepsLegacySceneEditsAndOnlyAddsSlatesOnce() throws {
+        let suite = "StreamShadowsScenes-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacy = """
+        [{"id":"gameplay","name":"Tournament","symbolName":"gamecontroller.fill",
+          "sourceMode":"screen_only","screenTargetMode":"window","pipPosition":"top_left",
+          "pipSize":"small","pipShape":"circle","mirrorCamera":false,
+          "systemAudioMuted":false,"micAudioMuted":true}]
+        """
+        defaults.set(Data(legacy.utf8), forKey: "scenePresets")
+        let model = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        XCTAssertEqual(model.scenes.map(\.id), ["gameplay", "starting", "break"])
+        XCTAssertEqual(model.scenes.first?.name, "Tournament")
+        model.applyScene(at: 0)
+        XCTAssertEqual(model.pipShape, .circle)
+        XCTAssertEqual(model.screenTargetMode, .window)
+        XCTAssertTrue(model.micAudioMuted)
+        model.scenes.removeLast()
+        model.persistScenes()
+        let reopened = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        XCTAssertEqual(reopened.scenes.map(\.id), ["gameplay", "starting"])
+        XCTAssertEqual(reopened.activeSceneID, "gameplay")
+        XCTAssertTrue(reopened.micAudioMuted)
+        XCTAssertFalse(reopened.systemAudioMuted)
+    }
+
+    @MainActor
     func testFaderDragOnlyPersistsTheChangedGain() throws {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

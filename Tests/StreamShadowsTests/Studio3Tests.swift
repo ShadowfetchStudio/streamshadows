@@ -192,6 +192,10 @@ final class Studio3Tests: XCTestCase {
         let replay = ReplayBuffer(seconds: 30)
         let preamble = Data([1])
         let start = UInt32.max - 1_000
+        let audio = FLVPacket.fixture(timestamp: start - 25, keyframe: false)
+        XCTAssertEqual(FLVPacket(data: audio.rebased(to: start)).timestamp, 0)
+        let next = FLVPacket.fixture(timestamp: 1_000)
+        XCTAssertEqual(FLVPacket(data: next.rebased(to: start)).timestamp, 2_001)
         replay.append(.fixture(timestamp: start), preamble: preamble)
         replay.append(.fixture(timestamp: start - 25, keyframe: false), preamble: preamble)
         XCTAssertEqual(replay.snapshot().duration, 0)
@@ -371,6 +375,38 @@ final class Studio3Tests: XCTestCase {
         schedule.running = true
         XCTAssertEqual(schedule.action(now: date), .wait)
         XCTAssertEqual(schedule.action(now: schedule.end), .stop)
+    }
+
+    func testRecoverInterruptedMultiTrackRecordingsInEveryContainer() throws {
+        let binary = try XCTUnwrap(RTMPStreamer.detectFFmpegPath())
+        let dir = try folder()
+        for format in RecordingFormat.allCases {
+            let partial = dir.appendingPathComponent(".streamshadows-\(UUID()).\(format.rawValue)")
+            var args = ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=24"]
+            for tone in [440, 550, 660] {
+                args += ["-f", "lavfi", "-i", "sine=frequency=\(tone):sample_rate=48000"]
+            }
+            args += ["-t", "4", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a",
+                     "-c:v", "libx264", "-preset", "ultrafast", "-g", "24", "-sc_threshold", "0",
+                     "-c:a", "aac", "-ac", "2"]
+            args += format == .mkv ? ["-cluster_time_limit", "500"] :
+                ["-movflags", "+frag_keyframe+empty_moov+default_base_moof"]
+            try MediaCommand.run(binary, args + [partial.path])
+
+            // Lose the trailer and cut into a media fragment, as on a drive disconnect.
+            let complete = try Data(contentsOf: partial)
+            let interrupted = complete.prefix(complete.count * 7 / 10)
+            try interrupted.write(to: partial)
+            let input = try XCTUnwrap(RecordingLibrary.scan(dir).first { $0.url == partial })
+            let copy = try RecordingLibrary.recover(input, ffmpeg: binary)
+            XCTAssertEqual(try Data(contentsOf: partial), interrupted)
+            XCTAssertEqual(copy.pathExtension, format.rawValue)
+            // Every retained track must supply decodable media a second into the copy.
+            try MediaCommand.run(binary, ["-nostdin", "-v", "error", "-xerror", "-i", copy.path,
+                                          "-ss", "1", "-t", "0.5", "-map", "0:v:0", "-map", "0:a:0",
+                                          "-map", "0:a:1", "-map", "0:a:2", "-abort_on", "empty_output+empty_output_stream",
+                                          "-f", "null", "-"])
+        }
     }
 
     func testRecoverCopyAndIgnoreSymlinksActiveFilesAndUnknownNames() throws {

@@ -6,6 +6,7 @@ import Darwin
 /// Real FFmpeg, real local RTMP sockets, synthetic video/audio. Never reads stream keys.
 final class PublisherIntegrationTests: XCTestCase {
     private struct MediaTrack: Decodable {
+        var index: Int
         var codec_name: String
         var width: Int?
         var height: Int?
@@ -16,6 +17,8 @@ final class PublisherIntegrationTests: XCTestCase {
     }
 
     private struct MediaPacket: Decodable {
+        let stream_index: Int
+        let dts_time: String?
         let pts_time: String
         let duration_time: String?
     }
@@ -53,8 +56,8 @@ final class PublisherIntegrationTests: XCTestCase {
     private func probeMedia(_ url: URL, live: Bool) throws -> (tracks: [MediaTrack], seconds: Double) {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
-        var entries = "stream=codec_name,width,height,sample_rate,channels,nb_read_frames,has_b_frames:format=duration"
-        if live { entries += ":packet=pts_time,duration_time" }
+        let entries = "stream=index,codec_name,width,height,sample_rate,channels,nb_read_frames,has_b_frames:format=duration"
+            + ":packet=stream_index,pts_time,dts_time,duration_time"
         probe.arguments = ["-v","error","-count_frames","-show_entries",
                            entries,"-of","json",url.path]
         let pipe = Pipe()
@@ -64,17 +67,34 @@ final class PublisherIntegrationTests: XCTestCase {
         probe.waitUntilExit()
         XCTAssertEqual(probe.terminationStatus, 0, url.lastPathComponent)
         let result = try JSONDecoder().decode(Probe.self, from: data)
-        guard live else { return (result.streams, try XCTUnwrap(Double(result.format["duration"] ?? ""))) }
-
-        // A live FLV can end with an older AVC end tag and retain the broadcast's original
-        // timestamps after reconnect. Measure only the interval actually delivered to this peer.
+        // Live video is variable frame rate. Frame counts reveal missing frames,
+        // but comparing counts to nominal FPS does not measure A/V sync.
         let packets = try XCTUnwrap(result.packets)
-        let first = try XCTUnwrap(packets.lazy.compactMap { Double($0.pts_time) }.min())
-        let last = try XCTUnwrap(packets.lazy.compactMap { packet -> Double? in
-            guard let start = Double(packet.pts_time) else { return nil }
-            return start + (packet.duration_time.flatMap(Double.init) ?? 0)
-        }.max())
-        return (result.streams, last - first)
+        let video = try XCTUnwrap(result.streams.first { $0.codec_name == "h264" })
+        let audio = try XCTUnwrap(result.streams.first { $0.codec_name == "aac" })
+        var first = Double.infinity
+        var last: [Int: Double] = [:]
+        var dts: [Int: Double] = [:]
+        var regressions = 0
+        for packet in packets {
+            let id = packet.stream_index
+            guard id == video.index || id == audio.index, let pts = Double(packet.pts_time) else { continue }
+            first = min(first, pts)
+            let end = pts + (packet.duration_time.flatMap(Double.init) ?? 0)
+            last[id] = max(last[id] ?? -.infinity, end)
+            if let stamp = packet.dts_time.flatMap(Double.init) {
+                if let previous = dts[id], stamp <= previous { regressions += 1 }
+                dts[id] = stamp
+            }
+        }
+        let videoEnd = try XCTUnwrap(last[video.index])
+        let audioEnd = try XCTUnwrap(last[audio.index])
+        XCTAssertEqual(dts.count, 2)
+        XCTAssertEqual(regressions, 0, "Non-increasing decode times in \(url.lastPathComponent)")
+        print("TIMELINE \(url.lastPathComponent) videoEnd=\(videoEnd) audioEnd=\(audioEnd) dtsErrors=\(regressions)")
+        guard live else { return (result.streams, try XCTUnwrap(Double(result.format["duration"] ?? ""))) }
+        // A reconnected FLV may retain the broadcast's original timestamps.
+        return (result.streams, max(videoEnd, audioEnd) - first)
     }
 
     private func inspect(_ url: URL, preset: VideoQualityPreset, fps: Int, duration: Double, live: Bool, recovered: Bool = false,

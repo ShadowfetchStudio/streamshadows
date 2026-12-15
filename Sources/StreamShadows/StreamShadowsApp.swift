@@ -71,7 +71,33 @@ private struct FinalizingView: View {
     }
 }
 
+/// Test the signed executable from the release archive without opening the
+/// studio, inspecting the user's settings or requesting capture permission.
 @main
+enum StreamShadowsMain {
+    @MainActor static func main() {
+        guard CommandLine.arguments.dropFirst().first == "--check-encoder" else {
+            StreamShadowsApp.main()
+            return
+        }
+        guard let binary = RTMPStreamer.detectFFmpegPath() else {
+            FileHandle.standardError.write(Data("Could not find FFmpeg. Add it to PATH and try again.\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+        var failed = false
+        for encoder in VideoEncoderPreference.allCases {
+            do {
+                try PreflightCheck.testEncoder(binary: binary, encoder: encoder, preset: .p720_30)
+                print("\(encoder.rawValue) passed (720p30 H.264 and AAC)")
+            } catch {
+                failed = true
+                FileHandle.standardError.write(Data("\(encoder.rawValue) failed. \(error.localizedDescription)\n".utf8))
+            }
+        }
+        if failed { exit(EXIT_FAILURE) }
+    }
+}
+
 struct StreamShadowsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var viewModel = StreamViewModel()

@@ -65,10 +65,10 @@ public final class StreamViewModel: ObservableObject {
 
     // MARK: - Audio Mixer
     @Published public var systemAudioEnabled: Bool = true { didSet { storePreference(systemAudioEnabled, forKey: "systemAudioEnabled"); pushAudioMixerSettings() } }
-    @Published public var systemAudioMuted: Bool = false { didSet { pushAudioMixerSettings() } }
+    @Published public var systemAudioMuted: Bool = false { didSet { storePreference(systemAudioMuted, forKey: "systemAudioMuted"); pushAudioMixerSettings() } }
     @Published public var systemAudioVolume: Float = 1.0 { didSet { storePreference(systemAudioVolume, forKey: "systemAudioVolume"); pushAudioMixerSettings() } }
     @Published public var micAudioEnabled: Bool = true { didSet { storePreference(micAudioEnabled, forKey: "micAudioEnabled"); pushAudioMixerSettings(); reconfigureMicCapture() } }
-    @Published public var micAudioMuted: Bool = false { didSet { pushAudioMixerSettings() } }
+    @Published public var micAudioMuted: Bool = false { didSet { storePreference(micAudioMuted, forKey: "micAudioMuted"); pushAudioMixerSettings() } }
     @Published public var micAudioVolume: Float = 1.0 { didSet { storePreference(micAudioVolume, forKey: "micAudioVolume"); pushAudioMixerSettings() } }
     @Published public var micNoiseGateThreshold: Float = 0.0 { didSet { storePreference(micNoiseGateThreshold, forKey: "micNoiseGateThreshold"); pushAudioMixerSettings() } }
     @Published public var micDelayMs: Int = 0 { didSet { storePreference(micDelayMs, forKey: "micDelayMs"); pushAudioMixerSettings() } }
@@ -104,7 +104,7 @@ public final class StreamViewModel: ObservableObject {
             else { defaults.removeObject(forKey: "activeSceneID") }
         }
     }
-    @Published public var masterMuted: Bool = false { didSet { pushAudioMixerSettings() } }
+    @Published public var masterMuted: Bool = false { didSet { storePreference(masterMuted, forKey: "masterMuted"); pushAudioMixerSettings() } }
     @Published public var masterVolume: Float = 1.0 { didSet { storePreference(masterVolume, forKey: "masterVolume"); pushAudioMixerSettings() } }
     let meterDisplay = DisplayValue(AudioLevels())
 
@@ -1206,6 +1206,9 @@ public final class StreamViewModel: ObservableObject {
         loadBool("mirrorCamera", into: &mirrorCamera)
         loadBool("excludeSelfFromCapture", into: &excludeSelfFromCapture)
         loadBool("systemAudioEnabled", into: &systemAudioEnabled)
+        loadBool("systemAudioMuted", into: &systemAudioMuted)
+        loadBool("micAudioMuted", into: &micAudioMuted)
+        loadBool("masterMuted", into: &masterMuted)
         systemAudioVolume = Float(mixerPreference("systemAudioVolume", maximum: 1.5, fallback: 1))
         loadBool("micAudioEnabled", into: &micAudioEnabled)
         micAudioVolume = Float(mixerPreference("micAudioVolume", maximum: 2, fallback: 1))
