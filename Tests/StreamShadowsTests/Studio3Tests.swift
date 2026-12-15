@@ -188,6 +188,27 @@ final class Studio3Tests: XCTestCase {
         XCTAssertThrowsError(try beforeCredentials.feed(handshake + media))
     }
 
+    func testReconnectAndReplayIgnorePrerollWithoutShiftingNewAudio() throws {
+        // At 963 ms the next two delivered AAC packets had already started.
+        // A newly connected output should begin with the next complete frame.
+        var segment = FLVSegment(start: 963)
+        let tags: [FLVPacket] = [
+            .fixture(timestamp: 963), .fixture(timestamp: 938, keyframe: false),
+            .fixture(timestamp: 960, keyframe: false), .fixture(timestamp: 981, keyframe: false),
+            .fixture(timestamp: 996), .fixture(timestamp: 1002, keyframe: false)
+        ]
+        XCTAssertEqual(tags.compactMap { segment.media($0) }.map { FLVPacket(data: $0).timestamp }, [0, 18, 33, 39])
+        var wrapped = FLVSegment(start: .max - 10)
+        XCTAssertNil(wrapped.media(.fixture(timestamp: .max - 24, keyframe: false)))
+        let after = try XCTUnwrap(wrapped.media(.fixture(timestamp: 3, keyframe: false)))
+        XCTAssertEqual(FLVPacket(data: after).timestamp, 14)
+        let exact = FLVPacket.fixture(timestamp: 0, keyframe: false)
+        var initial = FLVSegment(start: 0)
+        XCTAssertNil(initial.media(.fixture(timestamp: .max, keyframe: false)))
+        XCTAssertEqual(initial.media(exact), exact.data)
+        XCTAssertNotNil(initial.media(.fixture(timestamp: .max, keyframe: false)))
+    }
+
     func testReplayDurationHandlesEarlierAudioAndTimestampWrap() {
         let replay = ReplayBuffer(seconds: 30)
         let preamble = Data([1])

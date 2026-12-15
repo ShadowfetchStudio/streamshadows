@@ -173,7 +173,7 @@ private final class RouteWriter: @unchecked Sendable {
     private let input = Pipe()
     private let slots: DispatchSemaphore
     private let budget: DispatchTimeInterval
-    private let start: UInt32
+    private var segment: FLVSegment // writer queue
     private var awaitingKey = false // submitting route queue
     private var stale = false // writer queue
 
@@ -182,7 +182,7 @@ private final class RouteWriter: @unchecked Sendable {
          progress: @escaping @Sendable () -> Void, ended: @escaping @Sendable () -> Void) throws {
         slots = DispatchSemaphore(value: latency.multistreamFIFOQueueSize)
         budget = .milliseconds(latency.liveSendBudgetMs)
-        start = first.timestamp
+        segment = FLVSegment(start: first.timestamp)
         process.executableURL = URL(fileURLWithPath: binary)
         process.environment = RTMPStreamer.encoderEnvironment(ProcessInfo.processInfo.environment)
         process.standardInput = input
@@ -221,7 +221,8 @@ private final class RouteWriter: @unchecked Sendable {
             if DispatchTime.now() > deadline { self.stale = true; return }
             if self.stale && !packet.isKeyframe { return }
             self.stale = false
-            try? self.input.fileHandleForWriting.write(contentsOf: packet.rebased(to: self.start))
+            guard let data = self.segment.media(packet) else { return }
+            try? self.input.fileHandleForWriting.write(contentsOf: data)
         }
     }
 

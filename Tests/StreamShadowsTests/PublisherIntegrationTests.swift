@@ -76,6 +76,7 @@ final class PublisherIntegrationTests: XCTestCase {
         var last: [Int: Double] = [:]
         var dts: [Int: Double] = [:]
         var regressions = 0
+        var firstRegression: String?
         for packet in packets {
             let id = packet.stream_index
             guard id == video.index || id == audio.index, let pts = Double(packet.pts_time) else { continue }
@@ -83,14 +84,19 @@ final class PublisherIntegrationTests: XCTestCase {
             let end = pts + (packet.duration_time.flatMap(Double.init) ?? 0)
             last[id] = max(last[id] ?? -.infinity, end)
             if let stamp = packet.dts_time.flatMap(Double.init) {
-                if let previous = dts[id], stamp <= previous { regressions += 1 }
+                if let previous = dts[id], stamp <= previous {
+                    regressions += 1
+                    if firstRegression == nil {
+                        firstRegression = "\(id == video.index ? "video" : "audio") \(previous) → \(stamp)"
+                    }
+                }
                 dts[id] = stamp
             }
         }
         let videoEnd = try XCTUnwrap(last[video.index])
         let audioEnd = try XCTUnwrap(last[audio.index])
         XCTAssertEqual(dts.count, 2)
-        XCTAssertEqual(regressions, 0, "Non-increasing decode times in \(url.lastPathComponent)")
+        XCTAssertEqual(regressions, 0, "Non-increasing decode times in \(url.lastPathComponent) \(firstRegression ?? "")")
         print("TIMELINE \(url.lastPathComponent) videoEnd=\(videoEnd) audioEnd=\(audioEnd) dtsErrors=\(regressions)")
         guard live else { return (result.streams, try XCTUnwrap(Double(result.format["duration"] ?? ""))) }
         // A reconnected FLV may retain the broadcast's original timestamps.

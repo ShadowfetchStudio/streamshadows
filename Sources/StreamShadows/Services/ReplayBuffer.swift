@@ -59,10 +59,12 @@ final class ReplayBuffer: @unchecked Sendable {
             defer { timeout.cancel() }
             let handle = input.fileHandleForWriting
             do {
+                var segment = FLVSegment(start: first.start)
                 try handle.write(contentsOf: first.header)
                 for group in groups {
                     for tag in group.packets {
-                        try handle.write(contentsOf: tag.rebased(to: first.start))
+                        guard let data = segment.media(tag) else { continue }
+                        try handle.write(contentsOf: data)
                     }
                 }
                 try handle.close()

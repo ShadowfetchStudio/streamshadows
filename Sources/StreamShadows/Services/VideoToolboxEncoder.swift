@@ -28,7 +28,7 @@ final class VideoToolboxEncoder: @unchecked Sendable {
     private let keyframeIntervalSeconds: Int
     private let latencyMode: StreamLatencyMode
     private var streamStartNs: UInt64 = 0
-    private var lastTimestampMs: UInt32 = 0
+    private var lastTimestampMs: UInt64 = 0
     private var hasSentHeader = false
     private var frameIndex: Int64 = 0
     private var isInvalidated = false
@@ -166,15 +166,14 @@ final class VideoToolboxEncoder: @unchecked Sendable {
         let expectedBytes = width * height * 4
         guard buffer.byteCount >= expectedBytes else { return }
 
-        let (activeSession, currentFrame, timestampMs, forced): (VTCompressionSession?, Int64, UInt32, Bool) = lock.withLock {
+        let (activeSession, currentFrame, timestampMs, forced): (VTCompressionSession?, Int64, UInt64, Bool) = lock.withLock {
             guard !isInvalidated, let session else { return (nil, 0, 0, false) }
-            if streamStartNs == 0 {
-                streamStartNs = captureTimeNs
-            }
-            let elapsedMs = captureTimeNs >= streamStartNs
-                ? UInt32(min(UInt64(UInt32.max), (captureTimeNs - streamStartNs) / 1_000_000))
-                : lastTimestampMs
-            let monotonicMs = max(elapsedMs, lastTimestampMs)
+            if frameIndex == 0 && streamStartNs == 0 { streamStartNs = captureTimeNs }
+            let elapsedMs = captureTimeNs >= streamStartNs ? (captureTimeNs - streamStartNs) / 1_000_000 : 0
+            // A timer tick and a fresh capture can finish in the same millisecond.
+            // Give both pictures a unique PTS, then resume the capture clock with
+            // no accumulated offset. Keep 64 bits until the final FLV mux.
+            let monotonicMs = frameIndex == 0 ? elapsedMs : max(elapsedMs, lastTimestampMs + 1)
             lastTimestampMs = monotonicMs
             let idx = frameIndex
             frameIndex += 1
@@ -261,24 +260,17 @@ final class VideoToolboxEncoder: @unchecked Sendable {
 
     private final class SubmitContext {
         let submitNs: UInt64
-        let timestampMs: UInt32
-        init(submitNs: UInt64, timestampMs: UInt32) {
+        let timestampMs: UInt64
+        init(submitNs: UInt64, timestampMs: UInt64) {
             self.submitNs = submitNs
             self.timestampMs = timestampMs
         }
     }
 
     private static let outputCallback: VTCompressionOutputCallback = { refCon, sourceFrameRefCon, status, _, sampleBuffer in
-        let submitNs: UInt64
-        let timestampMs: UInt32
-        if let sourceFrameRefCon {
-            let ctx = Unmanaged<SubmitContext>.fromOpaque(sourceFrameRefCon).takeRetainedValue()
-            submitNs = ctx.submitNs
-            timestampMs = ctx.timestampMs
-        } else {
-            submitNs = DispatchTime.now().uptimeNanoseconds
-            timestampMs = 0
-        }
+        guard let sourceFrameRefCon else { return }
+        let ctx = Unmanaged<SubmitContext>.fromOpaque(sourceFrameRefCon).takeRetainedValue()
+        let submitNs = ctx.submitNs
         // Every SubmitContext is released above, including frames the session dropped or failed.
 
         guard status == noErr,
@@ -292,7 +284,7 @@ final class VideoToolboxEncoder: @unchecked Sendable {
         let nowNs = DispatchTime.now().uptimeNanoseconds
         let latencyMs = nowNs >= submitNs ? Double(nowNs - submitNs) / 1_000_000.0 : 0
 
-        guard let packet = encoder.makeAVCCPacket(from: sampleBuffer, timestampMs: UInt64(timestampMs),
+        guard let packet = encoder.makeAVCCPacket(from: sampleBuffer, timestampMs: ctx.timestampMs,
                                                   latencyMs: latencyMs, captureNs: submitNs) else {
             return
         }

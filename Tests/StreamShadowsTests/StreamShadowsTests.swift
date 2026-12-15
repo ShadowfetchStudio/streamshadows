@@ -573,6 +573,30 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertEqual(interPrefix.last, 0x00)
     }
 
+    func testVideoToolboxSeparatesSameMillisecondFramesAndResumesCaptureTime() throws {
+        final class PacketTimes: @unchecked Sendable {
+            private let lock = NSLock()
+            private var times: [UInt64] = []
+            func append(_ timestamp: UInt64) { lock.withLock { times.append(timestamp) } }
+            var all: [UInt64] { lock.withLock { times } }
+        }
+        let times = PacketTimes()
+        let start = DispatchTime.now().uptimeNanoseconds
+        let encoder = try XCTUnwrap(VideoToolboxEncoder(width: 320, height: 180, fps: 60,
+                                                       bitrateKbps: 1_000, originNs: start) {
+            times.append($0.timestampMs)
+        })
+        let pool = FrameBufferPool()
+        for (i, us) in [0, 146_006, 146_970, 179_000].enumerated() {
+            let frame = pool.acquire(byteCount: 320 * 180 * 4)
+            memset(frame.pointer, Int32(30 * i), frame.byteCount)
+            encoder.encode(buffer: frame, captureTimeNs: start + UInt64(us) * 1_000)
+            frame.recycle()
+        }
+        encoder.flushAndInvalidate()
+        XCTAssertEqual(times.all, [0, 146, 147, 179])
+    }
+
     func testNativeVideoToolboxEncoderProducesAVCCKeyframeAndHeader() throws {
         final class PacketBox: @unchecked Sendable {
             private let lock = NSLock()

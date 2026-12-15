@@ -26,6 +26,26 @@ struct FLVPacket: Sendable {
     }
 }
 
+/// Each reconnect or saved replay starts at a video keyframe. Audio can
+/// arrive after that keyframe even when it was captured earlier. Discard
+/// preroll instead of collapsing multiple AAC packets onto timestamp zero.
+struct FLVSegment {
+    let start: UInt32
+    private var hasAudio = false
+
+    init(start: UInt32) { self.start = start }
+
+    mutating func media(_ packet: FLVPacket) -> Data? {
+        if packet.type == 8 && !hasAudio {
+            // Compare only at startup so a long broadcast can cross the
+            // 32-bit FLV rollover without mistaking new audio for preroll.
+            guard Int32(bitPattern: packet.timestamp &- start) >= 0 else { return nil }
+            hasAudio = true
+        }
+        return packet.rebased(to: start)
+    }
+}
+
 struct FLVParser {
     private var pending = Data()
     private var header = Data()
