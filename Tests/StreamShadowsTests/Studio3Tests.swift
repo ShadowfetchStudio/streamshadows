@@ -184,6 +184,21 @@ final class Studio3Tests: XCTestCase {
         try StagedUpdate.validate(backup, version: "2.8.0")
     }
 
+    func testLibraryRenamePreservesExtensionAndNeverOverwrites() throws {
+        let dir = try folder()
+        let take = dir.appendingPathComponent("take.mov")
+        let target = dir.appendingPathComponent("new.mov")
+        try Data([1,2,3]).write(to: take)
+        let item = try XCTUnwrap(RecordingLibrary.scan(dir).first)
+        try Data([4]).write(to: target)
+        XCTAssertThrowsError(try RecordingLibrary.rename(item, to: "new"))
+        XCTAssertThrowsError(try RecordingLibrary.rename(item, to: "../bad"))
+        XCTAssertEqual(try Data(contentsOf: target), Data([4]))
+        let result = try RecordingLibrary.rename(item, to: "Creative")
+        XCTAssertEqual(result.lastPathComponent, "Creative.mov")
+        XCTAssertEqual(try Data(contentsOf: result), Data([1,2,3]))
+    }
+
     func testStorageReservesRoomForFinalization() {
         let gb: Int64 = 1_000_000_000
         func estimate(_ free: Int64) -> StorageEstimate {

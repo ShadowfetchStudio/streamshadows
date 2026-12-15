@@ -136,6 +136,8 @@ private struct LibraryView: View {
     @ObservedObject var model: StreamViewModel
     @State private var items: [RecordingItem] = []
     @State private var preview: URL?
+    @State private var rename: RecordingItem?
+    @State private var filename = ""
     @State private var search = ""
     @State private var error: String?
     @State private var refresh = 0
@@ -175,7 +177,14 @@ private struct LibraryView: View {
                                             }.disabled(model.recovering || model.detectedFFmpegPath == nil)
                                         } else {
                                             Button("Preview") { preview = item.url }
-                                            Button("Open") { NSWorkspace.shared.open(item.url) }
+                                            Menu {
+                                                Button("Open") { NSWorkspace.shared.open(item.url) }
+                                                Button("Rename…") {
+                                                    filename = item.url.deletingPathExtension().lastPathComponent
+                                                    rename = item
+                                                }
+                                            } label: { Image(systemName: "ellipsis.circle") }
+                                            .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Recording options")
                                         }
                                         Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
                                             Image(systemName: "folder")
@@ -196,6 +205,23 @@ private struct LibraryView: View {
             loading = false
         }
         .onChange(of: model.lastRecordingURL) { refresh += 1 }
+        .alert("Rename recording", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }),
+               presenting: rename) { item in
+            TextField("Filename without extension", text: $filename)
+            Button("Rename") {
+                let name = filename
+                Task {
+                    do {
+                        let result = try await Task.detached(priority: .utility) {
+                            try RecordingLibrary.rename(item, to: name)
+                        }.value
+                        if item.url == model.lastRecordingURL { model.lastRecordingURL = result }
+                        refresh += 1
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 }
 

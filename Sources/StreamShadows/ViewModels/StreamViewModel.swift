@@ -88,7 +88,12 @@ public final class StreamViewModel: ObservableObject {
     @Published var fillScreen = false { didSet { storePreference(fillScreen, forKey: "fillScreen"); updateCompositorConfig() } }
     @Published var performanceMode = false { didSet { storePreference(performanceMode, forKey: "performanceMode"); updateCompositorConfig() } }
     @Published public var scenes: [ScenePreset] = ScenePreset.defaults
-    @Published public var activeSceneID: String?
+    @Published public var activeSceneID: String? {
+        didSet {
+            if let activeSceneID { defaults.set(activeSceneID, forKey: "activeSceneID") }
+            else { defaults.removeObject(forKey: "activeSceneID") }
+        }
+    }
     @Published public var masterMuted: Bool = false { didSet { pushAudioMixerSettings() } }
     @Published public var masterVolume: Float = 1.0 { didSet { storePreference(masterVolume, forKey: "masterVolume"); pushAudioMixerSettings() } }
     let meterDisplay = DisplayValue(AudioLevels())
@@ -96,7 +101,7 @@ public final class StreamViewModel: ObservableObject {
     // MARK: - Destinations & Output
     @Published public var destinations: [StreamDestinationConfig] = []
     /// Destinations shown in the inspector, in the user's order. Hidden services keep no key.
-    @Published public private(set) var visiblePlatforms: [StreamingPlatform] = StreamingPlatform.defaultVisible
+    @Published public internal(set) var visiblePlatforms: [StreamingPlatform] = StreamingPlatform.defaultVisible
     @Published public var qualityPreset: VideoQualityPreset = .p1080_30 { didSet { storePreference(qualityPreset.rawValue, forKey: "qualityPreset"); updateCompositorConfig(); Task { await reconfigureScreenCapture() } } }
     @Published var studioAppearance: StudioAppearance = .system { didSet { storePreference(studioAppearance.rawValue, forKey: "studioAppearance") } }
     @Published public var encoderPreference: VideoEncoderPreference = .hardwareVideoToolbox { didSet { storePreference(encoderPreference.rawValue, forKey: "encoderPreference") } }
@@ -125,7 +130,6 @@ public final class StreamViewModel: ObservableObject {
     @Published var shuttingDown = false
     var scheduleTask: Task<Void, Never>?
     var recoveryTask: Task<Void, Never>?
-    private var warnedAboutSpace = false
 
     // MARK: - Live State
     @Published public var streamState: StreamState = .idle
@@ -133,7 +137,7 @@ public final class StreamViewModel: ObservableObject {
         didSet { updateCompositorConfig() }
     }
     let previewDisplay = DisplayValue<CGImage?>(nil)
-    @Published private(set) var routes: [StreamingPlatform: RouteState] = [:]
+    @Published var routes: [StreamingPlatform: RouteState] = [:]
     var isWaitingForRoutes: Bool {
         !routes.isEmpty && !routes.values.contains(.sending)
     }
@@ -156,10 +160,10 @@ public final class StreamViewModel: ObservableObject {
         streamer.setDestination(platform, enabled: enabled)
     }
 
-    @Published public private(set) var failedDestinations: Set<StreamingPlatform> = []
+    @Published public internal(set) var failedDestinations: Set<StreamingPlatform> = []
     @Published public var telemetry = StreamTelemetry()
     // Updated alongside telemetry, which already publishes one UI refresh.
-    private(set) var uplinkHistory = UplinkHistory()
+    var uplinkHistory = UplinkHistory()
     @Published public var bitrateHistory: [Double] = []
     @Published public var elapsedTimeText: String = "00:00:00"
 
@@ -178,7 +182,10 @@ public final class StreamViewModel: ObservableObject {
     private let compositor = FrameCompositor()
     var renderTimings: RenderTimings { compositor.renderTimings }
     private let audioMixer = AudioMixer()
-    private let streamer = RTMPStreamer()
+    let streamer = RTMPStreamer()
+    let broadcast = PublishingSession()
+    let take = RecordingSession()
+    let credentials = DestinationChanges()
     let recorder = LocalRecorder()
     let replayEncoder = RTMPStreamer()
     var replayBuffer: ReplayBuffer?
@@ -187,31 +194,18 @@ public final class StreamViewModel: ObservableObject {
     @Published var replayStopping = false
     @Published var replaySaving = false
     @Published var replaySeconds = 60 { didSet { storePreference(replaySeconds, forKey: "replaySeconds") } }
-    private let keychain: any StreamKeyStorage
+    let keychain: any StreamKeyStorage
     private let sleepPreventer = SleepPreventer()
     let defaults: UserDefaults
     let updater: ReleaseUpdater
 
-    private var uptimeTimer: Timer?
-    private var recordingTimer: Timer?
-    private var readingRecordingFileSize = false
-    private var recordingAccumulatedSeconds: TimeInterval = 0
-    private var recordingSegmentStartDate: Date?
-    private var countdownTask: Task<Void, Never>?
-
-    private var reconnectTask: Task<Void, Never>?
-    private var reconnectAttempt: Int = 0
-    private let maxReconnectAttempts: Int = 5
-    private var userRequestedStreamStop: Bool = false
     private var appIconCache: [pid_t: NSImage] = [:]
 
     private var restoringPreferences = true
-    private var pendingKeyWrites: Set<StreamingPlatform> = []
     private var isBootstrapped = false
     private var isPreviewWindowHidden = false
-    private static let protectedServerMarker = "keychain:ingest"
-    private let serverKeychain: any StreamKeyStorage
-    private var pendingServers: Set<StreamingPlatform> = []
+    static let protectedServerMarker = "keychain:ingest"
+    let serverKeychain: any StreamKeyStorage
     private var isRequestingMicPermission = false
     private var hasAutoPromptedMic = false
     private var isRequestingCameraPermission = false
@@ -219,7 +213,6 @@ public final class StreamViewModel: ObservableObject {
     private var spaceObserver: NSObjectProtocol?
     private var spaceRefreshTask: Task<Void, Never>?
     private var notificationObservers: [NSObjectProtocol] = []
-    private var destinationSaveTasks: [StreamingPlatform: Task<Void, Never>] = [:]
 
     public convenience init() {
         self.init(defaults: .standard, keychain: KeychainStore())
@@ -237,6 +230,10 @@ public final class StreamViewModel: ObservableObject {
         wireCallbacks()
         layerRenderer.output = { [weak compositor] in compositor?.setLayers($0) }
         layerRenderer.onError = { [weak self] in self?.statusBanner = $0 }
+        if let id = defaults.string(forKey: "activeSceneID"), let scene = scenes.first(where: { $0.id == id }) {
+            activeSceneID = id
+            layers = scene.layers ?? []
+        }
         if sourceMode == .slate { micAudioMuted = true; systemAudioMuted = true }
     }
 
@@ -427,9 +424,8 @@ public final class StreamViewModel: ObservableObject {
         if shortcutsEnabled { _ = GlobalShortcuts.shared.configure(self, enabled: false) }
         layerRenderer.update([])
         cancelSchedule()
-        userRequestedStreamStop = true
-        countdownTask?.cancel()
-        reconnectTask?.cancel()
+        prepareBroadcastShutdown()
+        prepareRecordingShutdown()
         flushPendingDestinationSaves()
         spaceRefreshTask?.cancel()
         windowRecoveryTask?.cancel()
@@ -441,10 +437,6 @@ public final class StreamViewModel: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
         }
         notificationObservers.removeAll()
-        uptimeTimer?.invalidate()
-        uptimeTimer = nil
-        recordingTimer?.invalidate()
-        recordingTimer = nil
         recorder.stop()
         streamer.stop()
         compositor.stop()
@@ -947,432 +939,6 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Destination Management (Debounced Keychain + UserDefaults)
-
-    public func updateDestination(_ updated: StreamDestinationConfig) {
-        guard !streamState.isActive,
-              let idx = destinations.firstIndex(where: { $0.platform == updated.platform }) else { return }
-        let platform = updated.platform
-        let previous = destinations[idx]
-        guard previous != updated else { return }
-        destinations[idx] = updated
-        if previous.isEnabled != updated.isEnabled {
-            defaults.set(updated.isEnabled, forKey: "dest_enabled_\(platform.rawValue)")
-        }
-        if previous.ingestURL != updated.ingestURL { pendingServers.insert(platform) }
-        if previous.streamKey != updated.streamKey { pendingKeyWrites.insert(platform) }
-
-        destinationSaveTasks[platform]?.cancel()
-        destinationSaveTasks[platform] = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, let self else { return }
-            self.savePendingKey(for: platform)
-            self.savePendingServer(for: platform)
-            self.destinationSaveTasks.removeValue(forKey: platform)
-        }
-    }
-
-    /// Show a destination card. Adding never enables streaming on its own.
-    public func addDestination(_ platform: StreamingPlatform) {
-        guard !streamState.isActive, !visiblePlatforms.contains(platform) else { return }
-        visiblePlatforms.append(platform)
-        defaults.set(visiblePlatforms.map(\.rawValue), forKey: "visibleDestinations")
-    }
-
-    /// Hide a destination, turn it off and delete its stream key from Keychain.
-    public func removeDestination(_ platform: StreamingPlatform) {
-        guard !streamState.isActive, visiblePlatforms.contains(platform),
-              let idx = destinations.firstIndex(where: { $0.platform == platform }) else { return }
-        destinationSaveTasks[platform]?.cancel()
-        destinationSaveTasks.removeValue(forKey: platform)
-        // Keep the card available for retry if the Keychain is locked.
-        destinations[idx].isEnabled = false
-        defaults.set(false, forKey: "dest_enabled_\(platform.rawValue)")
-        let status = keychain.saveStreamKey("", for: platform)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            statusBanner = "Could not remove the \(platform.displayName) stream key. Unlock Keychain and try again."
-            return
-        }
-        pendingKeyWrites.remove(platform)
-        destinations[idx].streamKey = ""
-        if defaults.string(forKey: "dest_url_\(platform.rawValue)") == Self.protectedServerMarker {
-            let status = serverKeychain.saveStreamKey("", for: platform)
-            guard status == errSecSuccess || status == errSecItemNotFound else {
-                statusBanner = "Could not remove the \(platform.displayName) server from Keychain. Unlock Keychain and try again."
-                return
-            }
-        }
-        pendingServers.remove(platform)
-        destinations[idx] = StreamDestinationConfig(platform: platform)
-        visiblePlatforms.removeAll { $0 == platform }
-        failedDestinations.remove(platform)
-        defaults.removeObject(forKey: "dest_url_\(platform.rawValue)")
-        defaults.removeObject(forKey: "dest_enabled_\(platform.rawValue)")
-        defaults.set(visiblePlatforms.map(\.rawValue), forKey: "visibleDestinations")
-        appendLog("Removed \(platform.displayName) from Destinations.")
-    }
-
-    public func resetIngestURL(for platform: StreamingPlatform) {
-        guard var destination = destinations.first(where: { $0.platform == platform }) else { return }
-        destination.ingestURL = platform.defaultIngestURL
-        updateDestination(destination)
-    }
-
-    private func savePendingServer(for platform: StreamingPlatform) {
-        guard pendingServers.contains(platform),
-              let destination = destinations.first(where: { $0.platform == platform }) else { return }
-        let key = "dest_url_\(platform.rawValue)"
-        let protect = destination.needsProtectedServerStorage
-        if protect || defaults.string(forKey: key) == Self.protectedServerMarker {
-            let status = serverKeychain.saveStreamKey(protect ? destination.ingestURL : "", for: platform)
-            guard status == errSecSuccess || (!protect && status == errSecItemNotFound) else {
-                statusBanner = "Could not update the \(platform.displayName) server in Keychain. Unlock Keychain and try again."
-                return
-            }
-        }
-        defaults.set(protect ? Self.protectedServerMarker : destination.ingestURL, forKey: key)
-        pendingServers.remove(platform)
-    }
-
-    private func savePendingKey(for platform: StreamingPlatform) {
-        guard pendingKeyWrites.contains(platform),
-              let destination = destinations.first(where: { $0.platform == platform }) else { return }
-        let status = keychain.saveStreamKey(destination.streamKey, for: platform)
-        if status == errSecSuccess || (destination.streamKey.isEmpty && status == errSecItemNotFound) {
-            pendingKeyWrites.remove(platform)
-        } else {
-            statusBanner = destination.streamKey.isEmpty
-                ? "Could not remove the \(platform.displayName) stream key from Keychain."
-                : "Could not save the \(platform.displayName) stream key to Keychain."
-            appendLog("Keychain save warning for \(platform.displayName): OSStatus \(status)")
-        }
-    }
-
-    func flushPendingDestinationSaves() {
-        for task in destinationSaveTasks.values { task.cancel() }
-        destinationSaveTasks.removeAll()
-        for platform in Array(pendingKeyWrites) { savePendingKey(for: platform) }
-        for platform in Array(pendingServers) { savePendingServer(for: platform) }
-    }
-
-    // MARK: - Streaming Control (with Auto-Reconnect)
-
-    public func toggleStream() {
-        if streamState.isActive {
-            stopStream()
-        } else {
-            startStream()
-        }
-    }
-
-    public func startStream() {
-        guard !shuttingDown, !streamState.isActive else { return }
-        flushPendingDestinationSaves()
-
-        guard detectedFFmpegPath != nil else {
-            streamState = .error(RTMPStreamerError.ffmpegNotFound.localizedDescription)
-            return
-        }
-
-        if let issue = streamSetupIssue {
-            streamState = .error(issue)
-            return
-        }
-
-        userRequestedStreamStop = false
-        reconnectAttempt = 0
-        uplinkHistory = UplinkHistory()
-        reconnectTask?.cancel()
-        reconnectTask = nil
-        launchStreamerProcess()
-    }
-
-    func recordTelemetry(_ stats: StreamTelemetry, second: Int = Int(ProcessInfo.processInfo.systemUptime)) {
-        uplinkHistory.record(stats, second: second)
-        telemetry = stats
-        if let kbps = stats.bitrateKbps {
-            bitrateHistory.append(kbps)
-            if bitrateHistory.count > 32 {
-                bitrateHistory.removeFirst(bitrateHistory.count - 32)
-            }
-        }
-    }
-
-    private func launchStreamerProcess() {
-        uplinkHistory.beginConnection()
-        failedDestinations.removeAll()
-        routes = readyDestinations.count > 1 ? Dictionary(uniqueKeysWithValues: readyDestinations.map { ($0.platform, .connecting) }) : [:]
-        streamState = .starting
-        telemetry = StreamTelemetry()
-        bitrateHistory.removeAll()
-        elapsedTimeText = "00:00:00"
-
-        do {
-            try streamer.start(
-                destinations: destinations,
-                preset: qualityPreset,
-                encoder: encoderPreference,
-                customFFmpegPath: customFFmpegPath,
-                autoReconnect: autoReconnectEnabled,
-                latencyMode: latencyMode
-            )
-            updateSleepAssertion()
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-        } catch {
-            streamState = .error(error.localizedDescription)
-            updateSleepAssertion()
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-            appendLog("Start failed: \(error.localizedDescription)")
-        }
-    }
-
-    public func stopStream() {
-        guard streamState.isActive else { return }
-        userRequestedStreamStop = true
-        reconnectTask?.cancel()
-        reconnectTask = nil
-
-        if case .reconnecting = streamState {
-            streamState = .idle
-            updateSleepAssertion()
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-            appendLog("Cancelled auto-reconnect.")
-            return
-        }
-
-        streamState = .stopping
-        uptimeTimer?.invalidate()
-        uptimeTimer = nil
-        updateSleepAssertion()
-        updateCompositorConfig()
-        pushAudioMixerSettings()
-        streamer.stop()
-        appendLog("Stopping stream…")
-    }
-
-    private func scheduleReconnect(lastError: String) {
-        reconnectAttempt += 1
-        guard reconnectAttempt <= maxReconnectAttempts else {
-            streamState = .error("\(lastError) (Auto-reconnect exhausted after \(maxReconnectAttempts) attempts.)")
-            updateSleepAssertion()
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-            return
-        }
-
-        let delaySeconds = min(15, Int(pow(2.0, Double(reconnectAttempt - 1))) * 2)
-        streamState = .reconnecting(attempt: reconnectAttempt, maxAttempts: maxReconnectAttempts)
-        appendLog("Connection lost (\(lastError)). Reconnecting in \(delaySeconds)s (attempt \(reconnectAttempt)/\(maxReconnectAttempts))…")
-        updateCompositorConfig()
-        pushAudioMixerSettings()
-
-        reconnectTask?.cancel()
-        reconnectTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delaySeconds))
-            guard !Task.isCancelled, let self, !self.userRequestedStreamStop else { return }
-            if let issue = self.captureSetupIssue {
-                self.scheduleReconnect(lastError: issue)
-            } else {
-                self.launchStreamerProcess()
-            }
-        }
-    }
-
-    // MARK: - Recording Control (On-Click Save Panel + Countdown + Pause/Resume)
-
-    public func toggleRecording() {
-        if recordingState.isActive {
-            stopRecording()
-        } else {
-            startRecording()
-        }
-    }
-
-    public func startRecording() {
-        guard !shuttingDown, !recordingState.isActive else { return }
-
-        guard detectedFFmpegPath != nil else {
-            recordingState = .error(LocalRecorderError.ffmpegNotFound.localizedDescription)
-            return
-        }
-
-        if let issue = captureSetupIssue {
-            recordingState = .error(issue)
-            return
-        }
-
-        let destination: RecordingDestination
-        if askRecordingLocationOnRecord {
-            guard let picked = promptForRecordingSaveLocation() else {
-                // User cancelled Save dialog
-                return
-            }
-            do {
-                destination = try RecordingDestination.selected(picked, format: recordingFormat)
-            } catch {
-                recordingState = .error(error.localizedDescription)
-                return
-            }
-            recordingDirectoryPath = picked.deletingLastPathComponent().path
-        } else {
-            let folderURL = URL(fileURLWithPath: recordingDirectoryPath, isDirectory: true)
-            destination = .automatic(in: folderURL, format: recordingFormat)
-        }
-
-        if recordingCountdownEnabled {
-            beginRecordingCountdown(to: destination)
-        } else {
-            beginRecordingImmediately(to: destination)
-        }
-    }
-
-    private func promptForRecordingSaveLocation() -> URL? {
-        let panel = NSSavePanel()
-        panel.title = "Save Recording As"
-        panel.prompt = "Start Recording"
-        panel.canCreateDirectories = true
-
-        let defaultDir = URL(fileURLWithPath: recordingDirectoryPath, isDirectory: true)
-        try? FileManager.default.createDirectory(at: defaultDir, withIntermediateDirectories: true)
-        panel.directoryURL = defaultDir
-
-        let suggested = LocalRecorder.makeRecordingURL(in: defaultDir, format: recordingFormat)
-        panel.nameFieldStringValue = suggested.lastPathComponent
-        if let utType = UTType(filenameExtension: recordingFormat.fileExtension) {
-            panel.allowedContentTypes = [utType]
-        }
-
-        NSApp.activate(ignoringOtherApps: true)
-        return panel.runModal() == .OK ? panel.url : nil
-    }
-
-    private func beginRecordingCountdown(to destination: RecordingDestination) {
-        countdownTask?.cancel()
-        recordingState = .countdown(remaining: 3, fileURL: destination.url)
-        countdownTask = Task { [weak self] in
-            for remaining in stride(from: 3, through: 1, by: -1) {
-                guard !Task.isCancelled, let self else { return }
-                self.recordingState = .countdown(remaining: remaining, fileURL: destination.url)
-                try? await Task.sleep(for: .seconds(1))
-            }
-            guard !Task.isCancelled, let self else { return }
-            self.beginRecordingImmediately(to: destination)
-        }
-    }
-
-    func beginRecordingImmediately(to destination: RecordingDestination) {
-        if let issue = captureSetupIssue {
-            recordingState = .error(issue)
-            return
-        }
-        recordingElapsedText = "00:00:00"
-        warnedAboutSpace = false
-        recordingCapacity = ""
-        recordingFileSizeText = "0 MB"
-        recordingAccumulatedSeconds = 0
-
-        do {
-            let savedURL = try recorder.start(
-                destination: destination,
-                format: recordingFormat,
-                preset: qualityPreset,
-                encoder: encoderPreference,
-                customFFmpegPath: customFFmpegPath,
-                highQuality: highQualityRecording, separateAudio: separateAudio
-            )
-            let now = Date()
-            recordingSegmentStartDate = now
-            recordingState = .recording(startedAt: now, fileURL: savedURL)
-            startRecordingTimer()
-            updateSleepAssertion()
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-        } catch {
-            recordingState = .error(error.localizedDescription)
-            updateSleepAssertion()
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-            appendLog("Recording failed to start: \(error.localizedDescription)")
-        }
-    }
-
-    public func togglePauseRecording() {
-        switch recordingState {
-        case .recording(let startedAt, let fileURL):
-            recordingAccumulatedSeconds += max(0, Date().timeIntervalSince(startedAt))
-            recordingSegmentStartDate = nil
-            recorder.setPaused(true)
-            recordingState = .paused(accumulated: recordingAccumulatedSeconds, fileURL: fileURL)
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-            appendLog("Recording paused.")
-        case .paused(_, let fileURL):
-            let resumedAt = Date()
-            recordingSegmentStartDate = resumedAt
-            recorder.setPaused(false)
-            recordingState = .recording(startedAt: resumedAt, fileURL: fileURL)
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-            appendLog("Recording resumed.")
-        default:
-            break
-        }
-    }
-
-    public func stopRecording() {
-        guard recordingState.isActive else { return }
-        if recordingState.isCountdown {
-            countdownTask?.cancel()
-            countdownTask = nil
-            recordingState = .idle
-            return
-        }
-
-        recordingState = .stopping
-        recordingTimer?.invalidate()
-        recordingTimer = nil
-        recordingSegmentStartDate = nil
-        updateSleepAssertion()
-        updateCompositorConfig()
-        pushAudioMixerSettings()
-        recorder.stop()
-        appendLog("Finalizing recording…")
-    }
-
-    public func chooseRecordingFolder() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Default Recordings Folder"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: recordingDirectoryPath, isDirectory: true)
-        panel.prompt = "Choose Folder"
-        NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url {
-            recordingDirectoryPath = url.path
-        }
-    }
-
-    public func openRecordingsFolder() {
-        let url = URL(fileURLWithPath: recordingDirectoryPath, isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(url)
-    }
-
-    public func revealLastRecordingInFinder() {
-        guard let url = lastRecordingURL else { return }
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            lastRecordingURL = nil
-            statusBanner = "The last recording could not be found at \(url.lastPathComponent). It may have been moved or deleted."
-            return
-        }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
     public func chooseCustomFFmpegPath() {
         let panel = NSOpenPanel()
         panel.title = "Select FFmpeg Executable"
@@ -1400,47 +966,6 @@ public final class StreamViewModel: ObservableObject {
         micNoiseGateThreshold = 0.0
         micDelayMs = 0
         audioDuckingAmount = 0.0
-    }
-
-    // MARK: - Scene Presets
-
-    public func applyScene(_ scene: ScenePreset) {
-        activeSceneID = scene.id
-        layers = scene.layers ?? []
-        fillScreen = scene.fillScreen ?? false
-        sourceMode = scene.sourceMode
-        if scene.sourceMode.usesScreen && screenTargetMode != scene.screenTargetMode {
-            screenTargetMode = scene.screenTargetMode
-        }
-        pipPosition = scene.pipPosition
-        pipSize = scene.pipSize
-        pipShape = scene.pipShape
-        mirrorCamera = scene.mirrorCamera
-        systemAudioMuted = scene.systemAudioMuted
-        micAudioMuted = scene.micAudioMuted
-        appendLog("Switched to scene “\(scene.name)”.")
-    }
-
-    public func applyScene(at index: Int) {
-        guard scenes.indices.contains(index) else { return }
-        applyScene(scenes[index])
-    }
-
-    public func saveCurrentLayoutToScene(_ sceneID: String) {
-        guard let idx = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
-        scenes[idx].layers = layers
-        scenes[idx].fillScreen = fillScreen
-        scenes[idx].sourceMode = sourceMode
-        scenes[idx].screenTargetMode = screenTargetMode
-        scenes[idx].pipPosition = pipPosition
-        scenes[idx].pipSize = pipSize
-        scenes[idx].pipShape = pipShape
-        scenes[idx].mirrorCamera = mirrorCamera
-        scenes[idx].systemAudioMuted = systemAudioMuted
-        scenes[idx].micAudioMuted = micAudioMuted
-        activeSceneID = sceneID
-        persistScenes()
-        statusBanner = "Saved current layout to “\(scenes[idx].name)”."
     }
 
     func cachedAppIcon(for processID: pid_t) -> NSImage? {
@@ -1546,82 +1071,8 @@ public final class StreamViewModel: ObservableObject {
             }
         }
 
-        streamer.onTelemetry = { [weak self] stats in
-            Task { @MainActor in
-                guard let self, self.streamState == .starting || self.streamState.isLive else { return }
-                if case .live(let start) = self.streamState, Date().timeIntervalSince(start) >= 30 { self.reconnectAttempt = 0 }
-                self.recordTelemetry(stats)
-                if self.streamState == .starting && stats.framesSent > 0 && !self.isWaitingForRoutes {
-                    let startTime = Date()
-                    self.streamState = .live(startedAt: startTime)
-                    self.startUptimeTimer(from: startTime)
-                    self.appendLog("Encoder is sending frames. Confirm the public broadcast in the platform dashboard.")
-                }
-            }
-        }
-        streamer.onRouteChange = { [weak self] platform, state in
-            Task { @MainActor in self?.routeChanged(platform, state: state) }
-        }
-        streamer.onLogLine = { [weak self] line in
-            Task { @MainActor in
-                self?.appendLog(line)
-            }
-        }
-        streamer.onTerminated = { [weak self] code, errorMessage in
-            Task { @MainActor in
-                guard let self else { return }
-                self.uptimeTimer?.invalidate()
-                self.uptimeTimer = nil
-
-                if let errorMessage, !self.userRequestedStreamStop, self.autoReconnectEnabled {
-                    self.scheduleReconnect(lastError: errorMessage)
-                    return
-                }
-
-                if let errorMessage {
-                    self.streamState = .error(errorMessage)
-                    self.appendLog(errorMessage)
-                } else {
-                    self.streamState = .idle
-                    self.appendLog("Stream stopped cleanly (exit \(code)).")
-                }
-                self.updateSleepAssertion()
-                self.updateCompositorConfig()
-                self.pushAudioMixerSettings()
-            }
-        }
-
-        recorder.onLogLine = { [weak self] line in
-            Task { @MainActor in
-                self?.appendLog(line)
-            }
-        }
-        recorder.onFinished = { [weak self] savedURL, code, errorMessage in
-            Task { @MainActor in
-                guard let self else { return }
-                self.recordingTimer?.invalidate()
-                self.recordingTimer = nil
-                self.recordingFileSizeText = ""
-                self.recordingCapacity = ""
-                if self.schedule?.running == true { self.cancelSchedule() }
-
-                if let errorMessage {
-                    self.recordingState = .error(errorMessage)
-                    self.appendLog(errorMessage)
-                } else {
-                    self.recordingState = .idle
-                    if let savedURL {
-                        self.lastRecordingURL = savedURL
-                        self.appendLog("Recording saved: \(savedURL.path)")
-                    } else {
-                        self.appendLog("Recording stopped (exit \(code)).")
-                    }
-                }
-                self.updateSleepAssertion()
-                self.updateCompositorConfig()
-                self.pushAudioMixerSettings()
-            }
-        }
+        wirePublisher()
+        wireRecorder()
     }
 
     func updateCompositorConfig() {
@@ -1661,64 +1112,14 @@ public final class StreamViewModel: ObservableObject {
         audioMixer.updateSettings(s)
     }
 
-    private func startUptimeTimer(from startDate: Date) {
-        uptimeTimer?.invalidate()
-        uptimeTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let elapsed = max(0, Int(Date().timeIntervalSince(startDate)))
-                self.elapsedTimeText = Self.formatDuration(elapsed)
-            }
-        }
-    }
-
-    private func startRecordingTimer() {
-        recordingTimer?.invalidate()
-        recordingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let segment = self.recordingSegmentStartDate.map { max(0, Date().timeIntervalSince($0)) } ?? 0
-                let total = Int(self.recordingAccumulatedSeconds + segment)
-                self.recordingElapsedText = Self.formatDuration(total)
-
-                // A removable or network recording volume can stall a metadata read.
-                // Leave the UI responsive and allow at most one outstanding query.
-                guard !self.readingRecordingFileSize, let url = self.recorder.inProgressURL else { return }
-                self.readingRecordingFileSize = true
-                let (size, free) = await Task.detached(priority: .utility) {
-                    (try? LocalRecorder.recordingFileSize(at: url),
-                     LocalRecorder.availableDiskSpaceBytes(for: url.deletingLastPathComponent()))
-                }.value
-                self.readingRecordingFileSize = false
-                guard self.recorder.inProgressURL == url,
-                      self.recordingState.isRecording || self.recordingState.isPaused else { return }
-                if let size { self.recordingFileSizeText = LocalRecorder.formatByteCount(size) }
-                guard let free else { self.recordingCapacity = "Capacity unavailable"; return }
-                let kbps = self.qualityPreset.recordingVideoBitrateKbps(highQuality: self.highQualityRecording) + 320
-                let estimate = StorageEstimate(free: free, written: size ?? 0, elapsed: total,
-                                               nominalKbps: kbps, warningGB: self.lowStorageGB)
-                self.recordingCapacity = "\(LocalRecorder.formatByteCount(free)) free · ~\(Self.formatDuration(estimate.remainingSeconds)) left"
-                if estimate.level == .stop {
-                    self.stopRecording()
-                    self.statusBanner = "Recording stopped to reserve space for saving the file. Check the recording volume."
-                } else if estimate.level == .warning && !self.warnedAboutSpace {
-                    self.warnedAboutSpace = true
-                    self.statusBanner = "Low recording space. \(self.recordingCapacity)"
-                } else if estimate.level == .normal {
-                    self.warnedAboutSpace = false
-                }
-            }
-        }
-    }
-
-    private static func formatDuration(_ seconds: Int) -> String {
+    static func formatDuration(_ seconds: Int) -> String {
         let hrs = seconds / 3600
         let mins = (seconds % 3600) / 60
         let secs = seconds % 60
         return String(format: "%02d:%02d:%02d", hrs, mins, secs)
     }
 
-    private func appendLog(_ message: String) {
+    func appendLog(_ message: String) {
         let secrets = destinations.flatMap { dest -> [String] in
             var list = dest.urlSecretsToRedact
             let key = dest.streamKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1775,6 +1176,10 @@ public final class StreamViewModel: ObservableObject {
         if let sceneData = defaults.data(forKey: "scenePresets"),
            let decoded = try? JSONDecoder().decode([ScenePreset].self, from: sceneData), !decoded.isEmpty {
             scenes = decoded
+            if !defaults.bool(forKey: "studio3SceneMigration") {
+                scenes += ScenePreset.defaults.filter { item in item.sourceMode == .slate && !decoded.contains { $0.id == item.id } }
+                persistScenes()
+            }
         }
         loadRaw("qualityPreset", into: &qualityPreset)
         loadRaw("studioAppearance", into: &studioAppearance)
@@ -1799,39 +1204,7 @@ public final class StreamViewModel: ObservableObject {
         loadBool("askRecordingLocationOnRecord", into: &askRecordingLocationOnRecord)
         loadBool("recordingCountdownEnabled", into: &recordingCountdownEnabled)
 
-        let keys = keychain.loadStreamKeys(for: StreamingPlatform.allCases)
-        destinations = StreamingPlatform.allCases.map { platform in
-            let storedURL = defaults.string(forKey: "dest_url_\(platform.rawValue)")
-            let serverURL = storedURL == Self.protectedServerMarker ? serverKeychain.loadStreamKey(for: platform) : storedURL
-            if storedURL == Self.protectedServerMarker, serverURL?.isEmpty != false {
-                statusBanner = "Could not read the \(platform.displayName) server. Unlock Keychain and reopen StreamShadows."
-            }
-            return StreamDestinationConfig(
-                platform: platform,
-                isEnabled: defaults.bool(forKey: "dest_enabled_\(platform.rawValue)"),
-                ingestURL: serverURL,
-                streamKey: keys[platform] ?? ""
-            )
-        }
-        for destination in destinations where destination.needsProtectedServerStorage {
-            let platform = destination.platform
-            if defaults.string(forKey: "dest_url_\(platform.rawValue)") != Self.protectedServerMarker {
-                pendingServers.insert(platform)
-                savePendingServer(for: platform)
-            }
-        }
-        visiblePlatforms = Self.restoredVisiblePlatforms(
-            stored: defaults.stringArray(forKey: "visibleDestinations"), destinations: destinations)
-    }
-
-    /// Saved order first, then anything that is enabled or holds a key, so configured destinations never disappear.
-    static func restoredVisiblePlatforms(stored: [String]?, destinations: [StreamDestinationConfig]) -> [StreamingPlatform] {
-        var visible = (stored?.compactMap(StreamingPlatform.init(rawValue:))) ?? StreamingPlatform.defaultVisible
-        for dest in destinations where !visible.contains(dest.platform)
-            && (dest.isEnabled || !dest.streamKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-            visible.append(dest.platform)
-        }
-        return visible.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        loadDestinations()
     }
 
     private func storePreference(_ value: Any, forKey key: String) {
@@ -1839,7 +1212,6 @@ public final class StreamViewModel: ObservableObject {
         defaults.set(value, forKey: key)
     }
 }
-
 
 /// A configured session may not yet have delivered its first usable frame.
 struct CaptureReadiness {

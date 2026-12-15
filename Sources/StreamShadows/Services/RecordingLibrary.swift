@@ -37,6 +37,17 @@ enum RecordingLibrary {
         }.sorted { $0.date > $1.date }
     }
 
+    static func rename(_ item: RecordingItem, to name: String) throws -> URL {
+        let stem = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !item.partial, !item.url.lastPathComponent.hasPrefix("."), !stem.isEmpty, !stem.hasPrefix("."),
+              stem.rangeOfCharacter(from: CharacterSet(charactersIn: "/:").union(.controlCharacters)) == nil,
+              try LocalRecorder.recordingFileSize(at: item.url) == item.size else { throw CocoaError(.fileWriteInvalidFileName) }
+        let target = item.url.deletingLastPathComponent().appendingPathComponent(stem).appendingPathExtension(item.url.pathExtension)
+        if target == item.url { return target }
+        try FileManager.default.moveItem(at: item.url, to: target)
+        return target
+    }
+
     static func recover(_ item: RecordingItem, ffmpeg: String) throws -> URL {
         guard isPartial(item.url), item.partial, try LocalRecorder.recordingFileSize(at: item.url) == item.size else {
             throw RecoveryError.changed

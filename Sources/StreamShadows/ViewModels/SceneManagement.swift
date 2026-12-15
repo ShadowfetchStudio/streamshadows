@@ -3,7 +3,10 @@ import UniformTypeIdentifiers
 
 extension StreamViewModel {
     func persistScenes() {
-        if let data = try? JSONEncoder().encode(scenes) { defaults.set(data, forKey: "scenePresets") }
+        if let data = try? JSONEncoder().encode(scenes) {
+            defaults.set(data, forKey: "scenePresets")
+            defaults.set(true, forKey: "studio3SceneMigration")
+        }
     }
 
     func addScene(_ name: String, slate: Bool = false) {
@@ -42,5 +45,44 @@ extension StreamViewModel {
             layers.append(StudioLayer(kind: .image, content: url.path, width: 0.22, x: 0.95, y: 0.05))
         }
     }
-}
+    // MARK: - Scene Presets
 
+    public func applyScene(_ scene: ScenePreset) {
+        activeSceneID = scene.id
+        layers = scene.layers ?? []
+        fillScreen = scene.fillScreen ?? false
+        sourceMode = scene.sourceMode
+        if scene.sourceMode.usesScreen && screenTargetMode != scene.screenTargetMode {
+            screenTargetMode = scene.screenTargetMode
+        }
+        pipPosition = scene.pipPosition
+        pipSize = scene.pipSize
+        pipShape = scene.pipShape
+        mirrorCamera = scene.mirrorCamera
+        systemAudioMuted = scene.systemAudioMuted
+        micAudioMuted = scene.micAudioMuted
+        appendLog("Switched to scene “\(scene.name)”.")
+    }
+
+    public func applyScene(at index: Int) {
+        guard scenes.indices.contains(index) else { return }
+        applyScene(scenes[index])
+    }
+
+    public func saveCurrentLayoutToScene(_ sceneID: String) {
+        guard let idx = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
+        scenes[idx].layers = layers
+        scenes[idx].fillScreen = fillScreen
+        scenes[idx].sourceMode = sourceMode
+        scenes[idx].screenTargetMode = screenTargetMode
+        scenes[idx].pipPosition = pipPosition
+        scenes[idx].pipSize = pipSize
+        scenes[idx].pipShape = pipShape
+        scenes[idx].mirrorCamera = mirrorCamera
+        scenes[idx].systemAudioMuted = systemAudioMuted
+        scenes[idx].micAudioMuted = micAudioMuted
+        activeSceneID = sceneID
+        persistScenes()
+        statusBanner = "Saved current layout to “\(scenes[idx].name)”."
+    }
+}

@@ -1,5 +1,16 @@
 import SwiftUI
 
+private struct LayerPreview: View {
+    @ObservedObject var frame: DisplayValue<CGImage?>
+    var body: some View {
+        if let image = frame.value {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+        } else {
+            Label("Waiting for preview", systemImage: "film").foregroundStyle(.white.opacity(0.75))
+        }
+    }
+}
+
 struct SceneEditor: View {
     @ObservedObject var model: StreamViewModel
     @State private var name = ""
@@ -9,6 +20,16 @@ struct SceneEditor: View {
     private var active: Int? { model.scenes.firstIndex { $0.id == model.activeSceneID } }
     private var label: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
+        VStack(spacing: 10) {
+            LayerPreview(frame: model.previewDisplay)
+                .frame(height: 116).frame(maxWidth: .infinity)
+                .background(StudioStyle.monitor, in: RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            controls
+        }
+    }
+
+    private var controls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
