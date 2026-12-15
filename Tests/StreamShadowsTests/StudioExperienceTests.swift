@@ -6,6 +6,11 @@ import XCTest
 @testable import StreamShadows
 
 final class StudioExperienceTests: XCTestCase {
+    func testOnlySuccessfulRescanCanClearLibraryScanError() {
+        XCTAssertFalse(LibraryIssue.scan("Access denied").canDismiss)
+        XCTAssertTrue(LibraryIssue.action("Rename failed").canDismiss)
+    }
+
     private struct EmptyKeys: StreamKeyStorage, WidgetAddressStorage {
         func loadStreamKey(for platform: StreamingPlatform) -> String { "" }
         func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus { errSecSuccess }

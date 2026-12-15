@@ -3,6 +3,15 @@ import XCTest
 @testable import StreamShadows
 
 final class SettingsDiscoveryTests: XCTestCase {
+    @MainActor
+    func testShortcutSearchMatchesCategoryActionAndChord() {
+        let shortcuts = ShortcutsSettingsPane.matching("").flatMap(\.rows)
+        XCTAssertEqual(Set(shortcuts.map(\.0)).count, 21)
+        XCTAssertEqual(ShortcutsSettingsPane.matching("library rename").first?.rows.first?.1, "Return")
+        XCTAssertEqual(ShortcutsSettingsPane.matching("  ⌘⇧L ").first?.rows.first?.0, "Go Live or Stop Stream")
+        XCTAssertTrue(ShortcutsSettingsPane.matching("unknown command").isEmpty)
+    }
+
     private struct EmptyKeys: StreamKeyStorage {
         func loadStreamKey(for platform: StreamingPlatform) -> String { "" }
         func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus { errSecSuccess }

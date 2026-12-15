@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.5.0
+
+Build 34 for Apple silicon and macOS 14 or later.
+
+- **Find shortcuts by task.** Open Settings → Shortcuts, press ⌘F and type a word such as “replay”. Quick Actions (⌘K) now takes you directly to Broadcast settings for reconnect, preflight and stop confirmation.
+- **Work faster in the Library.** Combine a title and format such as `game mov`. Select a finished take and press Return to rename or Space to preview. Interrupted takes stay separate from previewable files.
+- **Read audio peaks more accurately.** The meter holds the loudest sample until the next display update and clears stale levels on mute or source changes.
+- **Reduce idle activity.** Static offline previews update when something changes. The mixer sleeps when offline with no active input or monitoring.
+- **Compatibility change.** Server URLs containing a username or password are blocked before publishing to keep credentials out of FFmpeg arguments. Saved addresses remain available for editing. Use a login-free server URL and a separate stream key. Login-only servers are unsupported.
+- **Recover from interruptions.** An incomplete destination edit prompts you to re-enter the affected field. Quitting with a stuck replay export or recovery now has a time limit. Check the Library for recoverable material after a forced stop.
+
+[Engineering review and measurements](.ai-learning/REVIEW-3.5.0.md)
+
 ## 3.4.0
 
 Build 33 for Apple silicon and macOS 14 or later.

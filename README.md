@@ -2,7 +2,7 @@
 
 StreamShadows is a native macOS studio for recording and livestreaming on Apple silicon. Share a display, a single window, a camera, or a layered scene. Send one live feed to up to 17 destinations and keep a local MP4, MKV, or MOV recording.
 
-[**Download for Mac**](https://github.com/ShadowfetchStudio/streamshadows/releases/latest) · [What's new in 3.4](#whats-new-in-34) · [First broadcast](#starting-a-broadcast) · [Keyboard shortcuts](#keyboard-shortcuts)
+[**Download for Mac**](https://github.com/ShadowfetchStudio/streamshadows/releases/latest) · [What's new in 3.5](#whats-new-in-35) · [First broadcast](#starting-a-broadcast) · [Keyboard shortcuts](#keyboard-shortcuts)
 
 ![StreamShadows with a live preview, connection readings, scenes and the audio mixer in dark mode](docs/images/studio-dark.png)
 
@@ -18,21 +18,23 @@ StreamShadows is a native macOS studio for recording and livestreaming on Apple 
 2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
 3. Open StreamShadows. [Choose a source](docs/images/studio-setup.png) and allow the permissions you need. You can also click **Try a Muted Slate** to explore the studio without sharing your screen or camera. After enabling screen recording in System Settings, quit and reopen the app.
 
-To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.4.0-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
+To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.5.0-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
 
-Use a trusted FFmpeg build. StreamShadows connects to the server and supplies your stream key. FFmpeg sees a temporary loopback address and placeholder values for the key, server path and query. Prefer RTMPS to encrypt the connection. Avoid usernames and passwords in custom server addresses because FFmpeg still receives those login fields in its command line.
+Use a trusted FFmpeg build. StreamShadows connects to the server and supplies your stream key. FFmpeg sees a temporary loopback address and placeholder values for the key, server path and query. Prefer RTMPS to encrypt the connection. **Compatibility change.** Server URLs containing a username or password are blocked before publishing to keep credentials out of FFmpeg arguments. Saved addresses remain available for editing. Use a login-free server URL and a separate stream key. Login-only servers are unsupported.
 
 ### First launch
 
 Downloaded builds are signed but not yet notarized by Apple, so macOS blocks the first launch. Unzip, move StreamShadows.app to Applications and open it. When macOS says it can't verify the app, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to StreamShadows. After that it opens normally. Verify the matching `.sha256` file before opening the app. StreamShadows requires an Apple silicon Mac with macOS 14 or later. [Building from source](#build-install--run) skips this step.
 
-## What's new in 3.4
+## What's new in 3.5
 
-- **Go straight to the missing setting.** Choose **Set Up Stream** in the studio or Broadcast menu. If a key or server is missing, the [connection editor](docs/images/studio-guided.png) opens for that service. Credentials stay masked.
-- **Review all destinations.** Open [Preflight](docs/images/studio-review.png) with ⌘⇧B. Choose any incomplete service to fix it, or use the bottom button to handle the first blocker. Warnings are advisory. Check your platform dashboard to confirm delivery.
-- **Practice privately.** Use a muted slate and Test Encoder before entering a key. Changing the engine, encoder or preset invalidates the displayed result. Record locally without selecting a streaming destination.
+- **Find shortcuts by task.** Open Settings → Shortcuts, press ⌘F and type a word such as “replay”. Quick Actions (⌘K) now takes you directly to Broadcast settings for reconnect, preflight and stop confirmation.
+- **Work faster in the Library.** Combine a title and format such as `game mov`. Select a finished take and press Return to rename or Space to preview. Interrupted takes stay separate from previewable files.
+- **Read audio peaks more accurately.** The meter holds the loudest sample until the next display update and clears stale levels on mute or source changes.
+- **Reduce idle activity.** Static offline previews update when something changes. The mixer sleeps when offline with no active input or monitoring.
+- **Recover from interruptions.** An incomplete destination edit prompts you to re-enter the affected field. Quitting with a stuck replay export or recovery now has a time limit. Check the Library for recoverable material after a forced stop.
 
-See the [workflow review](.ai-learning/PRODUCT_EXCELLENCE.md) and [release history](CHANGELOG.md).
+See the [3.5 audit](.ai-learning/REVIEW-3.5.0.md) for measurements and known limitations, or browse the [release history](CHANGELOG.md).
 
 ## Using the studio
 
@@ -145,7 +147,8 @@ Run the local media checks with `STREAMSHADOWS_STRESS=1 swift test -c release`. 
 | `⌘,` | Open Settings |
 | `⌘⇧B` | Review Preflight |
 | `⌘⇧O` | Open the recording Library |
-| `⌘F` / `Space` | Search the Library / preview the selected file in Quick Look |
+| `⌘F` | Search the Library or Shortcuts pane |
+| `Space` / `Return` | Preview or rename a selected finished Library file |
 | `⌘⌥I` | Show or hide the inspector |
 | `⌃⌘M` | Collapse or expand the mixer |
 | `⌘⇧G` | Show or hide framing guides |

@@ -10,6 +10,19 @@ enum LibraryAction: Hashable {
     }
 }
 
+enum LibraryIssue {
+    case scan(String), action(String)
+
+    var message: String {
+        switch self { case .scan(let text), .action(let text): text }
+    }
+
+    var canDismiss: Bool {
+        if case .scan = self { return false }
+        return true
+    }
+}
+
 struct LibraryView: View {
     @ObservedObject var model: StreamViewModel
     @State private var items: [RecordingItem] = []
@@ -19,7 +32,6 @@ struct LibraryView: View {
     @State private var filter = LibraryFilter()
     @State private var results = LibraryResults()
     @State private var selection: URL?
-    @FocusState private var searching: Bool
     @State private var scanRevision = 0
     @State private var index: LibraryIndex?
     @State private var indexedSort: Sort?
@@ -31,7 +43,7 @@ struct LibraryView: View {
         let filter: LibraryFilter
         let revision: Int
     }
-    @State private var error: String?
+    @State private var error: LibraryIssue?
     @State private var refresh = 0
     @State private var loading = true
     @State private var trashing: RecordingItem?
@@ -39,22 +51,7 @@ struct LibraryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                HStack(spacing: 6) {
-                    Button { searching = true } label: {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain).keyboardShortcut("f").help("Search Library (⌘F)")
-                    .accessibilityLabel("Search Library")
-                    TextField("Search by name or format", text: $filter.query)
-                        .textFieldStyle(.plain).focused($searching).accessibilityLabel("Search library")
-                    if !filter.query.isEmpty {
-                        Button { filter.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).accessibilityLabel("Clear search")
-                            .help("Clear search")
-                    }
-                }
-                .padding(.horizontal, 9).frame(height: 30)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+                StudioSearchField(prompt: "Search by name or format", label: "Search Library", query: $filter.query)
                 Button(action: model.openRecordingsFolder) { Label("Open Folder", systemImage: "folder") }
                     .help(model.recordingDirectoryPath)
                 StudioIconButton(title: "Refresh Library", symbol: "arrow.clockwise") { refresh += 1 }
@@ -84,9 +81,19 @@ struct LibraryView: View {
                 Label(issue, systemImage: "info.circle")
                     .font(.callout).foregroundStyle(StudioStyle.warningInk)
             }
-            if let error { Text(error).foregroundStyle(StudioStyle.dangerInk).textSelection(.enabled) }
+            if let error {
+                HStack(alignment: .top) {
+                    Label(error.message, systemImage: "exclamationmark.circle.fill")
+                        .foregroundStyle(StudioStyle.dangerInk).textSelection(.enabled)
+                    Spacer()
+                    if error.canDismiss {
+                        Button { self.error = nil } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("Dismiss Library error")
+                    }
+                }
+            }
             if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else if items.isEmpty && error != nil {
+            else if error?.canDismiss == false {
                 ContentUnavailableView("Couldn’t Load Recordings", systemImage: "folder.badge.questionmark",
                                        description: Text("Check folder access, then refresh the Library."))
             } else if items.isEmpty {
@@ -109,7 +116,7 @@ struct LibraryView: View {
                 Spacer()
                 if !loading {
                     if results.item(selection)?.partial == false {
-                        Text("Space to preview · Return to rename").lineLimit(1)
+                        Text("Space to preview · Return to rename").lineLimit(1).fixedSize()
                         Spacer()
                     }
                     Text("\(results.countLabel) · \(LocalRecorder.formatByteCount(results.totalBytes))")
@@ -127,7 +134,7 @@ struct LibraryView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 items = []
-                self.error = error.localizedDescription
+                self.error = .scan(error.localizedDescription)
             }
             scanRevision += 1
         }
@@ -161,7 +168,7 @@ struct LibraryView: View {
                         try await model.trashRecording(item)
                         model.statusBanner = "Moved \(item.title) to the Trash."
                         refresh += 1
-                    } catch { self.error = "Could not move \(item.title) to the Trash. \(error.localizedDescription)" }
+                    } catch { self.error = .action("Could not move \(item.title) to the Trash. \(error.localizedDescription)") }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -182,7 +189,7 @@ struct LibraryView: View {
                         }.value
                         if item.url == model.lastRecordingURL { model.lastRecordingURL = result }
                         refresh += 1
-                    } catch { self.error = error.localizedDescription }
+                    } catch { self.error = .action(error.localizedDescription) }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -204,7 +211,7 @@ struct LibraryView: View {
         .listStyle(.inset).clipShape(RoundedRectangle(cornerRadius: 12))
         .onDeleteCommand {
             guard let item = results.item(selection) else { return }
-            if let issue = model.trashRestriction(for: item) { error = issue }
+            if let issue = model.trashRestriction(for: item) { error = .action(issue) }
             else { trashing = item }
         }
         .contextMenu(forSelectionType: URL.self) { urls in

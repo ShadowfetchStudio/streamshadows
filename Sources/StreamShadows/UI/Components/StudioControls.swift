@@ -56,6 +56,40 @@ struct StudioIconButton: View {
     }
 }
 
+struct StudioSearchField: View {
+    let prompt: String
+    let label: String
+    @Binding var query: String
+    @FocusState private var searching: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Button { searching = true } label: {
+                Image(systemName: "magnifyingglass").foregroundStyle(StudioStyle.secondaryInk)
+            }
+            .buttonStyle(.plain).keyboardShortcut("f").help("\(label) (⌘F)")
+            .accessibilityLabel(label)
+            TextField("", text: $query, prompt: Text(prompt).foregroundColor(StudioStyle.secondaryInk))
+                .textFieldStyle(.plain).focused($searching).accessibilityLabel(label)
+            if !query.isEmpty {
+                Button { query = ""; searching = true } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(StudioStyle.secondaryInk)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Clear search")
+            } else if !searching {
+                KeyCap(text: "⌘F")
+            }
+        }
+        .padding(.horizontal, 9).frame(height: 30)
+        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(searching ? StudioStyle.accentInk : StudioStyle.border,
+                                                          lineWidth: searching ? 2 : 1)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 struct KeyCap: View {
     let text: String
     var body: some View {

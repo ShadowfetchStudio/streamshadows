@@ -85,7 +85,7 @@ struct GeneralSettingsPane: View {
                 Text("Studio Window")
             } footer: {
                 if model.isFocusPreview {
-                    Text("Exit Focus with ⌘⇧F to see layout changes.").foregroundStyle(.secondary)
+                    Text("Exit Focus with ⌘⇧F to see layout changes.").foregroundStyle(StudioStyle.secondaryInk)
                 }
             }
             Section {
@@ -99,13 +99,13 @@ struct GeneralSettingsPane: View {
                 Text("Preview")
             } footer: {
                 Text("Guides appear only in the preview. They never reach your video or snapshots. ⌘⇧G toggles them.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioStyle.secondaryInk)
             }
             Section {
                 Toggle("Performance mode", isOn: $model.performanceMode)
             } footer: {
                 Text("Limits the preview to 12 fps and 640 pixels on the long edge. Output quality stays the same.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioStyle.secondaryInk)
             }
         }
         .formStyle(.grouped)
@@ -134,13 +134,13 @@ struct BroadcastSettingsPane: View {
                 Toggle("Review preflight before going live", isOn: $model.reviewBeforeLive)
             } footer: {
                 Text(startDescription)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioStyle.secondaryInk)
             }
             Section {
                 Toggle("Ask before ending a broadcast", isOn: $model.confirmBeforeStopping)
             } footer: {
                 Text(stopDescription)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioStyle.secondaryInk)
             }
             Section {
                 Toggle("Reconnect automatically", isOn: $model.autoReconnectEnabled)
@@ -149,7 +149,7 @@ struct BroadcastSettingsPane: View {
                 Text(model.autoReconnectEnabled
                      ? "If the connection drops, StreamShadows tries again up to 5 times with growing pauses. After your Mac wakes, it starts counting again."
                      : "If the connection drops, you’ll need to restart the stream.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioStyle.secondaryInk)
             }
             Section {
                 Toggle("Hide StreamShadows when capturing a display", isOn: $model.excludeSelfFromCapture)
@@ -157,7 +157,7 @@ struct BroadcastSettingsPane: View {
                 Text(model.excludeSelfFromCapture
                      ? "Display capture excludes the studio window."
                      : "The studio window can appear in your stream and recordings.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioStyle.secondaryInk)
             }
         }
         .formStyle(.grouped)
@@ -167,17 +167,45 @@ struct BroadcastSettingsPane: View {
 struct ShortcutsSettingsPane: View {
     @ObservedObject var model: StreamViewModel
 
-    static let rows: [(String, String)] = [
-        ("Go Live or Stop Stream", "⌘⇧L"), ("Start or Stop Recording", "⌘⇧R"),
-        ("Pause or Resume Recording", "⌘⇧P"), ("Save Replay", "⌘⇧S"),
-        ("Mute or Unmute Microphone", "⌘⇧M"), ("Switch Scene", "⌘1–⌘9"),
-        ("Quick Actions", "⌘K"), ("Settings", "⌘,"),
-        ("Preflight", "⌘⇧B"), ("Recording Library", "⌘⇧O"),
-        ("Show or Hide Inspector", "⌘⌥I"), ("Expand or Collapse Mixer", "⌃⌘M"),
-        ("Focus Preview", "⌘⇧F"), ("Preview Guides", "⌘⇧G"),
-        ("Save Preview as PNG", "⌘⇧E"), ("Refresh Displays and Windows", "⌘⇧U"),
-        ("Full Screen or Single Window", "⌘⇧T"), ("Cycle Display", "⌘⇧D")
+    @State private var query = ""
+
+    struct ShortcutGroup: Identifiable {
+        var id: String
+        let rows: [(String, String)]
+    }
+
+    private static let groups = [
+        ShortcutGroup(id: "Broadcast and recording", rows: [
+            ("Go Live or Stop Stream", "⌘⇧L"), ("Preflight", "⌘⇧B"),
+            ("Start or Stop Recording", "⌘⇧R"), ("Pause or Resume Recording", "⌘⇧P"),
+            ("Save Replay", "⌘⇧S"), ("Mute or Unmute Microphone", "⌘⇧M")
+        ]),
+        ShortcutGroup(id: "Studio", rows: [
+            ("Quick Actions", "⌘K"), ("Settings", "⌘,"), ("Recording Library", "⌘⇧O"),
+            ("Switch Scene", "⌘1–⌘9"), ("Show or Hide Inspector", "⌘⌥I"),
+            ("Expand or Collapse Mixer", "⌃⌘M")
+        ]),
+        ShortcutGroup(id: "Preview and capture", rows: [
+            ("Focus Preview", "⌘⇧F"), ("Preview Guides", "⌘⇧G"),
+            ("Save Preview as PNG", "⌘⇧E"), ("Refresh Displays and Windows", "⌘⇧U"),
+            ("Full Screen or Single Window", "⌘⇧T"), ("Cycle Display", "⌘⇧D")
+        ]),
+        ShortcutGroup(id: "In the Library list", rows: [
+            ("Search Library", "⌘F"), ("Quick Look", "Space"), ("Rename", "Return")
+        ])
     ]
+
+    static func matching(_ query: String) -> [ShortcutGroup] {
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !terms.isEmpty else { return groups }
+        return groups.compactMap { group in
+            let matches = group.rows.filter { row in
+                let text = "\(group.id) \(row.0) \(row.1)"
+                return terms.allSatisfy { text.localizedStandardContains($0) }
+            }
+            return matches.isEmpty ? nil : ShortcutGroup(id: group.id, rows: matches)
+        }
+    }
 
     var globalStreamDescription: String {
         model.reviewBeforeLive
@@ -186,28 +214,41 @@ struct ShortcutsSettingsPane: View {
     }
 
     var body: some View {
-        Form {
-            Section("In StreamShadows") {
-                ForEach(Self.rows, id: \.0) { row in
-                    LabeledContent(row.0) {
-                        Text(row.1).font(.body.monospacedDigit()).foregroundStyle(.secondary)
+        let results = Self.matching(query)
+        VStack(spacing: 0) {
+            StudioSearchField(prompt: "Find an in-app shortcut", label: "Search shortcuts", query: $query)
+                .padding(.horizontal, 20).padding(.top, 12)
+                .background(StudioStyle.canvas)
+            Form {
+                if results.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+                ForEach(results) { section in
+                    Section(section.id) {
+                        ForEach(section.rows, id: \.0) { row in
+                            LabeledContent(row.0) {
+                                KeyCap(text: row.1)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(row.0)
+                            .accessibilityValue(row.1)
+                        }
                     }
-                    .accessibilityElement(children: .combine)
+                }
+                Section {
+                    Toggle("Enable global shortcuts", isOn: $model.shortcutsEnabled)
+                    ForEach(model.shortcutConflicts, id: \.self) { conflict in
+                        Label("Unavailable: \(conflict)", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(StudioStyle.dangerInk)
+                    }
+                } header: {
+                    Text("In Other Apps and Games")
+                } footer: {
+                    Text("Hold ⌘ Command, ⌥ Option and ⇧ Shift, then press R to record, P to pause, S to save a replay, M to mute, or 1–9 for scenes. " + globalStreamDescription)
+                        .foregroundStyle(StudioStyle.secondaryInk)
                 }
             }
-            Section {
-                Toggle("Enable global shortcuts", isOn: $model.shortcutsEnabled)
-                ForEach(model.shortcutConflicts, id: \.self) { conflict in
-                    Label("Unavailable: \(conflict)", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(StudioStyle.dangerInk)
-                }
-            } header: {
-                Text("In Other Apps and Games")
-            } footer: {
-                Text("Hold ⌘ Command, ⌥ Option and ⇧ Shift, then press R to record, P to pause, S to save a replay, M to mute, or 1–9 for scenes. " + globalStreamDescription)
-                    .foregroundStyle(.secondary)
-            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
     }
 }
