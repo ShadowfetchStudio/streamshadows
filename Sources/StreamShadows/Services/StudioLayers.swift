@@ -173,6 +173,10 @@ final class BrowserSource: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var task: Task<Void, Never>?
     private var failure: (() -> Void)?
     private var ready = false
+    private var request: URLRequest?
+    /// When the page was last reloaded after its web content process died.
+    private var lastCrashReload: Date?
+    static let crashReloadInterval: TimeInterval = 60
     private let load: (WKWebView, URLRequest) -> Void
 
     init(load: @escaping (WKWebView, URLRequest) -> Void = { view, request in view.load(request) }) {
@@ -198,7 +202,10 @@ final class BrowserSource: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.uiDelegate = self
         web = view
         failure = onFailure
-        load(view, URLRequest(url: url))
+        let request = URLRequest(url: url)
+        self.request = request
+        lastCrashReload = nil
+        load(view, request)
         task = Task { [weak self, weak view] in
             // A slow snapshot must never queue another snapshot behind it.
             while !Task.isCancelled, let view {
@@ -228,9 +235,18 @@ final class BrowserSource: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (error as NSError).code != NSURLErrorCancelled { ready = false; failure?() }
     }
 
+    /// Reload once when the page's web content process dies (memory pressure,
+    /// a crash in the page). A page that keeps crashing reports a failure instead.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
-        failure?()
+        let now = Date()
+        if webView === web, let request,
+           lastCrashReload.map({ now.timeIntervalSince($0) > Self.crashReloadInterval }) ?? true {
+            lastCrashReload = now
+            load(webView, request)
+        } else {
+            failure?()
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -239,6 +255,7 @@ final class BrowserSource: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func stop() {
         ready = false
+        request = nil
         failure = nil
         task?.cancel()
         task = nil

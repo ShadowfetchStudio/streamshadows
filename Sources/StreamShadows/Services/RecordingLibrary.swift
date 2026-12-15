@@ -125,7 +125,7 @@ enum RecordingLibrary {
         return target
     }
 
-    static func recover(_ item: RecordingItem, ffmpeg: String) throws -> URL {
+    static func recover(_ item: RecordingItem, ffmpeg: String, cancel: CommandCancellation? = nil) throws -> URL {
         guard isPartial(item.url), item.partial else { throw RecoveryError.changed }
         try checkUnchanged(item)
         let folder = item.url.deletingLastPathComponent()
@@ -139,8 +139,9 @@ enum RecordingLibrary {
         defer { try? FileManager.default.removeItem(at: staging) }
         // Restrict demuxing to our containers, never follow network references, and keep all AAC tracks.
         try MediaCommand.run(ffmpeg, options + ["-fflags", "+discardcorrupt", "-i", item.url.path,
-                                               "-map", "0:v:0", "-map", "0:a?", "-c", "copy", staging.path])
-        try MediaCommand.run(ffmpeg, options + ["-i", staging.path, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"])
+                                               "-map", "0:v:0", "-map", "0:a?", "-c", "copy", staging.path], cancel: cancel)
+        try MediaCommand.run(ffmpeg, options + ["-i", staging.path, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"],
+                             cancel: cancel)
         try checkUnchanged(item)
         try FileManager.default.moveItem(at: staging, to: destination)
         return destination
@@ -159,7 +160,8 @@ enum RecordingLibrary {
 
 /// Runs off the main actor. No stdin, inherited FFREPORT or unbounded log buffers.
 enum MediaCommand {
-    static func run(_ binary: String, _ args: [String], timeout: TimeInterval = 600) throws {
+    static func run(_ binary: String, _ args: [String], timeout: TimeInterval = 600,
+                    cancel: CommandCancellation? = nil) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.environment = RTMPStreamer.encoderEnvironment(ProcessInfo.processInfo.environment)
@@ -169,13 +171,48 @@ enum MediaCommand {
         process.standardError = FileHandle.nullDevice
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
+        guard cancel?.register(process) != false else { throw CancellationError() }
         try process.run()
+        defer { cancel?.register(nil) }
+        if cancel?.isCancelled == true { process.terminate() }
         if done.wait(timeout: .now() + timeout) == .timedOut {
             if process.isRunning { process.terminate() }
             if done.wait(timeout: .now() + 2) == .timedOut, process.isRunning { kill(process.processIdentifier, SIGKILL) }
             throw CocoaError(.executableRuntimeMismatch)
         }
+        if cancel?.isCancelled == true { throw CancellationError() }
         guard process.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+    }
+}
+
+/// Stops a running `MediaCommand` from another thread, for example when the app quits
+/// during a recovery. The command's own cleanup still runs; source files are never touched.
+final class CommandCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    /// Returns false when already cancelled, so the caller does not start the process.
+    @discardableResult
+    func register(_ process: Process?) -> Bool {
+        lock.withLock {
+            self.process = process
+            return !cancelled
+        }
+    }
+
+    func cancel() {
+        let running = lock.withLock { () -> Process? in
+            cancelled = true
+            return process
+        }
+        guard let running, running.isRunning else { return }
+        running.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            if running.isRunning { kill(running.processIdentifier, SIGKILL) }
+        }
     }
 }
 

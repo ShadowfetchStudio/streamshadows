@@ -49,12 +49,26 @@ struct AppRelease: Decodable, Sendable {
         let (bytes, response) = try await session.bytes(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https",
               response.expectedContentLength <= Int64(limit) else { throw UpdateIssue.download }
+        return try await collect(bytes, limit: limit)
+    }
+
+    /// Read in 64 KiB chunks instead of appending one byte at a time, and stop
+    /// as soon as the body exceeds `limit`.
+    static func collect<S: AsyncSequence>(_ bytes: S, limit: Int) async throws -> Data where S.Element == UInt8 {
         var data = Data()
         data.reserveCapacity(min(limit, 4_000_000))
+        var chunk = [UInt8]()
+        chunk.reserveCapacity(65_536)
         for try await byte in bytes {
-            guard data.count < limit else { throw UpdateIssue.download }
-            data.append(byte)
+            chunk.append(byte)
+            if chunk.count == 65_536 {
+                guard data.count + chunk.count <= limit else { throw UpdateIssue.download }
+                data.append(contentsOf: chunk)
+                chunk.removeAll(keepingCapacity: true)
+            }
         }
+        guard data.count + chunk.count <= limit else { throw UpdateIssue.download }
+        data.append(contentsOf: chunk)
         return data
     }
 
@@ -130,6 +144,31 @@ struct StagedUpdate: Sendable {
 
     func discard() { try? FileManager.default.removeItem(at: folder) }
 
+    static let folderPrefix = ".StreamShadows-update-"
+
+    /// Remove staging folders left by a crash between download and quit. Only
+    /// folders named by `extract` (prefix plus a UUID) that hold nothing but the
+    /// downloaded archive and the app are removed; anything else is left alone.
+    @discardableResult
+    static func removeOrphans(besides app: URL, keeping active: URL? = nil) -> [URL] {
+        let manager = FileManager.default
+        let parent = app.deletingLastPathComponent()
+        guard let items = try? manager.contentsOfDirectory(at: parent, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        else { return [] }
+        var removed: [URL] = []
+        for item in items {
+            let name = item.lastPathComponent
+            guard name.hasPrefix(folderPrefix), UUID(uuidString: String(name.dropFirst(folderPrefix.count))) != nil,
+                  name != active?.lastPathComponent,
+                  let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true, values.isSymbolicLink != true,
+                  let contents = try? manager.contentsOfDirectory(atPath: item.path),
+                  Set(contents).isSubset(of: ["update.zip", "StreamShadows.app", "__MACOSX"]) else { continue }
+            if (try? manager.removeItem(at: item)) != nil { removed.append(item) }
+        }
+        return removed
+    }
+
     func install(over current: URL, installed: String) throws {
         guard current.pathExtension == "app",
               let old = AppRelease.components(installed), let next = AppRelease.components(version),
@@ -158,7 +197,17 @@ final class ReleaseUpdater: ObservableObject {
         automatic = defaults.bool(forKey: "automaticUpdates")
     }
 
+    /// Clean up after an earlier crash. Runs off the main actor and only for an installed app bundle.
+    func removeOrphanedStaging() async {
+        let app = Bundle.main.bundleURL
+        guard app.pathExtension == "app", staged == nil, !busy else { return }
+        busy = true
+        _ = await Task.detached(priority: .utility) { StagedUpdate.removeOrphans(besides: app) }.value
+        busy = false
+    }
+
     func check(onLaunch: Bool = false) async {
+        if onLaunch { await removeOrphanedStaging() }
         guard !closing, !busy, staged == nil, !onLaunch || automatic else { return }
         busy = true
         available = nil

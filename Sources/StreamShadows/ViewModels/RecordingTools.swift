@@ -109,17 +109,21 @@ extension StreamViewModel {
               item.url.lastPathComponent != replaySaveURL?.lastPathComponent else { return }
         recovering = true
         updateSleepAssertion()
+        let cancellation = CommandCancellation()
+        recoveryCancellation = cancellation
         let task = Task {
-            defer { recovering = false; updateSleepAssertion() }
+            defer { recovering = false; recoveryCancellation = nil; updateSleepAssertion() }
             do {
                 let url = try await Task.detached(priority: .utility) {
-                    try RecordingLibrary.recover(item, ffmpeg: ffmpeg)
+                    try RecordingLibrary.recover(item, ffmpeg: ffmpeg, cancel: cancellation)
                 }.value
                 lastRecordingURL = url
                 var handled = defaults.stringArray(forKey: "recoveredTakes") ?? []
                 handled.append(item.fingerprint)
                 defaults.set(Array(handled.suffix(256)), forKey: "recoveredTakes")
                 statusBanner = "Recovered \(url.lastPathComponent). The original is unchanged."
+            } catch is CancellationError {
+                statusBanner = "Recovery canceled. The original is unchanged."
             } catch {
                 statusBanner = "Recovery failed. The original is unchanged. \(error.localizedDescription)"
             }
@@ -127,6 +131,11 @@ extension StreamViewModel {
         recoveryTask = task
         await task.value
         recoveryTask = nil
+    }
+
+    /// Stop a running recovery. The original take is never modified, so this is always safe.
+    func cancelRecovery() {
+        recoveryCancellation?.cancel()
     }
 
     func armSchedule(start: Date, end: Date) {

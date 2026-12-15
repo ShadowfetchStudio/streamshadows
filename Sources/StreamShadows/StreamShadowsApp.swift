@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 390, height: 150),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 390, height: 170),
                             styleMask: [.titled], backing: .buffered, defer: false)
         panel.title = "StreamShadows"
         panel.contentView = NSHostingView(rootView: FinalizingView(model: vm))
@@ -51,23 +51,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-private struct FinalizingView: View {
+struct FinalizingView: View {
     @ObservedObject var model: StreamViewModel
-    @State private var allowForce = false
+    @State private var allowSkip = false
     @State private var confirm = false
+
     var body: some View {
         VStack(spacing: 12) {
             ProgressView().controlSize(.small)
-            Text(model.recovering ? "Recovering a recording…" : model.replaySaving ? "Saving replay…" : "Finalizing recording…").font(.headline)
-            Text("Keep the recording drive connected.").foregroundStyle(.secondary)
-            if allowForce && model.recordingState.isActive {
-                Button("Force Stop…", role: .destructive) { confirm = true }
-                    .confirmationDialog("Force stopping may leave an incomplete recording.", isPresented: $confirm) {
-                        Button("Force Stop", role: .destructive) { model.recorder.forceStop() }
+            Text(title).font(.headline)
+            Text(allowSkip ? "Saving is taking longer than usual. The drive may be slow or disconnected."
+                           : "Keep the recording drive connected.")
+                .font(.callout).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if allowSkip && !model.skipFinalizationWait {
+                Button("Quit Without Waiting…", role: .destructive) { confirm = true }
+                    .confirmationDialog("Quit without waiting for the save to finish?", isPresented: $confirm) {
+                        Button("Quit Without Waiting", role: .destructive) { model.skipFinalizationWait = true }
+                        Button("Keep Waiting", role: .cancel) {}
+                    } message: {
+                        Text(model.recovering
+                             ? "The recovery stops. Your original recording is not changed."
+                             : "The unfinished take stays in its folder. Next time you open StreamShadows, Library offers to recover it.")
                     }
             }
-        }.frame(width: 390, height: 150)
-        .task { try? await Task.sleep(for: .seconds(15)); allowForce = true }
+        }
+        .padding(20)
+        .frame(width: 390)
+        .accessibilityElement(children: .contain)
+        .task { try? await Task.sleep(for: .seconds(15)); allowSkip = true }
+    }
+
+    private var title: String {
+        model.recovering ? "Recovering a recording…" : model.replaySaving ? "Saving replay…" : "Finalizing recording…"
     }
 }
 

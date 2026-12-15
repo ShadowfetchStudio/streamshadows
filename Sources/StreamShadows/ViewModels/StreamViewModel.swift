@@ -179,6 +179,17 @@ public final class StreamViewModel: ObservableObject {
     @Published var shuttingDown = false
     var scheduleTask: Task<Void, Never>?
     var recoveryTask: Task<Void, Never>?
+    var recoveryCancellation: CommandCancellation?
+    /// Ask before ending a broadcast that has been live for a while.
+    @Published var confirmBeforeStopping = true { didSet { storePreference(confirmBeforeStopping, forKey: "confirmBeforeStopping") } }
+    @Published var confirmingStreamStop = false
+    var pausedForSleep = false
+    var sleepObservers: [NSObjectProtocol] = []
+    var wakeRecoveryTask: Task<Void, Never>?
+    /// Set when the user chooses to quit without waiting for a slow save.
+    @Published var skipFinalizationWait = false
+    /// Quitting never waits longer than this for a recording to finish saving.
+    var finalizationLimit: TimeInterval = 120
 
     // MARK: - Live State
     @Published public var streamState: StreamState = .idle
@@ -383,6 +394,7 @@ public final class StreamViewModel: ObservableObject {
         if shortcutsEnabled { shortcutConflicts = GlobalShortcuts.shared.configure(self, enabled: true) }
 
         updateDiscoveredDisplays(CaptureManager.listConnectedDisplays())
+        observeSystemSleep()
         Task { await findInterruptedRecordings() }
         Task { await updater.check(onLaunch: true) }
 
@@ -509,6 +521,8 @@ public final class StreamViewModel: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
         }
         notificationObservers.removeAll()
+        removeSleepObservers()
+        wakeRecoveryTask?.cancel()
         recorder.stop()
         streamer.stop()
         compositor.stop()
@@ -517,7 +531,12 @@ public final class StreamViewModel: ObservableObject {
         let replayStopped = Task.detached { replay.stopAndWait(timeout: 4) }
         let stream = streamer
         let stopped = Task.detached { stream.stopAndWait(timeout: 4) }
-        await recorder.finish()
+        recoveryCancellation?.cancel()
+        if await !waitForRecordingToFinish() {
+            // A stalled volume: leave the staging file for the Library to recover.
+            recorder.forceStop()
+            appendLog("Quit before the recording finished saving. Open Library to recover the take.")
+        }
         await stopped.value
         await replayStopped.value
         await replaySaveTask?.value
@@ -525,6 +544,16 @@ public final class StreamViewModel: ObservableObject {
         await captureManager.stopAll()
         await updater.finishOnQuit()
         sleepPreventer.endPreventingSleep()
+    }
+
+    /// Wait for the recorder in short steps so the user's "Quit Without Waiting"
+    /// choice and the overall limit are honored even if the muxer never exits.
+    func waitForRecordingToFinish() async -> Bool {
+        let deadline = Date().addingTimeInterval(finalizationLimit)
+        while true {
+            if await recorder.finish(timeout: 0.25) { return true }
+            if skipFinalizationWait || Date() >= deadline { return false }
+        }
     }
 
     // MARK: - Banner Dismissal
@@ -1266,6 +1295,7 @@ public final class StreamViewModel: ObservableObject {
         loadRaw("studioAppearance", into: &studioAppearance)
         loadBool("inspectorHidden", into: &inspectorHidden)
         loadBool("reviewBeforeLive", into: &reviewBeforeLive)
+        loadBool("confirmBeforeStopping", into: &confirmBeforeStopping)
         loadBool("mixerCollapsed", into: &mixerCollapsed)
         if let names = defaults.stringArray(forKey: "previewGuides") {
             let guides = Set(names.compactMap(PreviewGuide.init))

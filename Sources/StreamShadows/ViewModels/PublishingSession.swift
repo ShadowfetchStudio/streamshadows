@@ -8,6 +8,8 @@ final class PublishingSession {
     fileprivate var reconnectAttempt: Int = 0
     fileprivate let maxReconnectAttempts: Int = 5
     fileprivate var userRequestedStreamStop: Bool = false
+    fileprivate var launchTask: Task<Void, Never>?
+    fileprivate var launchGeneration = 0
 }
 
 extension StreamViewModel {
@@ -16,6 +18,14 @@ extension StreamViewModel {
         broadcast.reconnectTask?.cancel()
         broadcast.uptimeTimer?.invalidate()
         broadcast.uptimeTimer = nil
+    }
+
+    /// After the Mac wakes, the network can take a few seconds to return.
+    /// Give a reconnecting stream its full set of attempts again.
+    func resetReconnectBudget() {
+        guard case .reconnecting = streamState else { return }
+        broadcast.reconnectAttempt = 0
+        streamState = .reconnecting(attempt: 0, maxAttempts: broadcast.maxReconnectAttempts)
     }
 
     // MARK: - Streaming Control (with Auto-Reconnect)
@@ -76,26 +86,56 @@ extension StreamViewModel {
         bitrateHistory.removeAll()
         elapsedTimeText = "00:00:00"
 
-        do {
-            try streamer.start(
-                destinations: destinations,
-                preset: qualityPreset,
-                encoder: encoderPreference,
-                customFFmpegPath: customFFmpegPath,
-                autoReconnect: autoReconnectEnabled,
-                latencyMode: latencyMode
-            )
-            updateSleepAssertion()
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-        } catch {
-            clearRoutes()
-            streamState = .error(error.localizedDescription)
-            updateSleepAssertion()
-            updateCompositorConfig()
-            pushAudioMixerSettings()
-            appendLog("Start failed: \(error.localizedDescription)")
+        // Launching FFmpeg and opening the loopback listener can take up to two
+        // seconds. Do it off the main actor so the window stays responsive.
+        let streamer = streamer
+        let destinations = destinations, preset = qualityPreset, encoder = encoderPreference
+        let ffmpegPath = customFFmpegPath, reconnect = autoReconnectEnabled, latency = latencyMode
+        broadcast.launchGeneration += 1
+        let generation = broadcast.launchGeneration
+        updateSleepAssertion()
+        updateCompositorConfig()
+        pushAudioMixerSettings()
+        broadcast.launchTask = Task { [weak self] in
+            let failure: String? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try streamer.start(destinations: destinations, preset: preset, encoder: encoder,
+                                       customFFmpegPath: ffmpegPath, autoReconnect: reconnect, latencyMode: latency)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            guard let self, generation == self.broadcast.launchGeneration else { return }
+            self.broadcast.launchTask = nil
+            // The user canceled while FFmpeg was launching: stop what just started.
+            guard !self.broadcast.userRequestedStreamStop,
+                  self.streamState == .starting || self.streamState.isLive else {
+                if failure == nil {
+                    streamer.stop()
+                } else if self.streamState == .stopping {
+                    self.clearRoutes()
+                    self.streamState = .idle
+                    self.updateSleepAssertion()
+                    self.updateCompositorConfig()
+                    self.pushAudioMixerSettings()
+                }
+                return
+            }
+            if let failure {
+                self.clearRoutes()
+                self.streamState = .error(failure)
+                self.updateSleepAssertion()
+                self.updateCompositorConfig()
+                self.pushAudioMixerSettings()
+                self.appendLog("Start failed: \(failure)")
+            }
         }
+    }
+
+    /// Waits for an in-flight launch, for tests and shutdown.
+    func waitForStreamLaunch() async {
+        await broadcast.launchTask?.value
     }
 
     public func stopStream() {
@@ -113,14 +153,21 @@ extension StreamViewModel {
             return
         }
 
+        let launching = broadcast.launchTask != nil
         streamState = .stopping
         broadcast.uptimeTimer?.invalidate()
         broadcast.uptimeTimer = nil
         updateSleepAssertion()
         updateCompositorConfig()
         pushAudioMixerSettings()
-        streamer.stop()
-        appendLog("Stopping stream…")
+        if launching {
+            // FFmpeg is still launching. The launch task stops it as soon as it
+            // returns; stopping here would wait on the launch from the main actor.
+            appendLog("Canceling stream start…")
+        } else {
+            streamer.stop()
+            appendLog("Stopping stream…")
+        }
     }
 
     private func scheduleReconnect(lastError: String) {

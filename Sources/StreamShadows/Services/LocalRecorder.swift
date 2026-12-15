@@ -548,6 +548,20 @@ public final class LocalRecorder: @unchecked Sendable {
         }
     }
 
+    /// Ask the muxer to finish and wait at most `timeout` seconds. Returns false
+    /// when the file is still being written, for example on a stalled network
+    /// volume. The staging file then stays on disk for the Library to recover.
+    func finish(timeout: TimeInterval) async -> Bool {
+        _ = requestStop()
+        return await withCheckedContinuation { done in
+            let once = OneShot()
+            finalization.notify(queue: .global(qos: .utility)) { if once.claim() { done.resume(returning: true) } }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(0, timeout)) {
+                if once.claim() { done.resume(returning: false) }
+            }
+        }
+    }
+
     func forceStop() {
         if let proc = requestStop(), proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
     }
@@ -581,6 +595,19 @@ public final class LocalRecorder: @unchecked Sendable {
                 break
             }
             totalWritten += written
+        }
+    }
+}
+
+/// Lets the first of several callbacks win, so a continuation resumes exactly once.
+final class OneShot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+    func claim() -> Bool {
+        lock.withLock {
+            if claimed { return false }
+            claimed = true
+            return true
         }
     }
 }
