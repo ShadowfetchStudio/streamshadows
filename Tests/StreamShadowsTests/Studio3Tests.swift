@@ -452,7 +452,9 @@ final class Studio3Tests: XCTestCase {
             let complete = try Data(contentsOf: partial)
             let interrupted = complete.prefix(complete.count * 7 / 10)
             try interrupted.write(to: partial)
-            let input = try XCTUnwrap(RecordingLibrary.scan(dir).first { $0.url == partial })
+            // Foundation can return the temporary folder with its symlinks resolved
+            // (/var → /private/var). Match the app-generated name, as the library does.
+            let input = try XCTUnwrap(RecordingLibrary.scan(dir).first { $0.url.lastPathComponent == partial.lastPathComponent })
             let copy = try RecordingLibrary.recover(input, ffmpeg: binary)
             XCTAssertEqual(try Data(contentsOf: partial), interrupted)
             XCTAssertEqual(copy.pathExtension, format.rawValue)
