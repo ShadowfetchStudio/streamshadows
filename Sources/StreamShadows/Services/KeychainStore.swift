@@ -25,7 +25,13 @@ protocol WidgetAddressStorage: Sendable {
 public final class KeychainStore: StreamKeyStorage, WidgetAddressStorage {
     private let service: String
 
-    public init(service: String = "com.shadowfetch.streamshadows") {
+    /// The release app's bundle identifier, so its Keychain items keep their names.
+    /// A renamed QA or test build gets its own items and never reads the owner's keys.
+    public static var appService: String {
+        Bundle.main.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.shadowfetch.streamshadows"
+    }
+
+    public init(service: String = KeychainStore.appService) {
         self.service = service
     }
 

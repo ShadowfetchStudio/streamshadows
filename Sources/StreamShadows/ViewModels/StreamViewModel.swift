@@ -281,8 +281,8 @@ public final class StreamViewModel: ObservableObject {
     }
 
     init(defaults: UserDefaults, keychain: any StreamKeyStorage,
-         serverKeychain: any StreamKeyStorage = KeychainStore(service: "com.shadowfetch.streamshadows.ingest"),
-         browserKeychain: any WidgetAddressStorage = KeychainStore(service: "com.shadowfetch.streamshadows.browser")) {
+         serverKeychain: any StreamKeyStorage = KeychainStore(service: KeychainStore.appService + ".ingest"),
+         browserKeychain: any WidgetAddressStorage = KeychainStore(service: KeychainStore.appService + ".browser")) {
         layerRenderer = LayerRenderer(store: browserKeychain)
         self.serverKeychain = serverKeychain
         self.defaults = defaults
