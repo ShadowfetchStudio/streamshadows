@@ -147,6 +147,13 @@ final class CrucibleRound2Tests: XCTestCase {
         for tick in 0..<150 {
             let frame = pool.acquire(byteCount: 1280 * 720 * 4)
             memset(frame.pointer, Int32(tick & 0x7F), frame.byteCount)
+            // A featureless frame can encode to only a few hundred bytes.
+            // Include a moving textured strip so the byte floor measures a
+            // recording with detail, regardless of VideoToolbox implementation.
+            let pixels = frame.pointer.assumingMemoryBound(to: UInt32.self)
+            for i in 0..<(1280 * 8) {
+                pixels[(tick * 4) * 1280 + i] = 0xff000000 | ((UInt32(i) &* 2654435761) & 0xffffff)
+            }
             recorder.writeVideoFrame(frame)
             recorder.writeAudioFrame(silence)
             if tick % 2 == 0 { recorder.writeAudioFrame(silence) }
@@ -160,6 +167,18 @@ final class CrucibleRound2Tests: XCTestCase {
         }
 
         let elapsed = try XCTUnwrap(firstFragmentSeconds, "Staging MP4 never flushed >32 KiB within 5 s")
+        // Decode a snapshot taken before stop. Finalization must not mask a
+        // missing or incomplete media fragment.
+        let snapshot = folder.appendingPathComponent("live-fragment.mp4")
+        try FileManager.default.copyItem(at: staging, to: snapshot)
+        let decoder = Process()
+        decoder.executableURL = URL(fileURLWithPath: ffmpeg)
+        decoder.arguments = ["-nostdin", "-v", "error", "-xerror", "-i", snapshot.path,
+                             "-map", "0:v:0", "-frames:v", "1", "-abort_on", "empty_output",
+                             "-f", "null", "-"]
+        try decoder.run()
+        decoder.waitUntilExit()
+        XCTAssertEqual(decoder.terminationStatus, 0)
         print(String(format: "R2-O1 MP4 first fragment on disk in %.2f s", elapsed))
         XCTAssertLessThan(elapsed, 4.8, "First MP4 fragment should reach disk within 4.8 s (was ~6.5 s / >5 s without -flush_packets 1)")
     }

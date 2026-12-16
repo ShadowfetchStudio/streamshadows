@@ -214,6 +214,9 @@ public final class LocalRecorder: @unchecked Sendable {
     ) -> [String] {
         let recordBitrateKbps = preset.recordingVideoBitrateKbps(highQuality: highQuality)
 
+        // The muxer closes a fragment on the next keyframe. Bound the
+        // uncommitted interval without changing the live publisher or MKV.
+        let fragmented = format == .mp4 || format == .mov
         var args: [String] = [
             "-hide_banner",
             "-loglevel", "warning",
@@ -228,7 +231,7 @@ public final class LocalRecorder: @unchecked Sendable {
             "-c:v", encoder.rawValue,
             "-pix_fmt", encoder == .hardwareVideoToolbox ? "nv12" : "yuv420p",
             "-r", "\(preset.fps)",
-            "-g", "\(preset.fps * 2)"
+            "-g", String(preset.fps * (fragmented ? 1 : 2))
         ]
 
         if encoder == .hardwareVideoToolbox {
@@ -259,7 +262,7 @@ public final class LocalRecorder: @unchecked Sendable {
             }
         }
 
-        if format == .mp4 || format == .mov {
+        if fragmented {
             args.append(contentsOf: ["-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1"])
         }
 

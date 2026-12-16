@@ -344,6 +344,14 @@ final class StreamShadowsTests: XCTestCase {
         XCTAssertTrue(mp4Args.contains("h264_videotoolbox"))
         XCTAssertTrue(mp4Args.contains("+frag_keyframe+empty_moov+default_base_moof"))
         XCTAssertEqual(mp4Args.last, mp4URL.path)
+        for format in [RecordingFormat.mp4, .mov, .mkv] {
+            for encoder in [VideoEncoderPreference.hardwareVideoToolbox, .softwareX264] {
+                let args = LocalRecorder.buildFFmpegArguments(
+                    preset: .p720_30, encoder: encoder, format: format, outputPath: mp4URL.path
+                )
+                XCTAssertEqual(args.drop(while: { $0 != "-g" }).dropFirst().first, format == .mkv ? "60" : "30")
+            }
+        }
 
         let mkvArgs = LocalRecorder.buildFFmpegArguments(
             preset: .p720_30,

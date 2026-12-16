@@ -2,7 +2,7 @@
 
 **Hypothesis** — Can someone prepare a professional broadcast without complex setup?
 
-Baseline `a7347487` to 3.6.1 build 37. [Hardware, fixture, measurements and release gates](CRUCIBLE_2026-12-16_R3.md).
+Baseline `a7347487` to 3.6.1 build 38. [Hardware, fixture, measurements and release gates](CRUCIBLE_2026-12-16_R3.md).
 
 ## Five workflows
 
