@@ -1,5 +1,9 @@
 # Test history
 
+## 2026-12-16 · First batch merged (8d92207)
+
+CI unit step (`swift test -c release --skip '(^|\.)(PublisherIntegrationTests|EnduranceTests|PerformanceBenchmarkTests|UplinkLatencyTests)/'`): 225 tests, 3 skipped (env-gated), 0 failures, 42 s. CI media step (`PublisherIntegrationTests` filter from macos.yml), run alone: 27 tests, 0 failures, 122 s. Both on the merged main, scratch build path, Darwin 27.2.0. The builder's branch runs (225/3/0 twice, 13 new `ReconnectAlertTests`, one load-related media failure in `testSoftwarePublisherDropsExpiredPCMAndKeepsRestartIsolated` that passed on rerun) are in [FIRST_BATCH_2026-12-15.md](FIRST_BATCH_2026-12-15.md).
+
 ## 2026-12-15 · Studio 3.5.0
 
 135 focused tests passed. Two early matrix failures and an audio fixture failure are detailed in the [review](REVIEW-3.5.0.md). Ten isolated restart passes and four consecutive matrix passes. Final signed local extended suite passed 256 tests with no skips in 945.55 s. Installed first window 429 ms with muted slate and input overrides, then clean quit. Both copies passed hardware and software encoder checks.

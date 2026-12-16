@@ -8,6 +8,13 @@
 
 Earlier findings follow. Active capture and system sleep still need hardware profiling.
 
+## First batch (reconnect window), open
+
+- Reconnect and destination retry are verified on loopback only, not against a real provider outage, Wi-Fi loss or real sleep.
+- Notification banners are skipped outside an app bundle, so tests do not cover posting or the permission prompt.
+- Studio profiles save the reconnect toggle but not the reconnect window.
+- `swift build --build-tests` fails with "unable to resolve Swift module dependency" for the executable target; `swift test` builds and runs. Not compared with the base commit.
+
 ## Fixed in 3.2.0 (validated, with regression tests)
 - ~~Quitting could wait without a bound for the recorder.~~ Validated in code: `shutdown()` awaited `recorder.finish()` with no timeout. Now `waitForRecordingToFinish()` polls `LocalRecorder.finish(timeout:)`, stops after `finalizationLimit` (120 s) or the user's Quit Without Waiting (offered after 15 s), then `forceStop()`. Recovery is canceled at quit through `CommandCancellation`. Tests: `testRecorderFinishReturnsWhenTheMuxerStalls`, `testQuitWaitHonorsQuitWithoutWaitingAndTheLimit`, `testRecoveryCanBeCanceledAndLeavesTheOriginalUnchanged`.
 - ~~Starting a single-destination stream blocked the main thread up to 2 s.~~ `launchStreamerProcess` runs `streamer.start` in a detached task; cancel-during-launch is handled by a generation check. Test: `testStreamStartDoesNotBlockAndCancelDuringLaunchEndsIdle`.
