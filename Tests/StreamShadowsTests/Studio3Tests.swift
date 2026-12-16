@@ -191,6 +191,10 @@ final class Studio3Tests: XCTestCase {
     /// Every RTMP connection relays the whole stream through one filter for hours.
     /// Forwarded bytes must be released, not kept behind the filter's read position.
     func testRTMPCommandFilterKeepsMemoryFlatOverALongStream() throws {
+        // Address Sanitizer's quarantine keeps freed blocks counted as in use, so malloc totals mean nothing there.
+        if dlsym(UnsafeMutableRawPointer(bitPattern: -2), "__asan_init") != nil {
+            throw XCTSkip("Malloc statistics are not meaningful under Address Sanitizer.")
+        }
         let endpoint = try PublishingEndpoint(StreamDestinationConfig(platform: .custom, isEnabled: true,
             ingestURL: "rtmp://example.invalid/app", streamKey: "synthetic-filter-key"))
         func string(_ value: String) -> Data {
