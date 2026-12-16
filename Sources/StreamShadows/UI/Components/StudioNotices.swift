@@ -83,6 +83,8 @@ struct StudioNotices: View {
         }
         .frame(width: 395, height: 310)
         .scrollBounceBehavior(.basedOnSize)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Studio messages")
     }
 
     private func icon(_ message: StudioNotice) -> some View {

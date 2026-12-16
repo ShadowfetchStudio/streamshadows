@@ -284,7 +284,10 @@ struct UpdateSettings: View {
                             Button("Download and Install on Quit") { Task { await updater.prepare() } }
                         }
                     }
-                    if updater.busy { ProgressView().controlSize(.small) }
+                    if updater.busy {
+                        ProgressView().controlSize(.small)
+                            .accessibilityLabel("Checking or downloading update")
+                    }
                 }.disabled(updater.busy)
                 Link("View latest release", destination: AppRelease.latestURL)
             }

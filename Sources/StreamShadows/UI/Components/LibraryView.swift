@@ -61,6 +61,7 @@ struct LibraryView: View {
                 Picker("Show", selection: $filter.kind) {
                     ForEach(LibraryFilter.Kind.allCases) { kind in Text(kind.rawValue).tag(kind) }
                 }.pickerStyle(.segmented).labelsHidden()
+                    .accessibilityLabel("Filter recordings by type")
                     .help("Replays are identified by their original Replay_StreamShadows_ filename prefix.")
                 Spacer()
                 Picker("Sort by", selection: $filter.order) {
@@ -92,7 +93,11 @@ struct LibraryView: View {
                     }
                 }
             }
-            if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if loading {
+                ProgressView()
+                    .accessibilityLabel("Loading recordings")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             else if error?.canDismiss == false {
                 ContentUnavailableView("Couldn’t Load Recordings", systemImage: "folder.badge.questionmark",
                                        description: Text("Check folder access, then refresh the Library."))

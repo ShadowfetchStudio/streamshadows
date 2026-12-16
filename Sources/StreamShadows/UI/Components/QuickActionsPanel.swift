@@ -15,6 +15,7 @@ struct QuickActionsPanel: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(StudioStyle.secondaryInk)
+                        .accessibilityHidden(true)
                     // AppKit can deliver Return in the same turn as a paste.
                     // Resolve commands from the field editor, even before a redraw.
                     ActionSearchField(query: Binding(get: { query }, set: { text in
