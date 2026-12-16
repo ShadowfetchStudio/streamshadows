@@ -1,5 +1,11 @@
 # Session handoff
 
+## 2026-12-16 · 3.6.0 (35) release prep (branch `release/3.6.0`, stopped after tests)
+
+Claude prepared the release in the `scratch/release/streamshadows` worktree: Info.plist 3.6.0 (35), the changelog's Unreleased notes moved to `## 3.6.0` (an empty Unreleased heading kept), README What's new, checksum command and first-launch signing note (Apple Development, team MJ53Q33F9P, not notarized), DEVELOPMENT.md version references, Crucible report linked from the README, changelog and QA index. Nothing pushed, tagged, released or installed; `dist/` and `build/` untouched.
+
+The CI unit step passed (236/10/0). The first verbatim CI media step failed one test on the known 3 s receiver wait (see KNOWN_ISSUES, O3); it passed 3 of 3 alone and the full step passed on a rerun. The release instructions say to stop on a failure the version bump did not cause, so the build, packaging, install, clean launch and release notes were not done. Updater compatibility for 3.5.0 installs was checked in the code only (see TEST_HISTORY and the release report).
+
 ## 2026-12-16 · Crucible certification (branch `crucible/2026-12-16`, not merged)
 
 Claude ran the five-pass Crucible cycle in a scratch worktree. Nothing pushed, tagged, released or installed in Applications; `dist/` and `build/` untouched; version still 3.5.0 (34). Full report: [CRUCIBLE_2026-12-16.md](CRUCIBLE_2026-12-16.md).

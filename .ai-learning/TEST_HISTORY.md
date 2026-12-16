@@ -1,5 +1,18 @@
 # Test history
 
+## 2026-12-16 · 3.6.0 (35) release prep (branch `release/3.6.0`)
+
+Commit 80032c0 (app code as 9c6ec88, version 3.6.0 / 35). Scratch build path, `STREAMSHADOWS_TEST_DIRECTORY` in scratch, `heavy.lock`, other agents loading the machine.
+
+| Run | Executed | Skipped | Failed | Time | Load at start |
+| --- | ---: | ---: | ---: | --- | --- |
+| CI unit step (macos.yml line 32, verbatim) | 236 | 10 | 0 | 45 s (105 s with build) | 6.6 |
+| CI media step (macos.yml line 34 filter, verbatim) | 28 | 0 | 1 test, 2 assertions: `testSoftwareMultistreamRecoversWhenReceiverStartsLate`, "Local FFmpeg receiver did not start listening for X (Twitter)" (3 s fixture wait) | 120 s | about 7 |
+| That test alone, three runs | 1 each | 0 | 0, 0, 0 | 10–11 s each | 21 → 13 |
+| CI media step rerun (verbatim) | 28 | 0 | 0 | 127 s | 13 |
+
+0 compiler warnings in the unit-step log. The unit step left 31 empty 42-byte test preference files in `~/Library/Preferences` (O7); not removed.
+
 ## 2026-12-16 · Crucible certification (branch `crucible/2026-12-16`)
 
 Full results, logs and method are in [CRUCIBLE_2026-12-16.md](CRUCIBLE_2026-12-16.md). Darwin 27.2.0, Xcode 27.1, Swift 6.4, FFmpeg 9.0.2, scratch build paths, `STREAMSHADOWS_TEST_DIRECTORY` in scratch, other agents loading the machine (load 4–7).
