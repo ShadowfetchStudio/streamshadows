@@ -65,6 +65,7 @@ extension StreamViewModel {
             destination = .automatic(in: folderURL, format: recordingFormat)
         }
 
+        alerts.prepare()
         if recordingCountdownEnabled {
             beginRecordingCountdown(to: destination)
         } else {
@@ -243,6 +244,8 @@ extension StreamViewModel {
                 if estimate.level == .stop {
                     self.stopRecording()
                     self.statusBanner = "Recording stopped to reserve space for saving the file. Check the recording volume."
+                    self.alerts.post(.recordingStopped("StreamShadows stopped the recording to keep enough space to save it. Check the recording volume."),
+                                     sound: self.alertSoundEnabled)
                 } else if estimate.level == .warning && !self.take.warnedAboutSpace {
                     self.take.warnedAboutSpace = true
                     self.statusBanner = "Low recording space. \(self.recordingCapacity)"
@@ -280,6 +283,7 @@ extension StreamViewModel {
                         self.appendLog("Recording stopped (exit \(code)).")
                     }
                 }
+                self.alertForRecordingEnd(error: errorMessage)
                 self.updateSleepAssertion()
                 self.updateCompositorConfig()
                 self.pushAudioMixerSettings()

@@ -214,7 +214,7 @@ final class StudioSnapshotTests: XCTestCase {
         try await render(model, tab: .destinations, appearance: .dark, size: CGSize(width: 900, height: 640),
                          to: output.appendingPathComponent("studio-no-output.png"))
         model.clearRoutes()
-        model.streamState = .reconnecting(attempt: 9, maxAttempts: 10)
+        model.streamState = .reconnecting(attempt: 9, givesUpAt: nil)
         model.displays = [DisplayOption(id: 1, name: "Extended Display — Studio production monitor", width: 1920, height: 1080, isMain: true)]
         model.microphones = [CaptureDeviceOption(id: "sample-mic", name: "Studio Microphone with an extended input channel name")]
         model.audioDuckingAmount = 0.5

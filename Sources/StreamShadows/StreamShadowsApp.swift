@@ -270,26 +270,20 @@ struct StreamShadowsApp: App {
 
     @ViewBuilder
     private var menuBarLabel: some View {
-        if viewModel.hasNoLiveOutput {
-            Label("NO OUTPUT", systemImage: "exclamationmark.triangle.fill")
-        } else if viewModel.streamState.isLive {
-            Label("LIVE", systemImage: "dot.radiowaves.left.and.right")
-        } else if viewModel.recordingState.isRecording {
-            Label("REC", systemImage: "record.circle.fill")
-        } else if viewModel.recordingState.isPaused {
-            Label("PAUSED", systemImage: "pause.circle.fill")
-        } else if viewModel.replayActive {
-            Label("REPLAY", systemImage: "gobackward")
-        } else if viewModel.schedule != nil {
-            Label("SCHEDULED", systemImage: "clock.badge.checkmark")
+        let status = viewModel.menuBarStatus
+        if let title = status.title {
+            Label(title, systemImage: status.symbol)
         } else {
-            Image(systemName: "dot.radiowaves.left.and.right")
+            Image(systemName: status.symbol)
         }
     }
 
     @ViewBuilder
     private var menuBarContent: some View {
         ShowMainWindowButton()
+        if let problem = viewModel.menuBarProblem {
+            Text(problem)
+        }
         if let schedule = viewModel.schedule {
             Text(schedule.running ? "Recording until \(schedule.end.formatted())" : "Recording starts \(schedule.start.formatted())")
             Button(schedule.running ? "Cancel Automatic Stop" : "Cancel Schedule", action: viewModel.cancelSchedule)

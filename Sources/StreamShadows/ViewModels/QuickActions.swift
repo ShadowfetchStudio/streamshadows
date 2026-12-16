@@ -88,7 +88,7 @@ extension StreamViewModel {
         }
         items.append(QuickAction(id: .broadcastSettings, title: "Broadcast Settings",
                                  symbol: SettingsTab.broadcast.symbol, group: "App",
-                                 keywords: "review preflight before live confirm stop ending reconnect automatically hide capture"))
+                                 keywords: "review preflight before live confirm stop ending reconnect automatically keep trying outage notifications alert sound hide capture"))
         items += InspectorTab.allCases.map { tab in
             let keywords: String
             switch tab {

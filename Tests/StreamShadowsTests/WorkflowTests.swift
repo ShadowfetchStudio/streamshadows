@@ -409,7 +409,12 @@ final class WorkflowTests: XCTestCase {
             if case .reconnecting(let attempt, _) = vm.streamState, attempt == 2 { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertEqual(vm.streamState, .reconnecting(attempt: 2, maxAttempts: 5))
+        guard case .reconnecting(2, let deadline) = vm.streamState else {
+            return XCTFail("Expected a second reconnect attempt, got \(vm.streamState)")
+        }
+        let window = try XCTUnwrap(deadline).timeIntervalSinceNow
+        XCTAssertGreaterThan(window, 280, "The default window is five minutes, not five attempts")
+        XCTAssertLessThanOrEqual(window, 300)
         vm.stopStream()
         XCTAssertEqual(vm.streamState, .idle)
         try await Task.sleep(for: .milliseconds(100))
@@ -444,7 +449,9 @@ final class WorkflowTests: XCTestCase {
         while vm.streamState == .starting && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(vm.streamState, .reconnecting(attempt: 1, maxAttempts: 5))
+        guard case .reconnecting(1, _) = vm.streamState else {
+            return XCTFail("Expected a reconnect, got \(vm.streamState)")
+        }
         vm.stopStream()
         XCTAssertEqual(vm.streamState, .idle)
     }

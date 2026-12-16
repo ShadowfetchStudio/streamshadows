@@ -241,7 +241,7 @@ final class LifecycleSafetyTests: XCTestCase {
         XCTAssertFalse(vm.stopStreamNeedsConfirmation(now: now))
         vm.streamState = .starting
         XCTAssertFalse(vm.stopStreamNeedsConfirmation(now: now))
-        vm.streamState = .reconnecting(attempt: 1, maxAttempts: 5)
+        vm.streamState = .reconnecting(attempt: 1, givesUpAt: nil)
         XCTAssertFalse(vm.stopStreamNeedsConfirmation(now: now))
         vm.streamState = .live(startedAt: now.addingTimeInterval(-3))
         XCTAssertFalse(vm.stopStreamNeedsConfirmation(now: now), "A broadcast that just started stops at once")
@@ -282,9 +282,10 @@ final class LifecycleSafetyTests: XCTestCase {
     @MainActor
     func testWakeGivesAReconnectingStreamItsFullBudget() throws {
         let (vm, _) = try model()
-        vm.streamState = .reconnecting(attempt: 4, maxAttempts: 5)
+        // ReconnectWindowTests covers the restarted deadline with a controlled clock.
+        vm.streamState = .reconnecting(attempt: 4, givesUpAt: nil)
         vm.handleSystemDidWake()
-        XCTAssertEqual(vm.streamState, .reconnecting(attempt: 0, maxAttempts: 5))
+        XCTAssertEqual(vm.streamState, .reconnecting(attempt: 4, givesUpAt: nil))
         XCTAssertTrue(vm.statusBanner?.contains("Reconnecting") == true)
         vm.streamState = .idle
     }

@@ -83,7 +83,7 @@ final class AccessibilityAndSettingsTests: XCTestCase {
     @MainActor
     func testTransportStatesAreAlwaysSpelledOut() throws {
         let vm = try model()
-        let states: [StreamState] = [.idle, .starting, .live(startedAt: Date()), .reconnecting(attempt: 2, maxAttempts: 5),
+        let states: [StreamState] = [.idle, .starting, .live(startedAt: Date()), .reconnecting(attempt: 2, givesUpAt: nil),
                                      .stopping, .error("x")]
         for state in states {
             vm.streamState = state
@@ -93,8 +93,11 @@ final class AccessibilityAndSettingsTests: XCTestCase {
         vm.streamState = .live(startedAt: Date())
         XCTAssertEqual(vm.streamStatus, StreamStatus(text: "LIVE", tone: .live))
         XCTAssertEqual(vm.streamButtonTitle, "Stop Stream")
-        vm.streamState = .reconnecting(attempt: 2, maxAttempts: 5)
-        XCTAssertEqual(vm.streamStatus.text, "RECONNECT 2/5")
+        vm.streamState = .reconnecting(attempt: 2, givesUpAt: nil)
+        XCTAssertEqual(vm.streamStatus.text, "RECONNECTING")
+        vm.streamState = .reconnecting(attempt: 2, givesUpAt: Date(timeIntervalSince1970: 1000 + 252))
+        vm.reconnectClock = Date(timeIntervalSince1970: 1000)
+        XCTAssertEqual(vm.streamStatus.text, "RECONNECTING · 4:12")
         XCTAssertEqual(vm.streamButtonTitle, "Cancel Retry")
         vm.streamState = .idle
     }

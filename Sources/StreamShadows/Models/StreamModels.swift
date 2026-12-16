@@ -385,7 +385,8 @@ public struct ScenePreset: Identifiable, Codable, Equatable, Sendable {
 }
 
 public enum StreamState: Equatable, Sendable {
-    case idle, starting, live(startedAt: Date), reconnecting(attempt: Int, maxAttempts: Int), stopping, error(String)
+    /// `givesUpAt` is nil when the person chose to keep reconnecting until they stop.
+    case idle, starting, live(startedAt: Date), reconnecting(attempt: Int, givesUpAt: Date?), stopping, error(String)
     public var isLive: Bool { if case .live = self { return true }; return false }
     public var isActive: Bool {
         switch self { case .starting, .live, .reconnecting, .stopping: true; case .idle, .error: false }
