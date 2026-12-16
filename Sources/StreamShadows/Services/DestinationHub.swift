@@ -1,17 +1,24 @@
 import Foundation
 
 enum RouteState: Equatable, Sendable {
-    case connecting, sending, retrying(Int), disconnected, stopped
+    /// `waiting` is the background phase after the fast retries: the
+    /// destination tries again on its own until `givesUpAt` (nil: until the stream stops).
+    case connecting, sending, retrying(Int), waiting(givesUpAt: Date?), disconnected, stopped
 
     var title: String {
         switch self {
         case .connecting: "Connecting"
         case .sending: "Sending"
         case .retrying(let attempt): "Retry \(attempt)/3"
+        case .waiting(let deadline):
+            if let deadline { "Retrying every 15 s until \(deadline.formatted(date: .omitted, time: .shortened))" }
+            else { "Retrying every 15 s" }
         case .disconnected: "Disconnected"
         case .stopped: "Stopped"
         }
     }
+
+    var isWaiting: Bool { if case .waiting = self { return true }; return false }
 }
 
 /// One H.264/AAC encode, independent copy-only network workers. A blocked
@@ -20,13 +27,13 @@ final class DestinationHub: Sendable {
     private let routes: [StreamingPlatform: OutputRoute]
 
     init(destinations: [StreamDestinationConfig], binary: String, profile: PublishingProfile,
-         latency: StreamLatencyMode, reconnect: Bool,
+         latency: StreamLatencyMode, reconnect: Bool, retry: RouteRetryTiming = RouteRetryTiming(),
          report: @escaping @Sendable (StreamingPlatform, RouteState) -> Void) throws {
         var routes: [StreamingPlatform: OutputRoute] = [:]
         for destination in destinations {
             let platform = destination.platform
             let route = try OutputRoute(destination: destination, binary: binary, profile: profile,
-                                        latency: latency, reconnect: reconnect) { state in report(platform, state) }
+                                        latency: latency, reconnect: reconnect, timing: retry) { state in report(platform, state) }
             routes[platform] = route
         }
         self.routes = routes
@@ -55,6 +62,7 @@ private final class OutputRoute: @unchecked Sendable {
     private let args: [String]
     private let latency: StreamLatencyMode
     private let reconnect: Bool
+    private let timing: RouteRetryTiming
     private let report: @Sendable (RouteState) -> Void
 
     // All mutable state is owned by queue. Each connection has its own writer,
@@ -66,12 +74,16 @@ private final class OutputRoute: @unchecked Sendable {
     private var closed = false
     private var lastProgress = DispatchTime.now()
     private var firstProgress: DispatchTime?
+    /// When the current outage began. Cleared once the route stays up.
+    private var outageStart: Date?
 
     init(destination: StreamDestinationConfig, binary: String, profile: PublishingProfile,
-         latency: StreamLatencyMode, reconnect: Bool, report: @escaping @Sendable (RouteState) -> Void) throws {
+         latency: StreamLatencyMode, reconnect: Bool, timing: RouteRetryTiming,
+         report: @escaping @Sendable (RouteState) -> Void) throws {
         self.binary = binary
         self.latency = latency
         self.reconnect = reconnect
+        self.timing = timing
         self.report = report
         endpoint = try PublishingEndpoint(destination)
         let buffer = RTMPStreamer.sendBufferBytes(profile: profile, latencyMode: latency)
@@ -113,7 +125,10 @@ private final class OutputRoute: @unchecked Sendable {
             guard self.generation == session, !self.closed, self.worker != nil else { return }
             self.lastProgress = .now()
             if let start = self.firstProgress {
-                if self.lastProgress >= start + 30 { self.attempt = 0 }
+                if self.lastProgress >= start + self.timing.stableSeconds {
+                    self.attempt = 0
+                    self.outageStart = nil
+                }
             } else {
                 self.firstProgress = self.lastProgress
                 self.transition(.sending)
@@ -129,12 +144,33 @@ private final class OutputRoute: @unchecked Sendable {
         }
     }
 
+    /// A few quick retries cover a blip. After that the route keeps retrying
+    /// in the background until the reconnect window ends. Each route has its
+    /// own process and writer, so this never restarts or delays its peers.
     private func failed() {
-        guard reconnect && attempt < 3 else { transition(.disconnected); return }
-        attempt += 1
-        transition(.retrying(attempt))
+        guard reconnect else { transition(.disconnected); return }
+        let now = timing.now()
+        if outageStart == nil { outageStart = now }
+        if attempt < timing.fastAttempts {
+            attempt += 1
+            transition(.retrying(attempt))
+            retry(after: timing.fastDelay)
+            return
+        }
+        let deadline = timing.window.map { (outageStart ?? now).addingTimeInterval($0) }
+        if let deadline, now >= deadline {
+            transition(.disconnected)
+            return
+        }
+        transition(.waiting(givesUpAt: deadline))
+        var delay = timing.backgroundInterval
+        if let deadline { delay = max(0, min(delay, deadline.timeIntervalSince(now))) }
+        retry(after: delay)
+    }
+
+    private func retry(after delay: TimeInterval) {
         let session = generation
-        queue.asyncAfter(deadline: .now() + 0.75) {
+        queue.asyncAfter(deadline: .now() + delay) {
             guard !self.closed, self.generation == session else { return }
             self.transition(.connecting)
         }
@@ -152,6 +188,7 @@ private final class OutputRoute: @unchecked Sendable {
             self.worker?.close()
             self.worker = nil
             self.attempt = 0
+            self.outageStart = nil
             self.transition(enabled ? .connecting : .stopped)
         }
     }

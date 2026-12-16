@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Darwin
 
 public enum RTMPStreamerError: LocalizedError, Sendable {
@@ -345,7 +346,8 @@ public final class RTMPStreamer: @unchecked Sendable {
         encoder: VideoEncoderPreference,
         customFFmpegPath: String = "",
         autoReconnect: Bool = true,
-        latencyMode: StreamLatencyMode = .ultraLow
+        latencyMode: StreamLatencyMode = .ultraLow,
+        retryWindow: ReconnectWindow = .fiveMinutes
     ) throws {
         let activeDestinations = destinations.filter { $0.isReadyToStream }
         try lifecycle.withLock {
@@ -354,7 +356,8 @@ public final class RTMPStreamer: @unchecked Sendable {
                 throw RTMPStreamerError.invalidConfiguration(issue)
             }
             try launch(activeDestinations: activeDestinations, preset: preset, encoder: encoder,
-                       customFFmpegPath: customFFmpegPath, autoReconnect: autoReconnect, latencyMode: latencyMode)
+                       customFFmpegPath: customFFmpegPath, autoReconnect: autoReconnect, latencyMode: latencyMode,
+                       retryWindow: retryWindow)
         }
         let profile = PublishingProfile(preset: preset, platforms: activeDestinations.map(\.platform), latencyMode: latencyMode)
         onLogLine?("Starting \(encoder.title) stream (\(preset.width)x\(preset.height) @ \(profile.fps)fps, \(profile.videoKbps) kbps, \(latencyMode.shortLabel) latency) to \(activeDestinations.map(\.platform.displayName).joined(separator: ", "))…")
@@ -372,7 +375,8 @@ public final class RTMPStreamer: @unchecked Sendable {
 
     private func launch(activeDestinations: [StreamDestinationConfig], preset: VideoQualityPreset,
                         encoder: VideoEncoderPreference, customFFmpegPath: String, autoReconnect: Bool,
-                        latencyMode: StreamLatencyMode, replay: (@Sendable (FLVPacket, Data) -> Void)? = nil) throws {
+                        latencyMode: StreamLatencyMode, retryWindow: ReconnectWindow = .fiveMinutes,
+                        replay: (@Sendable (FLVPacket, Data) -> Void)? = nil) throws {
         guard let ffmpegPath = Self.detectFFmpegPath(customPath: customFFmpegPath) else {
             throw RTMPStreamerError.ffmpegNotFound
         }
@@ -427,11 +431,22 @@ public final class RTMPStreamer: @unchecked Sendable {
             reader = FLVReader(process: proc, receive: replay)
             connection = nil
         } else if activeDestinations.count > 1 {
+            // Report a destination failure once per outage: when it falls back to
+            // background retry, or when it disconnects without one.
+            let failing = OSAllocatedUnfairLock(initialState: Set<StreamingPlatform>())
             let routes = try DestinationHub(destinations: activeDestinations, binary: ffmpegPath, profile: profile,
-                                            latency: latencyMode, reconnect: autoReconnect) { [weak self, weak proc] platform, state in
+                                            latency: latencyMode, reconnect: autoReconnect,
+                                            retry: RouteRetryTiming(window: retryWindow)) { [weak self, weak proc] platform, state in
                 guard let self, let proc, self.lock.withLock({ self.process === proc && !self.isStopping }) else { return }
                 self.onRouteChange?(platform, state)
-                if state == .disconnected { self.onDestinationFailure?(platform) }
+                let report: Bool = failing.withLock { reported in
+                    switch state {
+                    case .waiting, .disconnected: return reported.insert(platform).inserted
+                    case .sending, .stopped: reported.remove(platform); return false
+                    case .connecting, .retrying: return false
+                    }
+                }
+                if report { self.onDestinationFailure?(platform) }
             }
             hub = routes
             connection = nil
