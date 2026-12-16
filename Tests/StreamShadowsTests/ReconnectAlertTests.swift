@@ -324,6 +324,57 @@ final class ReconnectAlertTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(launched, 1 + 1 + 2 + 2, "Background retries launched new connections")
     }
 
+    /// FFmpeg 7 and later print stats on a timer even while the muxer is blocked on a stalled
+    /// connection, repeating the same frame count. The route must still count that as no progress.
+    func testStalledRouteRestartsWhileFFmpegKeepsPrintingTheSameFrameCount() throws {
+        let dir = TestStorage.root.appendingPathComponent("ss-route-stall-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let stuck = dir.appendingPathComponent("stuck")
+        // The first connection stalls after 30 frames and never reads its input again; every other one keeps sending.
+        let encoder = try script("""
+        if mkdir '\(stuck.path)' 2>/dev/null; then
+          while :; do printf 'frame=   30 fps=30 bitrate=1000kbits/s speed=1.00x\\n' >&2; sleep 0.2; done
+        fi
+        n=0
+        while :; do n=$((n + 6)); printf 'frame= %d fps=30 bitrate=1000kbits/s speed=1.00x\\n' $n >&2; sleep 0.2; done
+        """, in: dir)
+        let states = NSLockedRoutes()
+        let destinations = [StreamingPlatform.youtube, .twitch].map {
+            StreamDestinationConfig(platform: $0, isEnabled: true, ingestURL: "rtmp://127.0.0.1/live", streamKey: "local-test")
+        }
+        var timing = RouteRetryTiming(fastAttempts: 3, fastDelay: 0.05, backgroundInterval: 5, window: 60)
+        timing.stallSeconds = 1.5
+        let hub = try DestinationHub(destinations: destinations, binary: encoder.path,
+                                     profile: PublishingProfile(preset: .p720_30, platforms: [.youtube, .twitch],
+                                                                latencyMode: .ultraLow),
+                                     latency: .ultraLow, reconnect: true, retry: timing) { platform, state in
+            states.append(platform, state)
+        }
+        let started = Date()
+        var timestamp: UInt32 = 0
+        func restarted() -> [StreamingPlatform] {
+            [.youtube, .twitch].filter { states.contains($0, .sending) && states.contains($0, .retrying(1)) }
+        }
+        while restarted().isEmpty && Date().timeIntervalSince(started) < 12 {
+            hub.receive(.fixture(timestamp: timestamp), preamble: Data([1]))
+            timestamp += 33
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let detected = Date().timeIntervalSince(started)
+        hub.finish()
+
+        let stalled = restarted()
+        XCTAssertEqual(stalled.count, 1, "The stalled route must leave Sending and retry: \(states.history(.youtube)) \(states.history(.twitch))")
+        XCTAssertLessThan(detected, 8, "Detected after \(detected) s with a 1.5 s stall limit")
+        if let stalledPlatform = stalled.first {
+            let peer: StreamingPlatform = stalledPlatform == .youtube ? .twitch : .youtube
+            XCTAssertFalse(states.history(peer).contains { if case .retrying = $0 { return true }; return $0.isWaiting },
+                           "A route whose frames advance keeps sending: \(states.history(peer))")
+        }
+        XCTAssertEqual(RouteRetryTiming().stallSeconds, 15)
+    }
+
     func testRouteRetryDefaultsAndTitles() throws {
         XCTAssertEqual(RouteState.waiting(givesUpAt: nil).title, "Retrying every 15 s")
         XCTAssertTrue(RouteState.waiting(givesUpAt: Date()).title.hasPrefix("Retrying every 15 s until "))

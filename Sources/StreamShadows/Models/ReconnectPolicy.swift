@@ -104,6 +104,8 @@ struct RouteRetryTiming: Sendable {
     var backgroundInterval: TimeInterval = 15
     var window: TimeInterval? = ReconnectWindow.fiveMinutes.duration
     var stableSeconds: TimeInterval = ReconnectBudget.stableSeconds
+    /// A connection whose FFmpeg sends no new frame for this long is restarted.
+    var stallSeconds: TimeInterval = 15
     var now: @Sendable () -> Date = { Date() }
 
     init(window: ReconnectWindow = .fiveMinutes) {

@@ -29,6 +29,8 @@ final class RealPipelineStressTests: XCTestCase {
         let vm: StreamViewModel
         let proxy: FaultProxy
         let receiver: RestartingReceiver
+        /// A second destination that bypasses the proxy, when the rig has one.
+        let cleanReceiver: RestartingReceiver?
         let alerts = SilentAlerts()
         let folder: URL
         let ffmpeg: String
@@ -40,7 +42,7 @@ final class RealPipelineStressTests: XCTestCase {
 
         var now: Double { Date().timeIntervalSince(began) }
 
-        init(name: String, recordings: URL? = nil) throws {
+        init(name: String, recordings: URL? = nil, cleanSecondDestination: Bool = false) throws {
             folder = TestStorage.root.appendingPathComponent("ss-\(name)-\(UUID().uuidString.prefix(8))", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             suite = "Stress-\(UUID())"
@@ -64,7 +66,20 @@ final class RealPipelineStressTests: XCTestCase {
             proxy = try FaultProxy(forwardingTo: receiverPort)
             vm.updateDestination(StreamDestinationConfig(platform: .youtube, isEnabled: true,
                                                          ingestURL: "rtmp://127.0.0.1:\(proxy.port)/live", streamKey: "stress-key-1"))
-            for destination in vm.destinations where destination.isEnabled && destination.platform != .youtube {
+            if cleanSecondDestination {
+                let port = try freeLoopbackPort()
+                let cleanFolder = folder.appendingPathComponent("clean", isDirectory: true)
+                try FileManager.default.createDirectory(at: cleanFolder, withIntermediateDirectories: true)
+                let clean = RestartingReceiver(ffmpeg: ffmpeg, url: "rtmp://127.0.0.1:\(port)/live/stress-key-2", folder: cleanFolder)
+                try clean.start()
+                cleanReceiver = clean
+                vm.updateDestination(StreamDestinationConfig(platform: .twitch, isEnabled: true,
+                                                             ingestURL: "rtmp://127.0.0.1:\(port)/live", streamKey: "stress-key-2"))
+            } else {
+                cleanReceiver = nil
+            }
+            for destination in vm.destinations where destination.isEnabled && ![.youtube, .twitch].contains(destination.platform)
+                || (!cleanSecondDestination && destination.platform == .twitch && destination.isEnabled) {
                 var off = destination
                 off.isEnabled = false
                 vm.updateDestination(off)
@@ -105,6 +120,7 @@ final class RealPipelineStressTests: XCTestCase {
         func release() {
             proxy.stop()
             receiver.stop()
+            cleanReceiver?.stop()
             UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         }
     }
@@ -276,6 +292,36 @@ final class RealPipelineStressTests: XCTestCase {
         // FFmpeg's frame counter stops once the send queue holds the latency budget; the watchdog acts 15 s later.
         XCTAssertLessThanOrEqual(detected ?? .infinity, 25, "Stall detection slower than the 15 s watchdog allows")
         XCTAssertNotNil(recovered, "No recovery after the path returned: \(vm.streamState)")
+    }
+
+    /// One multistream destination goes silent while the other keeps sending. The silent
+    /// one must leave Sending and retry on its own; its peer must never restart.
+    @MainActor
+    func testStalledDestinationIsDetectedWhileItsPeerKeepsSending() async throws {
+        try requireStress()
+        let rig = try Rig(name: "route-stall", cleanSecondDestination: true)
+        let vm = rig.vm
+        var peerChanges: [String] = []
+        let watch = vm.$routes.sink { routes in
+            if let twitch = routes[.twitch], twitch != .sending, twitch != .connecting { peerChanges.append("\(twitch)") }
+        }
+        defer { watch.cancel() }
+        vm.startStream()
+        let both = await rig.wait("both sending", timeout: 30) { vm.routes[.youtube] == .sending && vm.routes[.twitch] == .sending }
+        XCTAssertNotNil(both, "\(vm.routes)")
+        try await Task.sleep(for: .seconds(10))
+        rig.proxy.set(.stall)
+        let detected = await rig.wait("stalled route to leave Sending", timeout: 120) { vm.routes[.youtube] != .sending }
+        print(String(format: "STRESS route stall: left Sending after %.1f s as %@", detected ?? -1, "\(vm.routes[.youtube].map { "\($0)" } ?? "nil")"))
+        rig.proxy.set(.pass)
+        let back = await rig.wait("stalled route to send again", timeout: 90) { vm.routes[.youtube] == .sending }
+        print(String(format: "STRESS route stall: sending again %.1f s after the path returned; peer changes %@",
+                     back ?? -1, peerChanges.joined(separator: ",")))
+        await rig.finish()
+        XCTAssertNotNil(detected, "A silent destination was shown as Sending for 120 s")
+        XCTAssertLessThanOrEqual(detected ?? .infinity, 25, "Slower than the 15 s route watchdog allows")
+        XCTAssertNotNil(back, "The destination did not come back after the path returned")
+        XCTAssertTrue(peerChanges.isEmpty, "The healthy destination was disturbed: \(peerChanges)")
     }
 
     // MARK: Sleep and wake

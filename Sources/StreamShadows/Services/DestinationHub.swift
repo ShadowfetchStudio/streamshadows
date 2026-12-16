@@ -100,7 +100,7 @@ private final class OutputRoute: @unchecked Sendable {
         queue.sync {
             guard !closed else { return }
             if let worker {
-                if DispatchTime.now() > lastProgress + 15 { worker.abort(); return }
+                if DispatchTime.now() > lastProgress + timing.stallSeconds { worker.abort(); return }
                 worker.push(packet)
             } else if phase == .connecting, packet.isKeyframe, !preamble.isEmpty {
                 do {
@@ -243,8 +243,11 @@ private final class RouteWriter: @unchecked Sendable {
         let connection = try PublishingConnection(endpoint: endpoint, process: process, arguments: args)
         let stderr = Pipe()
         process.standardError = stderr
+        // FFmpeg 7 and later print stats on a timer even while the muxer is blocked on a stalled
+        // connection. Only frames that moved count as progress, or the route watchdog never fires.
+        let sent = FrameCounter()
         let diagnostics = EncoderDiagnostics(handle: stderr.fileHandleForReading) { line in
-            if let sample = RTMPStreamer.parseProgressLine(line), sample.framesSent > 0 { progress() }
+            if let sample = RTMPStreamer.parseProgressLine(line), sent.advance(to: sample.framesSent) { progress() }
         }
         completion.enter()
         process.terminationHandler = { _ in
@@ -288,5 +291,20 @@ private final class RouteWriter: @unchecked Sendable {
     func close() {
         queue.async { try? self.input.fileHandleForWriting.close() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) { self.abort() }
+    }
+}
+
+/// The highest frame count a route's FFmpeg has reported.
+final class FrameCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var frames = 0
+
+    /// True when `count` is higher than any count seen before.
+    func advance(to count: Int) -> Bool {
+        lock.withLock {
+            guard count > frames else { return false }
+            frames = count
+            return true
+        }
     }
 }
