@@ -12,7 +12,7 @@ Release candidate: `scratch/crucible/artifacts/streamshadows/rc-9c6ec88/StreamSh
 
 Verification on the final code: default suite 281/19 skipped/0 failed; CI unit 236/10/0 and media 28/0 verbatim; six stress tests pass; Thread and Address Sanitizer clean on the unit and media sets; fault soaks of 30 min and 1 h (two destinations) and 30 min (one destination, x264) with 83 of 83 recoveries. Score 64 → 83, readiness conditional.
 
-Needs the owner: Developer ID Application certificate, `xcrun notarytool store-credentials`, notarize and staple; a CI run after the push; `defaults delete com.shadowfetch.streamshadows.crucible-rc` and `…crucible-base` (QA preference domains left by launch measurements); a real outage, real sleep, banners in the signed app and VoiceOver by ear. Open: O1 (MP4 first fragment about 6 s), O2 (reset wording), O3 (fixture timing).
+Needs the owner: Developer ID Application certificate, `xcrun notarytool store-credentials`, notarize and staple; a CI run after the push; (done 2026-12-16 with the owner's OK: the QA preference domains `…crucible-rc` and `…crucible-base` were removed and copies kept in the Trash); a real outage, real sleep, banners in the signed app and VoiceOver by ear. Open: O1 (MP4 first fragment about 6 s), O2 (reset wording), O3 (fixture timing).
 
 ## 2026-12-16 · First batch merged and installed
 
