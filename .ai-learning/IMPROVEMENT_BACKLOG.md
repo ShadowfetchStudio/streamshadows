@@ -10,3 +10,7 @@ Done in 3.2.0: bounded quit, cancellable recovery, off-main stream start, orphan
 4. Remove or document `RTMPStreamer.onDestinationFailure` as test-only API.
 5. Prune old updater backups (`.StreamShadows-<version>-<UUID>.app`), keeping the newest.
 6. Developer ID signing and notarization (owner decision).
+7. From Crucible 2026-12-16: write the first MP4 fragment sooner (O1, about 6.5 s now; try `-frag_duration` or flushing the first fragment) and recheck with the volume stress test.
+8. Word a mid-stream reset as a lost connection, not "Could not connect" (O2).
+9. Run the 4 h and 8 h fault soaks (`./scripts/fault-soak.sh 14400 2 vt`, `28800`) and an x264 soak. Thread and Address Sanitizer passed the CI unit and media sets on 2026-12-16; add them to CI if runner time allows.
+10. Report `phys_footprint` beside RSS in `EnduranceTests`, and keep one connection up for a whole endurance run.

@@ -1,5 +1,30 @@
 # Test history
 
+## 2026-12-16 · Crucible certification (branch `crucible/2026-12-16`)
+
+Full results, logs and method are in [CRUCIBLE_2026-12-16.md](CRUCIBLE_2026-12-16.md). Darwin 27.2.0, Xcode 27.1, Swift 6.4, FFmpeg 9.0.2, scratch build paths, `STREAMSHADOWS_TEST_DIRECTORY` in scratch, other agents loading the machine (load 4–7).
+
+| Run | Commit | Executed | Skipped | Failed | Time |
+| --- | --- | ---: | ---: | ---: | --- |
+| Default suite, start of cycle | 7723b18 | 270 | 12 | 1 test, 2 assertions (O3, receiver wait at load 6.4; 3/3 alone) | 200 s |
+| Default suite `swift test -c release` | 9c6ec88 | 281 | 19 | 0 | 208 s |
+| CI unit step (macos.yml, verbatim) | 9c6ec88 | 236 | 10 | 0 | 44 s |
+| CI media step (macos.yml filter, verbatim) | 9c6ec88 | 28 | 0 | 0 | 125 s |
+| Thread Sanitizer, CI unit set (debug) | 9c6ec88 | 236 | 10 | 0 (0 reports) | 98 s |
+| Thread Sanitizer, CI media filter | 423e530 | 28 | 0 | 0 (0 reports) | 141 s |
+| Address Sanitizer, CI unit set | 423e530 | 236 | 11 | 0 (0 errors) | 59 s |
+| Address Sanitizer, CI media filter | 423e530 | 28 | 0 | 0 (0 errors) | 132 s |
+| `RealPipelineStressTests` (`STREAMSHADOWS_STRESS=1`) | 9c6ec88 | 6 | 0 | 0 | 162 s |
+| Fault soak, 30 min, 2 destinations, VideoToolbox | 9a45569 | 1 | 0 | 0 | 1,905 s |
+| Fault soak, 1 h, 2 destinations, VideoToolbox | 9c6ec88 | 1 | 0 | 0 | 3,683 s |
+| Fault soak, 30 min, 1 destination, x264 | 423e530 | 1 | 0 | 0 | 1,900 s |
+
+New tests: `FaultSoakTests` (opt-in), `RealPipelineStressTests` (six, opt-in), `testSoftwareEncoderStartsWhenItsFirstPictureIsLate`, `testRTMPCommandFilterKeepsMemoryFlatOverALongStream`, `testStalledRouteRestartsWhileFFmpegKeepsPrintingTheSameFrameCount`, `testStopBeforeAnyPictureDiscardsTheTakeButKeepsOneWithSound`, `testRecordThenImmediateStopReturnsQuietlyToIdle`; extended `testProfilesKeepFramingAndReplaySettingsAndLoadOldProfileFormat`; `testFailedDestinationRetriesInBackgroundWithoutDisturbingItsPeer` now uses a stepped clock. Each fix's test failed without the fix (red/green logs in the report). The first ASan run failed only the new memory test, whose malloc totals ASan's quarantine inflates; it now skips under ASan (423e530).
+
+The 19 default skips: the 12 earlier opt-in tests, the soak and the six stress tests.
+
+Soaks: 83 injected faults recovered, 0 failed. Test-process footprint +979 MiB/h in the 30 min run before the D2 fix, +8.3 MiB/h in the 1 h run after it (O6), −0.95 MiB/h in the x264 run. All three recordings decoded with 0 errors and no missing frames. 0 key leaks in 1,631 child command lines.
+
 ## 2026-12-16 · First batch merged (8d92207)
 
 CI unit step (`swift test -c release --skip '(^|\.)(PublisherIntegrationTests|EnduranceTests|PerformanceBenchmarkTests|UplinkLatencyTests)/'`): 225 tests, 3 skipped (env-gated), 0 failures, 42 s. CI media step (`PublisherIntegrationTests` filter from macos.yml), run alone: 27 tests, 0 failures, 122 s. Both on the merged main, scratch build path, Darwin 27.2.0. The builder's branch runs (225/3/0 twice, 13 new `ReconnectAlertTests`, one load-related media failure in `testSoftwarePublisherDropsExpiredPCMAndKeepsRestartIsolated` that passed on rerun) are in [FIRST_BATCH_2026-12-15.md](FIRST_BATCH_2026-12-15.md).

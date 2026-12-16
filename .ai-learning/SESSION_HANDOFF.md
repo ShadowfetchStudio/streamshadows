@@ -1,5 +1,19 @@
 # Session handoff
 
+## 2026-12-16 · Crucible certification (branch `crucible/2026-12-16`, not merged)
+
+Claude ran the five-pass Crucible cycle in a scratch worktree. Nothing pushed, tagged, released or installed in Applications; `dist/` and `build/` untouched; version still 3.5.0 (34). Full report: [CRUCIBLE_2026-12-16.md](CRUCIBLE_2026-12-16.md).
+
+Fixed, each with a regression test: software (x264) start failure "Error muxing a packet" (8c1ce2b, the 3.5 intermittent failure and the red CI media runs); memory footprint growing by the stream bitrate for every RTMP connection (9c6ec88); a hung multistream destination left showing Sending (5df3751); Stop right after Record leaving an unplayable Interrupted take and an error (235a437); the wall-clock CI retry test (7723b18); profiles not saving the reconnect window (fca01cd).
+
+New tools: `scripts/fault-soak.sh` (fault-injection soak, 120 s to 8 h), `RealPipelineStressTests` (`STREAMSHADOWS_STRESS=1`), `FaultProxy`, `scripts/make-qa-app.sh` and `scripts/measure-launch.swift`. See docs/DEVELOPMENT.md.
+
+Release candidate: `scratch/crucible/artifacts/streamshadows/rc-9c6ec88/StreamShadows-3.5.0-mac-arm64.zip`, SHA-256 `9e89889be0795e07156f22cef084f90dc2e3c4505209fde922e92217f760fe11`, Apple Development signed, hardened runtime, not notarized. Installed only into a scratch `INSTALL_DIR`; both copies passed `--check-encoder` from an empty home.
+
+Verification on the final code: default suite 281/19 skipped/0 failed; CI unit 236/10/0 and media 28/0 verbatim; six stress tests pass; Thread and Address Sanitizer clean on the unit and media sets; fault soaks of 30 min and 1 h (two destinations) and 30 min (one destination, x264) with 83 of 83 recoveries. Score 64 → 83, readiness conditional.
+
+Needs the owner: Developer ID Application certificate, `xcrun notarytool store-credentials`, notarize and staple; a CI run after the push; `defaults delete com.shadowfetch.streamshadows.crucible-rc` and `…crucible-base` (QA preference domains left by launch measurements); a real outage, real sleep, banners in the signed app and VoiceOver by ear. Open: O1 (MP4 first fragment about 6 s), O2 (reset wording), O3 (fixture timing).
+
 ## 2026-12-16 · First batch merged and installed
 
 `improve/first-batch` merged into main at 8d92207 (merge commit, no conflicts). Installed in Applications with `scripts/install.sh` as 3.5.0 (34), Apple Development signed; version unchanged. `dist/` untouched. The previous Applications copy is kept outside the repo at `AI-Workspace/output/app-rollback-2026-12-16/StreamShadows-3.5.0.app`. Nothing pushed, tagged or released.

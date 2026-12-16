@@ -12,8 +12,26 @@ Earlier findings follow. Active capture and system sleep still need hardware pro
 
 - Reconnect and destination retry are verified on loopback only, not against a real provider outage, Wi-Fi loss or real sleep.
 - Notification banners are skipped outside an app bundle, so tests do not cover posting or the permission prompt.
-- Studio profiles save the reconnect toggle but not the reconnect window.
-- `swift build --build-tests` fails with "unable to resolve Swift module dependency" for the executable target; `swift test` builds and runs. Not compared with the base commit.
+- ~~Studio profiles save the reconnect toggle but not the reconnect window.~~ Fixed in fca01cd (Crucible 2026-12-16). Test: `testProfilesKeepFramingAndReplaySettingsAndLoadOldProfileFormat`.
+- ~~`swift build --build-tests` fails~~ Not a defect: release builds turn off testability and the tests use `@testable import`. Use `swift test`, a debug build, or `-Xswiftc -enable-testing`. Documented in docs/DEVELOPMENT.md.
+
+## Crucible 2026-12-16 · fixed
+
+- ~~Memory footprint grows by the stream bitrate for the life of each RTMP connection.~~ `RTMPCommandFilter` buffered with `Data.removeFirst`, which only advances the slice start, so every relayed byte stayed allocated. RSS stayed near 60 MiB because the old bytes were compressed; the footprint rose about 980 MiB an hour in the 30-minute two-destination soak at 3 Mb/s, falling only when a connection was replaced. The earlier hour-long endurance test reported RSS and started a new session about every minute, which released the buffer, so it missed this. Fixed in 9c6ec88. Test: `testRTMPCommandFilterKeepsMemoryFlatOverALongStream` (307 MiB held before, under 32 MiB after).
+- ~~A multistream destination whose connection hangs keeps showing Sending.~~ FFmpeg 7+ prints its stats line on a timer even while the muxer is blocked, and each route counted any stats line as progress, so the 15 s route watchdog never fired. A hang shorter than about 30 s went unnoticed; the real-pipeline test measured 31.9 s before the route left Sending. Routes now count progress only when the frame count advances, like the main publisher. Fixed in 5df3751; 17.8 s after the fix. Tests: `testStalledRouteRestartsWhileFFmpegKeepsPrintingTheSameFrameCount`, opt-in `testStalledDestinationIsDetectedWhileItsPeerKeepsSending`.
+- ~~Stopping right after Record leaves an unplayable take listed as Interrupted and reports an error.~~ Fixed in 235a437. Tests: `testStopBeforeAnyPictureDiscardsTheTakeButKeepsOneWithSound`, `testRecordThenImmediateStopReturnsQuietlyToIdle`.
+
+## Crucible 2026-12-16 · open
+
+See [CRUCIBLE_2026-12-16.md](CRUCIBLE_2026-12-16.md).
+
+- **An in-progress MP4 take reaches disk about 6 s after Record, then in 2 s fragments.** Fragmented MP4 is written one keyframe interval at a time, and FFmpeg's muxer held the first two fragments until about 6.5 s into the take in the volume stress test (plain FFmpeg writes the first at 2 s). A crash or a volume filled by another app can lose up to the last several seconds. The app's own space reserve stops and saves takes before this happens. One measurement; low severity.
+- **A mid-stream connection reset is reported as "Could not connect to the ingest server…".** The wording fits a failed first connection, not a drop. Cosmetic.
+- **Give-up lands just after the window.** The last attempt starts at the deadline and fails on its own timeout: with a 1-minute window the soaks measured 60.8 and 60.9 s for a destination and 60.1 s for a single stream.
+- **Small residual memory growth with two destinations.** The 1 h two-destination soak grew the footprint 8 MiB (28.5 → 36.6 MiB, +8.3 MiB/h); the 30 min single-destination run stayed flat and its heap grew 192 KB. Unexplained; a 4 h run will show whether it levels off (O6 in the Crucible report).
+- `testTransientMultistreamDisconnectRecovers` failed once in a full run under load (host load average 6.4) with "Local FFmpeg receiver did not start listening for YouTube" (its 3 s receiver wait), then passed 3 of 3 alone. Test fixture timing; not fixed.
+- Test runs leave an empty 42-byte `StreamShadows<Suite>-<UUID>.plist` in `~/Library/Preferences` for every `UserDefaults(suiteName:)` domain a test removes (cfprefsd ignores HOME). 2,022 on this Mac by 2026-12-16, all empty. They hold no data. Clean up with `find ~/Library/Preferences -maxdepth 1 -name 'StreamShadows*-????????-????-????-????-????????????.plist' -delete` while no StreamShadows test runs.
+- Opt-in test cleanup: launching a QA copy for measurements leaves its preferences domain (`com.shadowfetch.streamshadows.<suffix>`) in ~/Library/Preferences, because cfprefsd ignores HOME. Remove with `defaults delete`.
 
 ## Fixed in 3.2.0 (validated, with regression tests)
 - ~~Quitting could wait without a bound for the recorder.~~ Validated in code: `shutdown()` awaited `recorder.finish()` with no timeout. Now `waitForRecordingToFinish()` polls `LocalRecorder.finish(timeout:)`, stops after `finalizationLimit` (120 s) or the user's Quit Without Waiting (offered after 15 s), then `forceStop()`. Recovery is canceled at quit through `CommandCancellation`. Tests: `testRecorderFinishReturnsWhenTheMuxerStalls`, `testQuitWaitHonorsQuitWithoutWaitingAndTheLimit`, `testRecoveryCanBeCanceledAndLeavesTheOriginalUnchanged`.
@@ -32,6 +50,6 @@ Earlier findings follow. Active capture and system sleep still need hardware pro
 - Downloads are signed with an Apple Development certificate and are not notarized; Gatekeeper blocks first launch (README explains Open Anyway). Developer ID, hardened runtime and notarization are needed for a normal public release.
 - `--bundle-ffmpeg` redistributes FFmpeg; its license terms need review before any bundled release.
 
-## Intermittent local publishing failure · 3.5
+## ~~Intermittent local publishing failure · 3.5~~ Root cause found and fixed (8c1ce2b)
 
-Two integration runs hit an FFmpeg mux error on different configurations. The next independent matrix and full run passed. Root cause unconfirmed. Preserve encoder and receiver evidence on recurrence and compare with 3.4 under matched load. See [failure history](REVIEW-3.5.0.md).
+Two integration runs hit an FFmpeg mux error on different configurations, and three GitHub CI media runs on main (49495889197, 49498767257, 49513427652) failed the same way in software multistream tests. Cause: on the software (x264) path the first audio packet carries the 22 ms AAC priming offset, and FFmpeg interleaves with `-max_interleave_delta 50000`. When the first x264 picture is slow (load, high presets, lookahead), audio reaches the FLV muxer first, and FLV rejects the picture at 0 ms as out of DTS order ("Error muxing a packet"). Frames that arrive while FFmpeg reads the Matroska header replace each other in the mailbox, so a late first picture is a second way to fail. Software streams now start with 100 ms of silent audio and shift both streams by the same amount. Reproduced red 3 of 3 and green 3 of 3 with `testSoftwareEncoderStartsWhenItsFirstPictureIsLate`. The CI failures and the reproduction match. Of the two 3.5 local failures, the single 1080p60 software output matches the signature (software encoder, mux error, missing audio end); the four-output 1440p60 failure was not re-examined. See [failure history](REVIEW-3.5.0.md).
