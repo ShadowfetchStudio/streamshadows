@@ -2,6 +2,7 @@ import Foundation
 import Security
 import WebKit
 import XCTest
+import os
 @testable import StreamShadows
 
 /// Regression tests for the 3.2.0 lifecycle work: bounded quit, cancellable
@@ -203,6 +204,88 @@ final class LifecycleSafetyTests: XCTestCase {
         // A view that is no longer current never reloads.
         source.webViewWebContentProcessDidTerminate(WKWebView())
         XCTAssertEqual(loads.count, 2)
+    }
+
+    // MARK: - A take stopped before its first frame
+
+    /// Like FFmpeg with `-abort_on empty_output_stream`: writes a header, reads until its input closes, then fails.
+    private func abortingEncoder(in directory: URL) throws -> URL {
+        let script = directory.appendingPathComponent("aborting-encoder")
+        try Data("#!/bin/sh\nfor destination do :; done\nprintf header > \"$destination\"\ncat > /dev/null\nexit 1\n".utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        return script
+    }
+
+    @MainActor
+    private final class Alerts: StudioAlertPosting {
+        var posted: [StudioAlert] = []
+        func prepare() {}
+        func post(_ alert: StudioAlert, sound: Bool) { posted.append(alert) }
+    }
+
+    func testStopBeforeAnyPictureDiscardsTheTakeButKeepsOneWithSound() throws {
+        let dir = try folder("empty-take")
+        let encoder = try abortingEncoder(in: dir)
+        func staged() throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix(".streamshadows-") }
+        }
+        func record(audioSeconds: Double) throws -> String? {
+            let recorder = LocalRecorder()
+            let finished = expectation(description: "take finished")
+            let message = OSAllocatedUnfairLock<String?>(initialState: nil)
+            recorder.onFinished = { url, _, error in
+                XCTAssertNil(url)
+                message.withLock { $0 = error }
+                finished.fulfill()
+            }
+            try recorder.start(outputURL: dir.appendingPathComponent("take.mp4"), format: .mp4, preset: .p720_30,
+                               encoder: .softwareX264, customFFmpegPath: encoder.path)
+            let chunk = Data(count: Int(LiveAudioClock.chunkMs) * 48 * 2 * MemoryLayout<Int16>.size)
+            // Faster than real time, but slow enough that the pending-audio limit never drops a chunk.
+            for _ in 0..<Int(audioSeconds * 1000 / Double(LiveAudioClock.chunkMs)) {
+                recorder.writeAudioFrame(chunk)
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            recorder.stop()
+            wait(for: [finished], timeout: 10)
+            return message.withLock { $0 }
+        }
+
+        // Record, then Stop before the first picture: nothing to recover, so nothing stays behind.
+        XCTAssertEqual(try record(audioSeconds: 0.1), LocalRecorder.nothingRecordedMessage)
+        XCTAssertEqual(try staged(), [], "An empty take must not be listed as Interrupted")
+
+        // Two seconds of sound are worth recovering even without a picture.
+        let kept = try XCTUnwrap(try record(audioSeconds: 2.5))
+        XCTAssertTrue(kept.contains("Partial file at"), kept)
+        XCTAssertEqual(try staged().count, 1)
+    }
+
+    @MainActor
+    func testRecordThenImmediateStopReturnsQuietlyToIdle() async throws {
+        let dir = try folder("record-stop")
+        let (vm, _) = try model()
+        let alerts = Alerts()
+        vm.alerts = alerts
+        vm.sourceMode = .slate
+        vm.customFFmpegPath = try abortingEncoder(in: dir).path
+        vm.recordingDirectoryPath = dir.path
+        vm.askRecordingLocationOnRecord = false
+        vm.recordingCountdownEnabled = false
+        vm.startRecording()
+        XCTAssertTrue(vm.recordingState.isRecording, "\(vm.recordingState)")
+        vm.stopRecording()
+        let deadline = Date().addingTimeInterval(10)
+        while vm.recordingState.isActive && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(vm.recordingState, .idle, "Stopping before the first frame is not a failure")
+        XCTAssertTrue(vm.statusBanner?.contains("Nothing was recorded") == true, vm.statusBanner ?? "no banner")
+        XCTAssertFalse(alerts.posted.contains { if case .recordingStopped = $0 { return true }; return false },
+                       "No 'stopped because of an error' notification: \(alerts.posted)")
+        XCTAssertNil(vm.lastRecordingURL)
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".streamshadows-") }
+        XCTAssertEqual(left, [])
+        await vm.shutdown()
     }
 
     // MARK: - Stream start and stop

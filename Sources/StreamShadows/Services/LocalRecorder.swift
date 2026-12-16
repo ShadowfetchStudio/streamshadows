@@ -125,6 +125,14 @@ public final class LocalRecorder: @unchecked Sendable {
     private var pendingVideoFrames: Int = 0
     private var pendingAudioFrames: Int = 0
     private var droppedFrames = 0
+    // What reached the encoder, so a take stopped before its first picture is not kept as interrupted.
+    private var acceptedVideo = false
+    private var acceptedAudioBytes = 0
+
+    /// Reported when a take ends before anything worth keeping was written.
+    public static let nothingRecordedMessage = "Recording stopped before any media was written."
+    /// A stopped take with no picture and less sound than this holds nothing to recover.
+    static let discardableAudioBytes = 2 * Int(AudioMixer.sampleRate) * AudioMixer.channels * MemoryLayout<Int16>.size
     public var droppedVideoFrames: Int { lock.withLock { droppedFrames } }
 
     private let writer = DispatchQueue(label: "com.shadowfetch.streamshadows.recorder.input", qos: .userInitiated)
@@ -352,6 +360,8 @@ public final class LocalRecorder: @unchecked Sendable {
             self.pendingVideoFrames = 0
             self.pendingAudioFrames = 0
             self.droppedFrames = 0
+            self.acceptedVideo = false
+            self.acceptedAudioBytes = 0
         }
 
         let diagnostics = EncoderDiagnostics(handle: stderrPipe.fileHandleForReading) { [weak self] line in
@@ -367,12 +377,14 @@ public final class LocalRecorder: @unchecked Sendable {
             diagnostics.finish()
             guard let self else { return }
             let code = terminatedProc.terminationStatus
-            let detail = self.lock.withLock {
+            let (detail, discardable) = self.lock.withLock {
+                // Stop was requested before the encoder exited, and it never received a picture or two seconds of sound.
+                let empty = self.isStopping && !self.acceptedVideo && self.acceptedAudioBytes < Self.discardableAudioBytes
                 self.isStopping = true
-                return self.lastErrorLine
+                return (self.lastErrorLine, empty)
             }
-            let (finalURL, error) = Self.finishFile(staging: staging, destination: destination,
-                                                    exitCode: code, encoderDetail: detail)
+            let (finalURL, error) = Self.finishFile(staging: staging, destination: destination, exitCode: code,
+                                                    encoderDetail: detail, discardable: discardable)
             self.cleanupInput()
             self.onFinished?(finalURL, code, error)
         }
@@ -401,8 +413,8 @@ public final class LocalRecorder: @unchecked Sendable {
         }
     }
 
-    private static func finishFile(staging: URL, destination: RecordingDestination, exitCode: Int32,
-                                   encoderDetail: String?) -> (URL?, String?) {
+    static func finishFile(staging: URL, destination: RecordingDestination, exitCode: Int32,
+                           encoderDetail: String?, discardable: Bool = false) -> (URL?, String?) {
         let size: Int64
         do {
             size = try recordingFileSize(at: staging)
@@ -414,9 +426,15 @@ public final class LocalRecorder: @unchecked Sendable {
         guard size > 0 else {
             // Only remove a confirmed empty regular file. unlink cannot remove a directory.
             _ = unlink(staging.path)
-            return (nil, encoderDetail.map { "Recording failed: \($0)" } ?? "Recording stopped before any media was written.")
+            return (nil, encoderDetail.map { "Recording failed: \($0)" } ?? nothingRecordedMessage)
         }
         guard exitCode == 0 else {
+            // FFmpeg aborts a take whose video stream stayed empty, after writing only headers and a little audio.
+            // Keeping that file would list an unrecoverable take as Interrupted.
+            if discardable {
+                _ = unlink(staging.path)
+                return (nil, nothingRecordedMessage)
+            }
             return (nil, "Recording interrupted. Partial file at \(staging.path). \(encoderDetail ?? "")")
         }
         do {
@@ -453,6 +471,7 @@ public final class LocalRecorder: @unchecked Sendable {
                     return
                 }
                 pendingVideoFrames += 1
+                acceptedVideo = true
                 packet = incoming
                 video = true
                 count = buffer.byteCount
@@ -474,6 +493,7 @@ public final class LocalRecorder: @unchecked Sendable {
                     audio = data
                 }
                 pendingAudioFrames += 1
+                acceptedAudioBytes += audio.count
                 var channels = [audio]
                 if separateAudio {
                     for index in 1...2 {

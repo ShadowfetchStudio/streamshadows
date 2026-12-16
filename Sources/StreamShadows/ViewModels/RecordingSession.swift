@@ -271,6 +271,16 @@ extension StreamViewModel {
                 self.recordingCapacity = ""
                 if self.schedule?.running == true { self.cancelSchedule() }
 
+                if errorMessage == LocalRecorder.nothingRecordedMessage, self.recordingState == .stopping {
+                    // Stop came before the first frame. There is nothing to save, and nothing went wrong.
+                    self.recordingState = .idle
+                    self.statusBanner = "Nothing was recorded. Recording stopped before its first frame."
+                    self.appendLog(LocalRecorder.nothingRecordedMessage)
+                    self.updateSleepAssertion()
+                    self.updateCompositorConfig()
+                    self.pushAudioMixerSettings()
+                    return
+                }
                 if let errorMessage {
                     self.recordingState = .error(errorMessage)
                     self.appendLog(errorMessage)
