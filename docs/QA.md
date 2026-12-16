@@ -1,5 +1,7 @@
 # StreamShadows media QA
 
+The [Crucible Round 2 certification of December 16, 2026](../.ai-learning/CRUCIBLE_2026-12-16_R2.md) covers the 3.6.1 (build 36) fixes, bounded fault soak, sanitizer runs, accessibility refinements, and release-build checks.
+
 The [Crucible certification of December 16, 2026](../.ai-learning/CRUCIBLE_2026-12-16.md) covers the 3.6.0 code: fault-injection soaks, real-pipeline stress tests, sanitizer runs, the signed build and what still needs a person.
 
 The [3.3.0 review](RELEASE-3.3.0-AUDIT.md) covers the studio layout, interaction and media workloads. See [Development](DEVELOPMENT.md) for release commands.

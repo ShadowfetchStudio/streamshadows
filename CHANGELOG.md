@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 3.6.1
+
+Build 36 for Apple silicon and macOS 14 or later.
+
+- **MP4 and MOV recordings flush sooner.** Local fragmented MP4/MOV recordings now pass `-flush_packets 1` to FFmpeg, shrinking the first-fragment buffer window on disk from ~6.5 s to ~4.1 s to reduce data loss on sudden crash or disk-full.
+- **Clearer mid-stream disconnect messages.** A connection that drops after going live now reports “Lost connection to the ingest server” instead of “Could not connect to the ingest server”, avoiding unnecessary URL or port troubleshooting.
+- **Cleaner route and teardown lifecycle.** Multistream route writers and replay clip exports close unused pipe ends immediately after launching FFmpeg, use weak captures on teardown/retry timers, and skip retaining pooled frames when a consumer is already nil during teardown.
+- **Accessibility refinements.** Added VoiceOver labels for the Library type filter, loading indicator, Studio messages popover, and Update progress indicator, and hid the decorative Quick Actions search icon from assistive tech.
+- **Test hygiene.** Raised the local loopback receiver wait from 3 s to 10 s to remove host-load flakes, and switched test defaults to in-memory storage so test runs no longer leave empty `.plist` files in `~/Library/Preferences`.
+
+[Crucible Round 2 report: fixes, tests, soak results and limitations](.ai-learning/CRUCIBLE_2026-12-16_R2.md)
+
 ## 3.6.0
 
 Build 35 for Apple silicon and macOS 14 or later.

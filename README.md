@@ -18,7 +18,7 @@ StreamShadows is a native macOS studio for recording and livestreaming on Apple 
 2. Install FFmpeg separately. If you use Homebrew, run `brew install ffmpeg`. In StreamShadows, open **Output → FFmpeg Engine** to check the detected executable or enter its path.
 3. Open StreamShadows. [Choose a source](docs/images/studio-setup.png) and allow the permissions you need. You can also click **Try a Muted Slate** to explore the studio without sharing your screen or camera. After enabling screen recording in System Settings, quit and reopen the app.
 
-To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.6.0-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
+To check the download, save the ZIP and its matching `.sha256` file to the same folder and run `shasum -a 256 -c StreamShadows-3.6.1-mac-arm64.zip.sha256` there. For a newer release, substitute its filename.
 
 Use a trusted FFmpeg build. StreamShadows connects to the server and supplies your stream key. FFmpeg sees a temporary loopback address and placeholder values for the key, server path and query. Prefer RTMPS to encrypt the connection. **Compatibility change.** Server URLs containing a username or password are blocked before publishing to keep credentials out of FFmpeg arguments. Saved addresses remain available for editing. Use a login-free server URL and a separate stream key. Login-only servers are unsupported.
 
@@ -38,8 +38,9 @@ After that it opens normally. StreamShadows requires an Apple silicon Mac with m
 - **Know when something goes wrong in the background.** The menu bar shows RECONNECTING, OFFLINE, LIVE · RETRYING, LIVE · DEST LOST and REC STOPPED. Notifications and VoiceOver announcements cover dropped, reconnected and ended streams, lost destinations and recordings that stop on their own. An optional alert sound is off by default.
 - **Long broadcasts no longer use more and more memory.** Memory used to grow by about 1 GB an hour in a two-destination test at 3 Mb/s. The same test now grows about 8 MB in an hour.
 - **Steadier starts and stops.** A destination whose connection hangs is retried within about 20 seconds instead of showing Sending. The software (x264) encoder no longer fails at start with “Error muxing a packet”. Pressing Stop right after Record returns quietly to idle instead of leaving an unplayable take. Studio profiles now keep the reconnect window.
+- **3.6.1 reliability and accessibility fixes.** Fragmented MP4/MOV recordings flush sooner to disk (~4.1 s vs ~6.5 s), mid-stream disconnects now report a lost connection instead of an initial connect error, route/replay pipe and teardown cleanup is tightened, and VoiceOver labels were refined for Library, Studio notices, Quick Actions and Updates.
 
-Outages were simulated on this Mac with a local fault proxy. Real provider outages, Wi-Fi loss, real sleep, Notification Center banners and VoiceOver by ear were not checked. See the [Crucible report](.ai-learning/CRUCIBLE_2026-12-16.md) for tests, soak results and known limitations, the [3.5 audit](.ai-learning/REVIEW-3.5.0.md) for the previous release, or browse the [release history](CHANGELOG.md).
+Outages were simulated on this Mac with a local fault proxy. Real provider outages, Wi-Fi loss, real sleep, Notification Center banners and VoiceOver by ear were not checked. See the [Crucible Round 2 report](.ai-learning/CRUCIBLE_2026-12-16_R2.md) (and [Round 1](.ai-learning/CRUCIBLE_2026-12-16.md)) for tests, soak results and known limitations, the [3.5 audit](.ai-learning/REVIEW-3.5.0.md) for the previous release, or browse the [release history](CHANGELOG.md).
 
 ## Using the studio
 
