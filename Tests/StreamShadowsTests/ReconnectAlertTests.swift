@@ -279,7 +279,17 @@ final class ReconnectAlertTests: XCTestCase {
         let destinations = [StreamingPlatform.youtube, .twitch].map {
             StreamDestinationConfig(platform: $0, isEnabled: true, ingestURL: "rtmp://127.0.0.1/live", streamKey: "local-test")
         }
-        let timing = RouteRetryTiming(fastAttempts: 2, fastDelay: 0.02, backgroundInterval: 0.15, window: 1.0)
+        // The route reads the clock once per failure. Advancing it 0.2 s per reading makes the
+        // 1 s window deterministic: two fast retries, three background waits, then give-up,
+        // however slowly a loaded runner launches each connection (CI run 49809823694 fit one wait).
+        final class FailureClock: @unchecked Sendable {
+            private let lock = NSLock(), base = Date()
+            private var readings = 0
+            func next() -> Date { lock.withLock { defer { readings += 1 }; return base.addingTimeInterval(Double(readings) * 0.2) } }
+        }
+        let clock = FailureClock()
+        let timing = RouteRetryTiming(fastAttempts: 2, fastDelay: 0.02, backgroundInterval: 0.15, window: 1.0,
+                                      now: { clock.next() })
         let hub = try DestinationHub(destinations: destinations, binary: encoder.path,
                                      profile: PublishingProfile(preset: .p720_30, platforms: [.youtube, .twitch],
                                                                 latencyMode: .ultraLow),
@@ -290,13 +300,13 @@ final class ReconnectAlertTests: XCTestCase {
         hub.setEnabled(false, for: .twitch)
         let started = Date()
         var timestamp: UInt32 = 0
-        while !states.contains(.youtube, .sending) && Date().timeIntervalSince(started) < 5 {
+        while !states.contains(.youtube, .sending) && Date().timeIntervalSince(started) < 20 {
             hub.receive(.fixture(timestamp: timestamp), preamble: Data([1]))
             timestamp += 33
             Thread.sleep(forTimeInterval: 0.02)
         }
         hub.setEnabled(true, for: .twitch)
-        while !states.contains(.twitch, .disconnected) && Date().timeIntervalSince(started) < 8 {
+        while !states.contains(.twitch, .disconnected) && Date().timeIntervalSince(started) < 30 {
             hub.receive(.fixture(timestamp: timestamp), preamble: Data([1]))
             timestamp += 33
             Thread.sleep(forTimeInterval: 0.02)
@@ -308,6 +318,7 @@ final class ReconnectAlertTests: XCTestCase {
         XCTAssertEqual(Array(twitch.prefix(3)), [.stopped, .connecting, .retrying(1)])
         let waits = twitch.filter(\.isWaiting)
         XCTAssertGreaterThanOrEqual(waits.count, 2, "Keeps retrying in the background after the fast retries: \(twitch)")
+        XCTAssertEqual(waits.count, 3, "Failures at 0.4, 0.6 and 0.8 s wait; the one at 1.0 s gives up: \(twitch)")
         XCTAssertEqual(twitch.last, .disconnected)
         let launched = try String(contentsOf: launches, encoding: .utf8).split(separator: "\n").count
         XCTAssertGreaterThanOrEqual(launched, 1 + 1 + 2 + 2, "Background retries launched new connections")
