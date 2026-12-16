@@ -15,7 +15,7 @@ final class MediaQuitTests: XCTestCase {
     @MainActor
     private func studio() throws -> StreamViewModel {
         let suite = "MediaQuit-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         return StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys(), browserKeychain: EmptyKeys())
     }

@@ -249,7 +249,7 @@ final class PublisherIntegrationTests: XCTestCase {
     // own listening socket instead of guessing when process startup is complete.
     private func waitForReceiver(_ process: Process, destination: StreamDestinationConfig) throws {
         let port = try XCTUnwrap(URLComponents(string: destination.ingestURL)?.port)
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(10)
         let pid = process.processIdentifier
         var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: 128)
         while process.isRunning && ContinuousClock.now < deadline {

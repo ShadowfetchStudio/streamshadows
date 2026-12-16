@@ -13,7 +13,7 @@ final class StudioSnapshotTests: XCTestCase {
     @MainActor
     func testStudioAppearancePersistsAcrossLaunches() throws {
         let suite = "StreamShadowsAppearance-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = StreamViewModel(defaults: defaults, keychain: SampleKeys())
         XCTAssertEqual(first.studioAppearance, .system)
@@ -30,7 +30,7 @@ final class StudioSnapshotTests: XCTestCase {
     @MainActor
     func testEditsFromAdjacentDestinationControlsPreserveEachOther() throws {
         let suite = "StreamShadowsControls-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
         let card = DestinationsPanel(viewModel: model, revealedKeys: .constant([]))
@@ -54,7 +54,7 @@ final class StudioSnapshotTests: XCTestCase {
     @MainActor
     func testNoOutputAndRecoveryAfterAllDestinationsStop() throws {
         let suite = "StreamShadowsRoutes-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
         model.streamState = .starting
@@ -84,7 +84,7 @@ final class StudioSnapshotTests: XCTestCase {
     @MainActor
     func testGenerateStudioScreenshots() async throws {
         let suite = "StreamShadowsSnapshots-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
         let display = DisplayOption(id: 1, name: "Game Display", width: 1920, height: 1080, isMain: true)

@@ -170,8 +170,8 @@ private final class OutputRoute: @unchecked Sendable {
 
     private func retry(after delay: TimeInterval) {
         let session = generation
-        queue.asyncAfter(deadline: .now() + delay) {
-            guard !self.closed, self.generation == session else { return }
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.closed, self.generation == session else { return }
             self.transition(.connecting)
         }
     }
@@ -250,7 +250,8 @@ private final class RouteWriter: @unchecked Sendable {
             if let sample = RTMPStreamer.parseProgressLine(line), sent.advance(to: sample.framesSent) { progress() }
         }
         completion.enter()
-        process.terminationHandler = { _ in
+        process.terminationHandler = { [weak self] _ in
+            if let self { self.queue.async { try? self.input.fileHandleForWriting.close() } }
             diagnostics.finish()
             connection.finish()
             ended()
@@ -259,11 +260,16 @@ private final class RouteWriter: @unchecked Sendable {
         do {
             try process.run()
         } catch {
+            try? input.fileHandleForReading.close()
+            try? input.fileHandleForWriting.close()
             try? stderr.fileHandleForWriting.close()
             diagnostics.finish()
+            connection.finish()
             completion.leave()
             throw error
         }
+        try? input.fileHandleForReading.close()
+        try? stderr.fileHandleForWriting.close()
         queue.async { try? self.input.fileHandleForWriting.write(contentsOf: preamble) }
         push(first)
     }
@@ -290,7 +296,7 @@ private final class RouteWriter: @unchecked Sendable {
 
     func close() {
         queue.async { try? self.input.fileHandleForWriting.close() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { self.abort() }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [weak self] in self?.abort() }
     }
 }
 

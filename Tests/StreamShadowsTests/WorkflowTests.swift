@@ -40,7 +40,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testWidgetAddressSurvivesSceneCopyAndLeavesKeychainAfterLastUse() throws {
         let suite = "StreamShadowsWidgets-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let widgets = TestWidgetStore()
         let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), browserKeychain: widgets)
@@ -64,7 +64,7 @@ final class WorkflowTests: XCTestCase {
     func testLibraryHidesReplayUntilTheSaveFinishes() async throws {
         let folder = TestStorage.root.appendingPathComponent(UUID().uuidString)
         let suite = "StreamShadowsActiveSave-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let model = StreamViewModel(defaults: defaults, keychain: TestKeys())
@@ -119,7 +119,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testMutesSurviveRelaunchAndSlateRestartsSilent() throws {
         let suite = "StreamShadowsMutes-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = StreamViewModel(defaults: defaults, keychain: TestKeys())
         XCTAssertFalse(first.masterMuted || first.micAudioMuted || first.systemAudioMuted)
@@ -141,7 +141,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testMigrationKeepsLegacySceneEditsAndOnlyAddsSlatesOnce() throws {
         let suite = "StreamShadowsScenes-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = """
         [{"id":"gameplay","name":"Tournament","symbolName":"gamecontroller.fill",
@@ -169,7 +169,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testFaderDragOnlyPersistsTheChangedGain() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
         let start = ContinuousClock.now
@@ -185,7 +185,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testLegacyPrivateServerMigrationAndRemoval() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let server = "rtmps://fixture:example@localhost/live?token=sample%2Ftoken"
         defaults.set(server, forKey: "dest_url_custom")
@@ -221,7 +221,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testServerAddressWithEmbeddedKeyLeavesPreferences() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let server = "rtmp://a.rtmp.example.com/live2/abcd-efgh-ijkl-mnop"
         defaults.set(server, forKey: "dest_url_youtube")
@@ -252,7 +252,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testResetAfterInterruptedServerSaveClearsUnmarkedKeychainEntry() throws {
         let suite = "ResetServer-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "dest_pending_server_youtube")
         let servers = TestKeys()
@@ -269,7 +269,7 @@ final class WorkflowTests: XCTestCase {
     func testInterruptedDestinationEditNeverRestoresAMixedPair() throws {
         for failServer in [true, false] {
             let suite = "DestinationEdit-\(UUID())"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let defaults = TestStorage.makeDefaults()
             defer { defaults.removePersistentDomain(forName: suite) }
             let keys = TestKeys(), servers = TestKeys()
             let old = StreamDestinationConfig(platform: .custom, isEnabled: true,
@@ -305,7 +305,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testFailedDestinationRemovalKeepsDisabledCardForRetry() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "dest_enabled_youtube")
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(writeStatus: errSecInteractionNotAllowed))
@@ -318,7 +318,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testMixerRestoresFiniteValuesWithinControlRanges() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(3, forKey: "systemAudioVolume")
         defaults.set(-2, forKey: "micAudioVolume")
@@ -342,7 +342,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testRestoreSettingsAndSaveKeyWhileEditingAnotherField() async throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("camera_only", forKey: "sourceMode")
         defaults.set(false, forKey: "micAudioEnabled")
@@ -381,7 +381,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testReconnectCancellationAndPendingCountdown() async throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let folder = TestStorage.root.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -435,7 +435,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testUnexpectedSuccessfulEncoderExitTriggersReconnect() async throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("/usr/bin/true", forKey: "customFFmpegPath")
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
@@ -468,7 +468,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testSingleWindowCaptureRequiresAnUnambiguousSelectedWindow() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("window", forKey: "screenTargetMode")
         let keys = TestKeys()
@@ -529,7 +529,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testExplicitDisplaySurvivesRestartReorderingAndReusedDisplayNumber() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let main = DisplayOption(persistentID: "main", id: 1, name: "Monitor", width: 1920, height: 1080)
         var game = DisplayOption(persistentID: "game", id: 2, name: "Monitor", width: 1920, height: 1080)
@@ -550,7 +550,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testOutputWaitsForUsablePrimarySourceAndDoesNotSwitchLiveDisplays() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("/usr/bin/true", forKey: "customFFmpegPath")
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
@@ -592,7 +592,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testReselectingFrozenDisplayOrWindowRequiresAFreshFrame() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
         vm.hasScreenPermission = true
@@ -619,7 +619,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testScreenTargetPickerPublishesAfterViewUpdateAndSkipsDuplicates() async throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
         var values: [ScreenCaptureTargetMode] = []
@@ -637,7 +637,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testRealtimeDisplayDoesNotInvalidateBroadcastMenus() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
         var changes = 0
@@ -710,7 +710,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertFalse(CaptureManager.isSystemChromeBundle(nil))
 
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
 
@@ -730,7 +730,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testSelectPrimaryDisplayRecoveryAndCycleDisplay() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("missing-uuid", forKey: "preferredDisplayUUID")
 
@@ -756,7 +756,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testRevealMissingRecordingClearsURLAndNotifiesUser() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
         let missing = TestStorage.root.appendingPathComponent("missing-\(UUID()).mp4")
@@ -769,7 +769,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testResetMicProcessingAndClearCustomFFmpegPath() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
         vm.micNoiseGateThreshold = 0.08
@@ -787,7 +787,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testScheduledVerticalRecordingAndReplayTogetherOnMutedSlates() async throws {
         let suite = "StreamShadowsScheduled-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         let folder = TestStorage.root.appendingPathComponent(suite, isDirectory: true)
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
         let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys())
@@ -852,7 +852,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testProfileAppliesOnlyWhileIdleAndDoesNotDuplicateKeychainMaterial() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let keys = TestKeys()
         let model = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys())
@@ -882,7 +882,7 @@ final class WorkflowTests: XCTestCase {
     @MainActor
     func testScenePresetsCustomRTMPAnd1440pPresets() throws {
         let suite = "StreamShadowsTests-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
 

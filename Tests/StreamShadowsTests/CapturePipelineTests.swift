@@ -664,7 +664,7 @@ final class CapturePipelineTests: XCTestCase {
     @MainActor
     func testLivePreviewStartsActiveAndManualPauseTogglesCleanly() throws {
         let suite = "streamshadows.preview.live.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         final class DummyKeychain: StreamKeyStorage {
             func loadStreamKey(for platform: StreamingPlatform) -> String { "" }

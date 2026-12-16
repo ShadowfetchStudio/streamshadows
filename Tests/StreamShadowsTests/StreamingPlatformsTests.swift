@@ -148,7 +148,7 @@ final class StreamingPlatformsTests: XCTestCase {
     @MainActor
     func testAddRemovePersistAndRestoreVisibleDestinations() throws {
         let suite = "StreamShadowsPlatforms-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let keys = MemoryKeys([.rumble: "rumble-legacy-key"])

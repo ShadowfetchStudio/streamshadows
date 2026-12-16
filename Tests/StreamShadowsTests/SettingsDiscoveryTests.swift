@@ -20,7 +20,7 @@ final class SettingsDiscoveryTests: XCTestCase {
     @MainActor
     private func withStudio(_ body: (StreamViewModel) throws -> Void) throws {
         let suite = "StreamShadowsSettings-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         try body(StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys()))
     }

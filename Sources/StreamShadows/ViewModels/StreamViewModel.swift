@@ -1224,9 +1224,15 @@ public final class StreamViewModel: ObservableObject {
                 frameBuffer.retain()
                 replayEncoder.writeVideoFrame(frameBuffer)
             }
-            frameBuffer.retain()
-            streamer?.writeVideoFrame(frameBuffer)
-            recorder?.writeVideoFrame(frameBuffer)
+            if let streamer {
+                frameBuffer.retain()
+                streamer.writeVideoFrame(frameBuffer)
+            }
+            if let recorder {
+                recorder.writeVideoFrame(frameBuffer)
+            } else {
+                frameBuffer.recycle()
+            }
         }
 
         audioMixer.onTimestampedPCMFrame = { [weak streamer, weak replayEncoder] pcmData, captureTimeNs in

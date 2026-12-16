@@ -17,7 +17,7 @@ final class AccessibilityAndSettingsTests: XCTestCase {
     @MainActor
     private func model() throws -> StreamViewModel {
         let suite = "StreamShadowsA11y-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         return StreamViewModel(defaults: defaults, keychain: Keys())
     }

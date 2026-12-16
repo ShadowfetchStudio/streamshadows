@@ -260,7 +260,7 @@ public final class LocalRecorder: @unchecked Sendable {
         }
 
         if format == .mp4 || format == .mov {
-            args.append(contentsOf: ["-movflags", "+frag_keyframe+empty_moov+default_base_moof"])
+            args.append(contentsOf: ["-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1"])
         }
 
         args.append(outputPath.hasPrefix("-") ? "./\(outputPath)" : outputPath)

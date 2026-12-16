@@ -27,7 +27,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testFocusRestoresLayoutAndGuidesPersistInLocalSettings() throws {
         let suite = "Studio-Layout-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         XCTAssertTrue(model.inspectorVisible)
@@ -100,7 +100,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testPracticeSlateRequiresNoCaptureAndDoesNotLoadCustomLayers() throws {
         let suite = "Studio-Practice-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         let old = try XCTUnwrap(model.scenes.firstIndex { $0.id == "starting" })
@@ -126,7 +126,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testStudioNoticesKeepErrorsVisibleAndIgnoreStaleDismissals() throws {
         let suite = "Studio-Notices-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         model.statusBanner = "Settings saved."
@@ -148,7 +148,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testSceneOrderKeepsBindingsAcrossCopiesRemovalAndRelaunch() throws {
         let suite = "Studio-Order-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         model.applyScene(at: 0)
@@ -185,7 +185,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testQuickActionsFindScenesAndToolsWithoutIndexingSecretsOrStartingOutput() throws {
         let suite = "Studio-Search-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         model.destinations = [.init(platform: .youtube, isEnabled: true, streamKey: "private-fixture")]
@@ -211,7 +211,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testDestinationSearchFindsExactPlatformsWithoutSilentlyEnablingThem() throws {
         let suite = "Studio-Platform-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         let commands = model.quickActions
@@ -241,7 +241,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testOrientationRemembersBothPresetsAndLocksDuringOutput() throws {
         let suite = "Studio-Orientation-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         model.qualityPreset = .p1440_60
@@ -270,7 +270,7 @@ final class StudioExperienceTests: XCTestCase {
     func testCommandFieldHandlesArrowReturnFilterAndEscape() async throws {
         _ = NSApplication.shared
         let suite = "Studio-Keyboard-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         let frame = CGRect(x: 0, y: 0, width: 900, height: 640)
@@ -321,7 +321,7 @@ final class StudioExperienceTests: XCTestCase {
     func testCameraDragCommitsOnlyOnDropInsideThePreview() async throws {
         _ = NSApplication.shared
         let suite = "Studio-Camera-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         let frame = CGRect(x: 0, y: 0, width: 640, height: 480)
@@ -363,7 +363,7 @@ final class StudioExperienceTests: XCTestCase {
     func testLayerCanvasTracksMouseMovementWhileTheHandleMoves() async throws {
         _ = NSApplication.shared
         let suite = "Studio-Canvas-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         model.sourceMode = .slate
@@ -514,7 +514,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testTitleEditsRenderAtomicallyAndLegacyStyleSurvivesRelaunch() async throws {
         let suite = "Studio-Title-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         let index = try XCTUnwrap(model.scenes.firstIndex { $0.id == "starting" })
@@ -656,7 +656,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testAutoStopCanBeCancelledWithoutStoppingTheCurrentRecording() throws {
         let suite = "Studio-AutoStop-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         defer { model.cancelSchedule() }
@@ -683,7 +683,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testReviewBeforeLiveCannotBeBypassedByRepeatedShortcutAndDoesNotDelayStop() throws {
         let suite = "Studio-Review-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         XCTAssertFalse(model.reviewBeforeLive)
@@ -708,7 +708,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testPreflightExplainsAndRoutesMissingSetup() throws {
         let suite = "Studio-Preflight-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         model.detectedFFmpegPath = nil
@@ -734,7 +734,7 @@ final class StudioExperienceTests: XCTestCase {
     @MainActor
     func testProfilesKeepFramingAndReplaySettingsAndLoadOldProfileFormat() throws {
         let suite = "Studio-Profile-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = studio(defaults)
         model.applyScene(at: 0)

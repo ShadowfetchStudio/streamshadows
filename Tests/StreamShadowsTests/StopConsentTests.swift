@@ -11,7 +11,7 @@ final class StopConsentTests: XCTestCase {
     @MainActor
     func testStopConfirmationExpiresWhenSessionChanges() throws {
         let name = "StopConsent-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         let vm = StreamViewModel(defaults: defaults, keychain: Empty(), serverKeychain: Empty())
         let start = Date(timeIntervalSince1970: 60)

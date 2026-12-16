@@ -32,7 +32,7 @@ final class LifecycleSafetyTests: XCTestCase {
     @MainActor
     private func model() throws -> (StreamViewModel, UserDefaults) {
         let suite = "StreamShadowsLifecycle-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         return (StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: MemoryAddresses()), defaults)
     }

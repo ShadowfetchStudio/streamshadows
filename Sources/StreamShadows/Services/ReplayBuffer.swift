@@ -55,6 +55,7 @@ final class ReplayBuffer: @unchecked Sendable {
             defer { cancel?.register(nil) }
             guard cancel?.register(proc) != false else { throw CancellationError() }
             try proc.run()
+            try? input.fileHandleForReading.close()
             // During a normal failure the in-memory clip can be saved again. At quit
             // the buffer goes away, so preserve any staged bytes for recovery.
             var muxed = false

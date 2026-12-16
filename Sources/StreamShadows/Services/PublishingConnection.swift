@@ -14,6 +14,7 @@ final class PublishingConnection: @unchecked Sendable {
     private var client: NWConnection? // queue
     private var server: NWConnection? // queue
     private var filter: RTMPCommandFilter // queue
+    private var connected = false // queue
     private var stopped = false // queue
     private let drained = DispatchSemaphore(value: 0)
 
@@ -61,6 +62,7 @@ final class PublishingConnection: @unchecked Sendable {
     private func connect(_ incoming: NWConnection) {
         // Some authenticated servers request a fresh socket after a challenge.
         close()
+        connected = false
         filter = RTMPCommandFilter(endpoint)
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
@@ -75,17 +77,14 @@ final class PublishingConnection: @unchecked Sendable {
             guard let self, let remote, remote === self.server, let local = self.client else { return }
             switch state {
             case .ready:
+                self.connected = true
                 if case let .hostPort(_, port) = remote.currentPath?.localEndpoint {
                     self.lock.withLock { self.outboundPort = port.rawValue }
                 }
                 self.pump(from: local, to: remote, publishing: true)
                 self.pump(from: remote, to: local, publishing: false)
             case .failed(let error), .waiting(let error):
-                if case .tls = error {
-                    self.fail("Could not verify the secure connection to the ingest server. Check its host and certificate.")
-                } else {
-                    self.fail("Could not connect to the ingest server. Check the server address, port and network connection.")
-                }
+                self.fail(Self.failureMessage(for: error, wasConnected: self.connected))
             default: break
             }
         }
@@ -114,6 +113,16 @@ final class PublishingConnection: @unchecked Sendable {
                 self.fail("FFmpeg sent an unsupported RTMP command. Check the FFmpeg version and server settings.")
             }
         }
+    }
+
+    static func failureMessage(for error: NWError, wasConnected: Bool) -> String {
+        if case .tls = error {
+            return "Could not verify the secure connection to the ingest server. Check its host and certificate."
+        }
+        if wasConnected {
+            return "Lost connection to the ingest server. Check your network connection."
+        }
+        return "Could not connect to the ingest server. Check the server address, port and network connection."
     }
 
     private func fail(_ message: String) {

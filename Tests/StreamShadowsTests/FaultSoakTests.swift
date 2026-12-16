@@ -77,7 +77,7 @@ final class FaultSoakTests: XCTestCase {
         journal.log("start duration=\(Int(duration))s outputs=\(outputs) encoder=\(encoder.rawValue) folder=\(folder.path)")
 
         let suite = "FaultSoak-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
         guard let ffmpeg = vm.detectedFFmpegPath else { throw XCTSkip("FFmpeg required") }

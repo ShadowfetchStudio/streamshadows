@@ -46,7 +46,7 @@ final class RealPipelineStressTests: XCTestCase {
             folder = TestStorage.root.appendingPathComponent("ss-\(name)-\(UUID().uuidString.prefix(8))", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             suite = "Stress-\(UUID())"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let defaults = TestStorage.makeDefaults()
             vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
             guard let ffmpeg = vm.detectedFFmpegPath else { throw XCTSkip("FFmpeg required") }
             self.ffmpeg = ffmpeg
@@ -121,7 +121,7 @@ final class RealPipelineStressTests: XCTestCase {
             proxy.stop()
             receiver.stop()
             cleanReceiver?.stop()
-            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            TestStorage.makeDefaults().removePersistentDomain(forName: suite)
         }
     }
 
