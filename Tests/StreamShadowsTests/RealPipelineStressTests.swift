@@ -98,6 +98,11 @@ final class RealPipelineStressTests: XCTestCase {
             vm.stopRecording()
             await wait("idle", timeout: 60) { !vm.streamState.isActive && !vm.recordingState.isActive }
             await vm.shutdown()
+            release()
+        }
+
+        /// Stops the fixture's proxy and receiver and drops the test preferences.
+        func release() {
             proxy.stop()
             receiver.stop()
             UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
@@ -201,6 +206,45 @@ final class RealPipelineStressTests: XCTestCase {
             if probe.videoEnd >= 1 {
                 XCTAssertLessThan(probe.drift, 0.25, "\(take.lastPathComponent) audio and video end apart")
             }
+        }
+    }
+
+    // MARK: Quit
+
+    /// Quit while recording, and quit right after Stop while the take is finalizing.
+    /// Each time the take must be saved whole, with no staging file or FFmpeg left behind.
+    @MainActor
+    func testQuitWhileRecordingAndWhileFinalizingSavesTheWholeTake() async throws {
+        try requireStress()
+        for stopFirst in [false, true] {
+            let rig = try Rig(name: stopFirst ? "quit-finalizing" : "quit-recording")
+            let vm = rig.vm
+            vm.startStream()
+            vm.startRecording()
+            let ready = await rig.wait("live and recording", timeout: 30) { vm.streamState.isLive && vm.recordingState.isRecording }
+            XCTAssertNotNil(ready, "\(vm.streamState) \(vm.recordingState)")
+            try await Task.sleep(for: .seconds(6))
+            if stopFirst { vm.stopRecording() }
+            let quitAt = rig.now
+            await vm.shutdown()
+            let quitSeconds = rig.now - quitAt
+            let exited = await rig.wait("children to exit", timeout: 10) { ChildProcesses.publishers().isEmpty }
+            rig.release()
+
+            let files = try FileManager.default.contentsOfDirectory(at: rig.folder, includingPropertiesForKeys: nil)
+            let staged = files.filter { $0.lastPathComponent.hasPrefix(".streamshadows-") }
+            let takes = files.filter { $0.pathExtension == "mp4" && !$0.lastPathComponent.hasPrefix(".") }
+            let label = stopFirst ? "while finalizing" : "while recording"
+            XCTAssertNotNil(exited, "FFmpeg still running after quit \(label)")
+            XCTAssertTrue(staged.isEmpty, "Quit \(label) left \(staged.map(\.lastPathComponent))")
+            XCTAssertEqual(takes.count, 1, "Quit \(label): \(files.map(\.lastPathComponent))")
+            guard let take = takes.first else { continue }
+            let probe = try Self.probe(take, ffmpeg: rig.ffmpeg)
+            print(String(format: "STRESS quit %@: shutdown %.2f s, take video %.2f s audio %.2f s drift %.3f s errors %d",
+                         label, quitSeconds, probe.videoEnd, probe.audioEnd, probe.drift, probe.decodeErrors.count))
+            XCTAssertTrue(probe.decodeErrors.isEmpty, "\(label): \(probe.decodeErrors.prefix(3))")
+            XCTAssertGreaterThan(probe.videoEnd, 5, "Quit \(label) lost the end of the take")
+            XCTAssertLessThan(probe.drift, 0.25)
         }
     }
 

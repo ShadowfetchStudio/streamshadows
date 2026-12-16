@@ -137,9 +137,10 @@ final class FaultProxy: @unchecked Sendable {
             sockets.insert(upstream)
             return true
         }
-        guard registered else { Self.abort(client); Self.abort(upstream); return }
-        Thread.detachNewThread { [self] in pump(from: upstream, to: client, publishing: false) }
-        pump(from: client, to: upstream, publishing: true)
+        let server = upstream
+        guard registered else { Self.abort(client); Self.abort(server); return }
+        Thread.detachNewThread { [self] in pump(from: server, to: client, publishing: false) }
+        pump(from: client, to: server, publishing: true)
     }
 
     private func pump(from input: Int32, to output: Int32, publishing: Bool) {
@@ -215,26 +216,25 @@ final class RestartingReceiver: @unchecked Sendable {
     func start() throws { try launch() }
 
     private func launch() throws {
-        let process = Process()
-        let segment = lock.withLock { () -> URL? in
-            guard !stopped else { return nil }
+        // Start under the lock so stop() either sees this process running or prevents the launch.
+        try lock.withLock {
+            guard !stopped else { return }
             let file = folder.appendingPathComponent(String(format: "segment-%04d.flv", segments.count))
             segments.append(file)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: ffmpeg)
+            process.arguments = ["-nostdin", "-loglevel", "warning", "-rw_timeout", "20000000", "-listen", "1",
+                                 "-f", "data", "-raw_packet_size", "1024", "-i", url,
+                                 "-map", "0:0", "-c", "copy", "-f", "data", "-flush_packets", "1", file.path]
+            FileManager.default.createFile(atPath: file.path + ".log", contents: nil)
+            process.standardError = try FileHandle(forWritingTo: URL(fileURLWithPath: file.path + ".log"))
+            process.terminationHandler = { [weak self] _ in
+                guard let self, !self.lock.withLock({ self.stopped }) else { return }
+                try? self.launch()
+            }
+            try process.run()
             self.process = process
-            return file
         }
-        guard let segment else { return }
-        process.executableURL = URL(fileURLWithPath: ffmpeg)
-        process.arguments = ["-nostdin", "-loglevel", "warning", "-rw_timeout", "20000000", "-listen", "1",
-                             "-f", "data", "-raw_packet_size", "1024", "-i", url,
-                             "-map", "0:0", "-c", "copy", "-f", "data", "-flush_packets", "1", segment.path]
-        FileManager.default.createFile(atPath: segment.path + ".log", contents: nil)
-        process.standardError = try FileHandle(forWritingTo: URL(fileURLWithPath: segment.path + ".log"))
-        process.terminationHandler = { [weak self] _ in
-            guard let self, !self.lock.withLock({ self.stopped }) else { return }
-            try? self.launch()
-        }
-        try process.run()
     }
 
     func stop() {

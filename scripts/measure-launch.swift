@@ -3,7 +3,11 @@
 //   swiftc -O scripts/measure-launch.swift -o /tmp/measure-launch
 //   /tmp/measure-launch "<QA app>/Contents/MacOS/StreamShadows" <empty home folder> [seconds]
 //
-// Use a copy made by scripts/make-qa-app.sh, never the owner's app. The studio starts
+// Use a copy made by scripts/make-qa-app.sh, never the owner's app. Its own bundle
+// identifier is what isolates preferences and Keychain items: cfprefsd ignores HOME and
+// CFFIXED_USER_HOME, so the copy's domain (for example com.shadowfetch.streamshadows.qa)
+// lands in ~/Library/Preferences. Remove it afterwards with `defaults delete <identifier>`.
+// The home folder only isolates files the app writes through HOME. The studio starts
 // on a muted slate with global shortcuts and automatic updates off, so it needs no
 // capture permission and makes no network request. Prints one JSON line:
 // time to the first on-screen window taller than 300 pt (polled every 2 ms), then CPU,
