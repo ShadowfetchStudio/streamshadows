@@ -31,7 +31,7 @@ jobs:
         # step below; endurance, benchmark and uplink suites are opt-in and run locally.
         run: swift test -c release --skip '(^|\.)(PublisherIntegrationTests|EnduranceTests|PerformanceBenchmarkTests|UplinkLatencyTests)/'
       - name: Exercise software streaming and recording over loopback
-        run: swift test -c release --filter 'PublisherIntegrationTests/test(ShortReplay|Automatic|Approved|RecordingDestination|DiskFull|RecordingFolderConflict|ActiveEncoders|PublisherKeeps|ProtectedPublishing|RecorderKeeps|StartupFailure|IndependentDestinationStop|SoftwareMultistream|SoftwarePublisherDropsExpiredPCM|TimestampedSoftwareInputPreservesNV12|SoftwareGameplayLowMotionBitrateStaysConstant|SimultaneousStreamAndRecording|RecordingClockAfterVideoGapAndPause|RecordedAudioClipsAtStartAndResumeAndFlushesBeforeRestart)'
+        run: swift test -c release --filter 'PublisherIntegrationTests/test(ShortReplay|Automatic|Approved|RecordingDestination|DiskFull|RecordingFolderConflict|ActiveEncoders|PublisherKeeps|ProtectedPublishing|RecorderKeeps|StartupFailure|IndependentDestinationStop|SoftwareMultistream|SoftwarePublisherDropsExpiredPCM|SoftwareEncoderStartsWhenItsFirstPictureIsLate|TimestampedSoftwareInputPreservesNV12|SoftwareGameplayLowMotionBitrateStaysConstant|SimultaneousStreamAndRecording|RecordingClockAfterVideoGapAndPause|RecordedAudioClipsAtStartAndResumeAndFlushesBeforeRestart)'
       - name: Verify release bundle and archive
         env:
           CODESIGN_IDENTITY: '-'

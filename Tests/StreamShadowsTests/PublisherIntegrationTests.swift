@@ -904,11 +904,87 @@ final class PublisherIntegrationTests: XCTestCase {
         try waitForMarker(333, in: "second.mkv")
         finishCallback.signal()
         publisher.stopAndWait()
+        // Each session opens with exactly one silent lead-in ahead of its first picture.
+        let leadIn = Int(RTMPStreamer.softwareLeadInMs) * 48 * 2
         let first = try audioMarkers(in: "first.mkv")
-        XCTAssertEqual(Set(first.keys), [222, 444, 555], "Stale PCM escaped after the blocked write")
+        XCTAssertEqual(Set(first.keys), [0, 222, 444, 555], "Stale PCM escaped after the blocked write")
+        XCTAssertEqual(first[0], leadIn, "Silent lead-in before the first picture")
         XCTAssertEqual(first[555], 6 * 1920, "PCM matched to the first picture was lost while opening the input")
         XCTAssertEqual(first[222], 12 * 1920, "Fresh PCM was lost during a sub-budget write stall")
-        XCTAssertEqual(Set(try audioMarkers(in: "second.mkv").keys), [333], "Previous-session PCM leaked across restart")
+        let second = try audioMarkers(in: "second.mkv")
+        XCTAssertEqual(Set(second.keys), [0, 333], "Previous-session PCM leaked across restart")
+        XCTAssertEqual(second[0], leadIn, "Silent lead-in before the restarted session's first picture")
+    }
+
+    /// FLV rejects any packet whose DTS is below the first packet it wrote. A loaded
+    /// x264 can finish its first picture after the 50 ms interleave window has already
+    /// sent AAC, which ended the stream with "Error muxing a packet" (CI runs on main
+    /// 49495889197, 49498767257 and 49513427652). Encoder lookahead makes that delay
+    /// deterministic: the wrapper only raises rc-lookahead from 0 to 20 pictures.
+    func testSoftwareEncoderStartsWhenItsFirstPictureIsLate() throws {
+        let ffmpeg = try executable("ffmpeg")
+        let folder = TestStorage.root.appendingPathComponent("ss-late-picture-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let wrapper = folder.appendingPathComponent("lookahead-ffmpeg")
+        try Data("""
+            #!/bin/bash
+            args=()
+            for arg in "$@"; do args+=("${arg/rc-lookahead=0/rc-lookahead=20}"); done
+            exec '\(ffmpeg)' "${args[@]}"
+            """.utf8).write(to: wrapper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
+
+        final class Collected: @unchecked Sendable {
+            private let lock = NSLock()
+            private var packets: [FLVPacket] = []
+            private var failures: [String] = []
+            func add(_ packet: FLVPacket) { lock.withLock { packets.append(packet) } }
+            func fail(_ message: String) { lock.withLock { failures.append(message) } }
+            var snapshot: ([FLVPacket], [String]) { lock.withLock { (packets, failures) } }
+        }
+        let collected = Collected()
+        let publisher = RTMPStreamer()
+        publisher.onTerminated = { _, message in if let message { collected.fail(message) } }
+        try publisher.startReplay(preset: .p720_30, encoder: .softwareX264, customFFmpegPath: wrapper.path) { packet, _ in
+            collected.add(packet)
+        }
+        defer { publisher.stopAndWait() }
+        let pool = FrameBufferPool()
+        let tone = microphoneTone()
+        // Let FFmpeg consume the input header first, so the first picture is written
+        // at 0 ms rather than replaced in the mailbox, and AAC (first DTS 1 ms) leads.
+        Thread.sleep(forTimeInterval: 1)
+        let start = ProcessInfo.processInfo.systemUptime
+        let startNs = DispatchTime.now().uptimeNanoseconds
+        var videoSlot = 0, audioSlot = 0
+        // Three seconds: well past the 20-picture lookahead at 30 fps.
+        while videoSlot < 90 || audioSlot < 150 {
+            let videoTime = Double(videoSlot) / 30, audioTime = Double(audioSlot) / 50
+            let next = min(videoTime, audioTime)
+            let wait = start + next - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            if videoTime <= audioTime {
+                let frame = pool.acquire(byteCount: 1280 * 720 * 4)
+                memset(frame.pointer, Int32(40 + videoSlot % 80), frame.byteCount)
+                publisher.writeVideoFrame(frame)
+                videoSlot += 1
+            }
+            if audioTime <= videoTime {
+                publisher.writeAudioFrame(tone, captureTimeNs: startNs + UInt64(audioSlot) * 20_000_000)
+                audioSlot += 1
+            }
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+        let (packets, failures) = collected.snapshot
+        XCTAssertEqual(failures, [], "The software encoder stopped while its first picture was late")
+        let video = packets.filter { $0.type == 9 }, audio = packets.filter { $0.type == 8 }
+        XCTAssertGreaterThan(video.count, 30, "Expected pictures after the lookahead delay")
+        XCTAssertGreaterThan(audio.count, 50, "Expected AAC throughout")
+        // Whichever track FFmpeg writes first, the other may never start earlier.
+        let firstVideo = try XCTUnwrap(video.first).timestamp, firstAudio = try XCTUnwrap(audio.first).timestamp
+        XCTAssertLessThanOrEqual(firstAudio, firstVideo)
+        print("LATE PICTURE first audio=\(firstAudio) ms first video=\(firstVideo) ms packets=\(packets.count)")
     }
 
     func testTimestampedSoftwareInputPreservesNV12PlanesAndOrientation() throws {

@@ -31,6 +31,17 @@ public final class RTMPStreamer: @unchecked Sendable {
     public static let maxPendingVideoFrames = 1
     public static let maxPendingAudioFrames = StreamLatencyMode.balanced.liveSendBudgetMs / Int(LiveAudioClock.chunkMs)
 
+    /// Silent PCM written ahead of the first software-encoded picture. The whole
+    /// software timeline moves by the same amount, so A/V sync is unchanged.
+    ///
+    /// FLV rejects any packet whose DTS is below the first packet it wrote
+    /// ("Error muxing a packet"). With the 50 ms interleave window, either track can
+    /// reach the muxer first, depending on when x264 and AAC finish. The lead-in gives
+    /// AAC both the earliest DTS and the first bytes FFmpeg reads, so audio is written
+    /// first and every later packet is at or after it. Routes and replay start at a
+    /// keyframe and discard it. The hardware path copies video and needs no lead-in.
+    static let softwareLeadInMs: UInt64 = 100
+
     private let lock = NSLock()
     private let lifecycle = NSLock()
     private let finalization = DispatchGroup()
@@ -754,9 +765,13 @@ public final class RTMPStreamer: @unchecked Sendable {
                 }
                 if let converter = nv12Converter,
                    let nv12Base = converter.convertBGRA(buffer.pointer, byteCount: buffer.byteCount) {
-                    let milliseconds = enqueueNs >= origin ? (enqueueNs - origin) / 1_000_000 : 0
+                    let elapsed = enqueueNs >= origin ? (enqueueNs - origin) / 1_000_000 : 0
+                    let milliseconds = elapsed + Self.softwareLeadInMs
+                    // Only this serial queue writes software pictures, so the flag cannot change under it.
+                    let firstPicture = lock.withLock { process === owner && !hasWrittenFirstVideoPacket }
                     // Finish the packet before the converter reuses its NV12 storage.
                     encodedWriteQueue.sync {
+                        if firstPicture { Self.writeSoftwareLeadIn(to: handle) }
                         Self.writePacket(to: handle, video: true, milliseconds: milliseconds,
                                          base: nv12Base, count: converter.nv12ByteCount)
                     }
@@ -991,13 +1006,13 @@ public final class RTMPStreamer: @unchecked Sendable {
                 return
             }
             let elapsed = capture >= streamOriginNs ? (capture - streamOriginNs) / 1_000_000 : 0
-            milliseconds = elapsed + LiveAudioClock.primingOffsetMs
+            milliseconds = elapsed + LiveAudioClock.primingOffsetMs + Self.softwareLeadInMs
         } else {
             guard let inferred = audioClock.timestampMs(now: now, originNs: streamOriginNs) else {
                 lock.unlock()
                 return
             }
-            milliseconds = inferred
+            milliseconds = inferred + Self.softwareLeadInMs
         }
         let packet = LiveOutgoingPacket(kind: .audio, isKeyframe: true, captureNs: capture, data: data, timestampMs: milliseconds)
         // Hold audio captured alongside the first picture until its video packet has
@@ -1027,6 +1042,19 @@ public final class RTMPStreamer: @unchecked Sendable {
                         Self.writePacket(to: handle, video: false, milliseconds: milliseconds, base: base, count: raw.count)
                     }
                 }
+            }
+        }
+    }
+
+    /// 20 ms stereo s16 blocks of silence, ending where the first captured audio begins.
+    private static let silentPCMBlock = Data(count: Int(LiveAudioClock.chunkMs) * 48 * 2 * MemoryLayout<Int16>.size)
+
+    private static func writeSoftwareLeadIn(to handle: FileHandle) {
+        silentPCMBlock.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            for block in 0..<(softwareLeadInMs / LiveAudioClock.chunkMs) {
+                writePacket(to: handle, video: false, milliseconds: LiveAudioClock.primingOffsetMs + block * LiveAudioClock.chunkMs,
+                            base: base, count: raw.count)
             }
         }
     }
