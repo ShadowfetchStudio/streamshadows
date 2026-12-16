@@ -88,7 +88,7 @@ struct RTMPCommandFilter {
             if passthrough > 0 {
                 let count = min(pending.count, passthrough)
                 output.append(pending.prefix(count))
-                pending.removeFirst(count)
+                consume(count)
                 passthrough -= count
                 continue
             }
@@ -146,9 +146,15 @@ struct RTMPCommandFilter {
                 }
             }
             output.append(pending.prefix(length))
-            pending.removeFirst(length)
+            consume(length)
         }
         return output
+    }
+
+    /// `Data.removeFirst` only moves the start of a slice: the consumed bytes stay
+    /// allocated and every append grows the buffer, by the full stream over a broadcast.
+    private mutating func consume(_ count: Int) {
+        pending.removeSubrange(pending.startIndex..<(pending.startIndex + count))
     }
 
     private static func u24(_ data: Data, _ i: Int) -> Int {

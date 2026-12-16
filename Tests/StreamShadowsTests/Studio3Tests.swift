@@ -188,6 +188,55 @@ final class Studio3Tests: XCTestCase {
         XCTAssertThrowsError(try beforeCredentials.feed(handshake + media))
     }
 
+    /// Every RTMP connection relays the whole stream through one filter for hours.
+    /// Forwarded bytes must be released, not kept behind the filter's read position.
+    func testRTMPCommandFilterKeepsMemoryFlatOverALongStream() throws {
+        let endpoint = try PublishingEndpoint(StreamDestinationConfig(platform: .custom, isEnabled: true,
+            ingestURL: "rtmp://example.invalid/app", streamKey: "synthetic-filter-key"))
+        func string(_ value: String) -> Data {
+            let bytes = Data(value.utf8)
+            return Data([2, UInt8(bytes.count / 256), UInt8(bytes.count % 256)]) + bytes
+        }
+        func wire(_ bytes: Data, type: UInt8) -> Data {
+            // Type 0 chunk header: timestamp 0, 24-bit length, message type, stream 1.
+            var result = Data([3, 0, 0, 0, UInt8(bytes.count >> 16), UInt8((bytes.count >> 8) & 0xFF),
+                               UInt8(bytes.count & 0xFF), type, 1, 0, 0, 0])
+            for start in stride(from: 0, to: bytes.count, by: 128) {
+                if start != 0 { result.append(0xC3) }
+                result.append(bytes[start..<min(start + 128, bytes.count)])
+            }
+            return result
+        }
+        func mallocBytesInUse() -> Int {
+            var stats = malloc_statistics_t()
+            malloc_zone_statistics(nil, &stats)
+            return stats.size_in_use
+        }
+
+        var filter = RTMPCommandFilter(endpoint)
+        let publish = wire(string("publish") + Data(count: 9) + Data([5]) + string(endpoint.key.marker), type: 20)
+        _ = try filter.feed(Data(count: 3073) + publish)
+        XCTAssertTrue(filter.published)
+
+        // 64 video messages of about 4 KB, delivered the way NWConnection does: up to 32 KiB at a time.
+        var stream = Data()
+        for _ in 0..<64 { stream.append(wire(Data(count: 4000), type: 9)) }
+        let baseline = mallocBytesInUse()
+        var peak = 0, forwarded = 0, feeds = 0
+        for _ in 0..<1000 {
+            var start = stream.startIndex
+            while start < stream.endIndex {
+                let end = min(start + 32768, stream.endIndex)
+                forwarded += try filter.feed(stream[start..<end]).count
+                start = end
+                feeds += 1
+                if feeds % 50 == 0 { peak = max(peak, mallocBytesInUse() - baseline) }
+            }
+        }
+        XCTAssertEqual(forwarded, 1000 * stream.count)
+        XCTAssertLessThan(peak, 32 << 20, "The filter held \(peak >> 20) MiB after forwarding \(forwarded >> 20) MiB")
+    }
+
     func testRouteBackpressureKeepsFreshAudioWhileWaitingForAKeyframe() {
         let key = FLVPacket.fixture(timestamp: 0)
         let audio = FLVPacket.fixture(timestamp: 21, keyframe: false)
