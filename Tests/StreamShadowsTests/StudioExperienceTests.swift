@@ -741,15 +741,18 @@ final class StudioExperienceTests: XCTestCase {
         model.qualityPreset = .vertical1080
         model.fillScreen = true
         model.replaySeconds = 90
+        model.reconnectWindow = .fifteenMinutes
         model.saveProfile(named: "Vertical")
         let original = try XCTUnwrap(model.profiles.first)
         model.renameProfile(original.id, to: "  Shorts ")
         XCTAssertEqual(model.profiles.first?.name, "Shorts")
         model.fillScreen = false
         model.replaySeconds = 60
+        model.reconnectWindow = .oneMinute
         model.applyProfile(original)
         XCTAssertTrue(model.fillScreen)
         XCTAssertEqual(model.replaySeconds, 90)
+        XCTAssertEqual(model.reconnectWindow, .fifteenMinutes, "A profile restores how long Reconnect keeps trying")
         model.replaySeconds = 120
         model.saveProfile(named: "Highlights", replacing: original.id)
         XCTAssertEqual(model.profiles.count, 1)
@@ -759,13 +762,22 @@ final class StudioExperienceTests: XCTestCase {
         var legacy = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
         legacy[0].removeValue(forKey: "fillScreen")
         legacy[0].removeValue(forKey: "replaySeconds")
+        legacy[0].removeValue(forKey: "reconnectWindow")
         defaults.set(try JSONSerialization.data(withJSONObject: legacy), forKey: "profiles")
         let restored = studio(defaults)
         let old = try XCTUnwrap(restored.profiles.first)
         XCTAssertNil(old.fillScreen)
         XCTAssertNil(old.replaySeconds)
+        XCTAssertNil(old.reconnectWindow)
         restored.replaySeconds = 30
+        restored.reconnectWindow = .untilStopped
         restored.applyProfile(old)
+        XCTAssertEqual(restored.reconnectWindow, .untilStopped, "An old profile leaves the current window alone")
+        legacy[0]["reconnectWindow"] = "a window from a newer version"
+        defaults.set(try JSONSerialization.data(withJSONObject: legacy), forKey: "profiles")
+        let newer = try XCTUnwrap(studio(defaults).profiles.first, "An unknown window must not drop the saved profiles")
+        restored.applyProfile(newer)
+        XCTAssertEqual(restored.reconnectWindow, .untilStopped)
         XCTAssertEqual(restored.qualityPreset, .vertical1080)
         XCTAssertFalse(restored.fillScreen)
         XCTAssertEqual(restored.replaySeconds, 30)
