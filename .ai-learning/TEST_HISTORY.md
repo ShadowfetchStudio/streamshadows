@@ -1,5 +1,9 @@
 # Test history
 
+## 2026-12-15 · Studio 3.5.0
+
+135 focused tests passed. Two early matrix failures and an audio fixture failure are detailed in the [review](REVIEW-3.5.0.md). Ten isolated restart passes and four consecutive matrix passes. Final signed local extended suite passed 256 tests with no skips in 945.55 s. Installed first window 429 ms with muted slate and input overrides, then clean quit. Both copies passed hardware and software encoder checks.
+
 ## 2026-12-15 · Guided setup
 
 3.4.0 passed 241 extended tests locally in 878.44 s including signed update rehearsal, 28 visual references and two new regression tests. Secure editor focus verified on a fresh QA profile. Installed first window measured 0.81 s. See [evidence](PRODUCT_EXCELLENCE.md).

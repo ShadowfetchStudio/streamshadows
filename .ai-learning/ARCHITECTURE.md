@@ -1,4 +1,13 @@
-# Architecture (verified against source, 3.1.0)
+# Architecture
+
+## 3.5.0 changes
+
+- FrameCompositor coalesces offline preview changes. Keep continuous encoder timing independent of the preview, including when the window is hidden. AudioMixer parks its clock only when idle, without active inputs or monitoring. Retain peak amplitude through the next meter publication.
+- One monotonic deadline covers recorder finalization, replay export and recovery. On expiry or skip, stop owned workers and allow one second for cleanup. Capture and update shutdown remain separate.
+- LibraryIndex holds one sorted snapshot per scan and sort order. Filter with immutable metadata. Never treat a partial file as previewable or a scan failure as an empty folder.
+- DestinationChanges marks modified fields before debounce. Restore incomplete fields empty and require re-entry. A reset after interruption must also clear a possible unmarked Keychain item.
+
+## Original map (3.1.0)
 
 Paths are relative to `Sources/StreamShadows/`. `docs/DEVELOPMENT.md` has the maintained source map.
 

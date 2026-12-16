@@ -1,5 +1,9 @@
 # Session handoff
 
+## 2026-12-15 · Studio 3.5.0
+
+3.5.0 build 34 installed and signed in Applications and dist. App f877b26, tests c7b252f. Preserve dist/rollback-before-3.5.0. Next investigate the two intermittent local mux errors under matched load, profile active capture and check VoiceOver. See [review](REVIEW-3.5.0.md).
+
 ## 2026-12-15 · Guided setup
 
 3.4.0 build 33 installed in Applications and dist. Guided setup from aa87c6a. Rollback in dist/rollback-before-3.4.0. Use [the weighted scorecard](PRODUCT_EXCELLENCE.md) for future changes. Continue with controlled idle and accessibility measurements.

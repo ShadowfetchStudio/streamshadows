@@ -20,3 +20,10 @@
 - **Liquid Glass with fallback:** one `ViewModifier` that uses `glassEffect` only under `#if compiler(>=6.2)` + `#available(macOS 26, *)` and not with Reduce Transparency/Increase Contrast; opaque surface otherwise.
 - **Install script:** stage with `ditto` into the install folder, rename the old bundle to `.previous`, rename the new one into place, delete `.previous` only after success; refuse when `pgrep -f "^<exe>( |$)"` matches unless `--force`.
 - **Keychain service from bundle ID** lets QA copies run side by side without touching the owner's secrets.
+
+## 3.5 · December 15, 2026
+
+- Check readiness of a single-accept FFmpeg test receiver through its own listening socket. Connecting to probe it would consume the test connection. Retain the first failure and report repeats independently.
+- A Keychain write and a preferences marker can complete separately. Test both orders of interruption, including Reset before editing a previously protected address.
+- Coalescing preview updates and parking idle audio are separate from encoder timing. Test static and moving sources. Hold each peak until publication, then decay.
+- Sort the recording snapshot once per order. Compare equal result counts over a sequence of queries. Treat folder errors as persistent until a successful rescan.

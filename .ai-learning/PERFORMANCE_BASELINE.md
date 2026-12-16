@@ -27,3 +27,16 @@ Reading: CPU and memory are within noise. First-window time may be up to ~90 ms 
 | --- | --- | --- |
 | `swift build -c release` warnings | 0 | 0 (also clean with `-Xswiftc -warnings-as-errors`) |
 | `swift test -c release` | 210 run, 12 skipped, 0 failed, 5 min 13 s cold | 227 run, 12 skipped, 0 failed, 3 min 54 s warm |
+
+## 3.5 offline comparison · December 15, 2026
+
+Four launches per build on one Mac, two per isolated QA identity. Release binaries with test IDs and ad hoc signatures, muted slate, no monitoring, desktop audio, microphone or global shortcuts. The first two launches per version were hours apart. The second pair ran consecutively. Read proc_pid_rusage at 5 and 30 seconds, converting CPU ticks with mach_timebase_info. Time to first visible window sampled via window list. Values are in launch order.
+
+| Metric | 3.4 | 3.5 |
+| --- | --- | --- |
+| Interrupt wakeups in 25 s | 1870, 1997, 1801, 2032 | 224, 38, 95, 123 |
+| CPU ms in 25 s | 69, 124, 67, 209 | 172, 21, 134, 109 |
+| Footprint at 30 s in MiB | 77.8, 69.7, 80.6, 79.0 | 80.4, 78.9, 80.7, 78.5 |
+| First visible window in ms | 546, 413, 580, 377 | 587, 381, 596, 520 |
+
+Median interrupt wakeups fell from 77.34/s to 4.36/s. No disk read or write delta in the sampled windows. Median CPU time rose from 97 to 121 ms, footprint from 78.4 to 79.6 MiB and first window from 480 to 554 ms. Wide ranges, variable host load and warm caches limit attribution. The paired runs also showed fewer wakeups. Do not infer energy, GPU, cold launch or active capture improvements. Review the [Library benchmark and media tests](REVIEW-3.5.0.md) separately. Measurements preceded the final command-row identity change, which only affects open Quick Actions.

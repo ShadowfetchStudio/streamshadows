@@ -1,6 +1,12 @@
 # Known issues (open)
 
-Ranked by user impact. Updated 2026-12-15 for 3.2.0 (commit range bee1ea1..HEAD).
+## 3.5.0 constraints
+
+- Embedded URL logins are now rejected. Retain older addresses for editing. Servers that require this form of authentication need a protected alternative.
+- Pending destination flags handle failed writes and interrupted debounces. UserDefaults and Keychain do not form a single power-loss-safe transaction. Test both stores and removal before changing the order of operations.
+- Quitting during export can still leave incomplete or unusable bytes, particularly on blocked storage. Check Library and preserve originals. See [3.5 review](REVIEW-3.5.0.md).
+
+Earlier findings follow. Active capture and system sleep still need hardware profiling.
 
 ## Fixed in 3.2.0 (validated, with regression tests)
 - ~~Quitting could wait without a bound for the recorder.~~ Validated in code: `shutdown()` awaited `recorder.finish()` with no timeout. Now `waitForRecordingToFinish()` polls `LocalRecorder.finish(timeout:)`, stops after `finalizationLimit` (120 s) or the user's Quit Without Waiting (offered after 15 s), then `forceStop()`. Recovery is canceled at quit through `CommandCancellation`. Tests: `testRecorderFinishReturnsWhenTheMuxerStalls`, `testQuitWaitHonorsQuitWithoutWaitingAndTheLimit`, `testRecoveryCanBeCanceledAndLeavesTheOriginalUnchanged`.
@@ -18,3 +24,7 @@ Ranked by user impact. Updated 2026-12-15 for 3.2.0 (commit range bee1ea1..HEAD)
 ## Release blockers observed (not code)
 - Downloads are signed with an Apple Development certificate and are not notarized; Gatekeeper blocks first launch (README explains Open Anyway). Developer ID, hardened runtime and notarization are needed for a normal public release.
 - `--bundle-ffmpeg` redistributes FFmpeg; its license terms need review before any bundled release.
+
+## Intermittent local publishing failure · 3.5
+
+Two integration runs hit an FFmpeg mux error on different configurations. The next independent matrix and full run passed. Root cause unconfirmed. Preserve encoder and receiver evidence on recurrence and compare with 3.4 under matched load. See [failure history](REVIEW-3.5.0.md).
