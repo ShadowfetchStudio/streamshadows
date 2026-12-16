@@ -2,14 +2,22 @@
 
 ## Unreleased
 
-- **Reconnect through real outages.** A dropped stream keeps retrying (2, 4, 8, then every 15 seconds) for 5 minutes by default instead of giving up after five attempts. Choose 1, 5 or 15 minutes or Until I stop under Settings → Broadcast. The transport bar, window subtitle and menu bar show the attempt and the time left, and Cancel Retry stops at any time. Local recording continues throughout.
+## 3.6.0
+
+Build 35 for Apple silicon and macOS 14 or later.
+
+- **Reconnect through longer outages.** A dropped stream keeps retrying (2, 4, 8, then every 15 seconds) for 5 minutes by default instead of giving up after five attempts. Choose 1, 5 or 15 minutes or Until I stop under Settings → Broadcast. The transport bar, window subtitle and menu bar show the attempt and the time left, and Cancel Retry stops at any time. Local recording continues throughout.
 - **Destinations retry on their own.** After three quick retries, a dropped multistream destination tries again every 15 seconds for the same time while the other destinations keep streaming. Its card shows when it will stop trying.
 - **Know when something goes wrong in the background.** The menu bar shows RECONNECTING, OFFLINE, LIVE · RETRYING, LIVE · DEST LOST and REC STOPPED. Notifications cover a dropped, reconnected or ended stream, a dropped or disconnected destination and a recording that stopped on its own. Permission is requested the first time you go live or record. VoiceOver announces going live, reconnecting, reconnecting successfully, a stream ending by failure and a recording stopping. An optional alert sound is off by default.
-- **Long broadcasts keep memory flat.** Each connection to a streaming service kept a copy of everything it had sent, so the app’s memory use grew with the stream for as long as the connection lasted: about 1 GB an hour in a 3 Mb/s test with two destinations. It now stays flat.
-- **A silent destination is noticed sooner.** When one multistream destination's connection hung without closing, it kept showing Sending for about 30 seconds, and a shorter hang was never noticed at all. It now retries after about 17 seconds without new frames, as a single destination already did, while the other destinations keep streaming.
+- **Long broadcasts no longer use more and more memory.** Each connection to a streaming service kept a copy of everything it had sent, so the app’s memory use grew with the stream for as long as the connection lasted: about 1 GB an hour in a 3 Mb/s test with two destinations. In the same test it now grows about 8 MB in an hour.
+- **A silent destination is noticed sooner.** When one multistream destination's connection hung without closing, it kept showing Sending for about 30 seconds, and a shorter hang was never noticed at all. It now retries within about 20 seconds of its last frame, as a single destination already did, while the other destinations keep streaming.
 - **Software encoding starts reliably.** With the software (x264) encoder, a slow first frame could make FFmpeg stop the stream at once with “Error muxing a packet”. Streams now open with a tenth of a second of silence so the first audio and video always reach FFmpeg in order.
 - **Stopping right after Record is not an error.** Pressing Stop before the first frame used to leave an unplayable take listed as Interrupted, show a recording error and post a notification. The studio now returns to idle and notes that nothing was recorded. Takes with any picture, or with more than two seconds of sound, are still kept for recovery.
 - **Profiles keep the reconnect window.** Saving a Studio profile now includes how long Reconnect keeps trying, and applying it restores that choice. Older profiles leave the current window unchanged.
+
+Outages were simulated on this Mac with a local fault proxy. Real provider outages, Wi-Fi loss, real sleep, Notification Center banners and VoiceOver by ear were not checked.
+
+[Crucible report: tests, soak results and limitations](.ai-learning/CRUCIBLE_2026-12-16.md)
 
 ## 3.5.0
 
