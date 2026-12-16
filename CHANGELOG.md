@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Reconnect through real outages.** A dropped stream keeps retrying (2, 4, 8, then every 15 seconds) for 5 minutes by default instead of giving up after five attempts. Choose 1, 5 or 15 minutes or Until I stop under Settings → Broadcast. The transport bar, window subtitle and menu bar show the attempt and the time left, and Cancel Retry stops at any time. Local recording continues throughout.
+- **Destinations retry on their own.** After three quick retries, a dropped multistream destination tries again every 15 seconds for the same time while the other destinations keep streaming. Its card shows when it will stop trying.
+- **Know when something goes wrong in the background.** The menu bar shows RECONNECTING, OFFLINE, LIVE · RETRYING, LIVE · DEST LOST and REC STOPPED. Notifications cover a dropped, reconnected or ended stream, a dropped or disconnected destination and a recording that stopped on its own. Permission is requested the first time you go live or record. VoiceOver announces going live, reconnecting, reconnecting successfully, a stream ending by failure and a recording stopping. An optional alert sound is off by default.
+
 ## 3.5.0
 
 Build 34 for Apple silicon and macOS 14 or later.
