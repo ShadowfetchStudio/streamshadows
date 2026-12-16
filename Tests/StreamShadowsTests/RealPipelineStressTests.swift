@@ -47,7 +47,7 @@ final class RealPipelineStressTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             suite = "Stress-\(UUID())"
             let defaults = TestStorage.makeDefaults()
-            vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
+            vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: TestWidgetStore())
             guard let ffmpeg = vm.detectedFFmpegPath else { throw XCTSkip("FFmpeg required") }
             self.ffmpeg = ffmpeg
             vm.alerts = alerts

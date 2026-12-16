@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### StreamShadows for Mac · 3.6.1 build 37
+
+Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Workflow tests now use isolated credential stores for stream keys, server addresses and browser sources. See the [Crucible review](.ai-learning/CRUCIBLE_2026-12-16_R3.md).
+
 ## 3.6.1
 
 Build 36 for Apple silicon and macOS 14 or later.

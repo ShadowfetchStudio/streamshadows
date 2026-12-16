@@ -15,13 +15,13 @@ final class StudioSnapshotTests: XCTestCase {
         let suite = "StreamShadowsAppearance-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let first = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        let first = StreamViewModel(defaults: defaults, keychain: SampleKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(first.studioAppearance, .system)
         XCTAssertNil(first.studioAppearance.colorScheme)
         first.studioAppearance = .dark
         XCTAssertEqual(first.studioAppearance.colorScheme, .dark)
 
-        let second = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        let second = StreamViewModel(defaults: defaults, keychain: SampleKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(second.studioAppearance, .dark)
         second.studioAppearance = .light
         XCTAssertEqual(second.studioAppearance.colorScheme, .light)
@@ -32,7 +32,7 @@ final class StudioSnapshotTests: XCTestCase {
         let suite = "StreamShadowsControls-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         let card = DestinationsPanel(viewModel: model, revealedKeys: .constant([]))
         let original = try XCTUnwrap(model.destinations.first { $0.platform == .youtube })
         // SwiftUI can deliver a second field edit before the card has rendered again.
@@ -56,7 +56,7 @@ final class StudioSnapshotTests: XCTestCase {
         let suite = "StreamShadowsRoutes-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         model.streamState = .starting
         model.routes = [.youtube: .connecting, .kick: .connecting]
         XCTAssertFalse(model.hasNoLiveOutput)
@@ -86,7 +86,7 @@ final class StudioSnapshotTests: XCTestCase {
         let suite = "StreamShadowsSnapshots-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: SampleKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         let display = DisplayOption(id: 1, name: "Game Display", width: 1920, height: 1080, isMain: true)
         model.displays = [display]
         model.selectedDisplayID = display.id

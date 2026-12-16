@@ -337,12 +337,14 @@ public final class StreamViewModel: ObservableObject {
     private var notificationObservers: [NSObjectProtocol] = []
 
     public convenience init() {
-        self.init(defaults: .standard, keychain: KeychainStore())
+        self.init(defaults: .standard, keychain: KeychainStore(),
+                  serverKeychain: KeychainStore(service: KeychainStore.appService + ".ingest"),
+                  browserKeychain: KeychainStore(service: KeychainStore.appService + ".browser"))
     }
 
     init(defaults: UserDefaults, keychain: any StreamKeyStorage,
-         serverKeychain: any StreamKeyStorage = KeychainStore(service: KeychainStore.appService + ".ingest"),
-         browserKeychain: any WidgetAddressStorage = KeychainStore(service: KeychainStore.appService + ".browser")) {
+         serverKeychain: any StreamKeyStorage,
+         browserKeychain: any WidgetAddressStorage) {
         layerRenderer = LayerRenderer(store: browserKeychain)
         self.serverKeychain = serverKeychain
         self.defaults = defaults

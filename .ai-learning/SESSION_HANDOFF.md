@@ -1,5 +1,9 @@
 # Session handoff
 
+**StreamShadows 3.6.1 build 37 · source candidate · December 16, 2026.** [Round 3 evidence](CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+
+Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Workflow tests now use isolated credential stores for stream keys, server addresses and browser sources.
+
 ## 2026-12-16 · Crucible Round 2 certification (branch `crucible/2026-12-16-r2`, not merged)
 
 Executed full 5-pass Crucible Round 2 from `main` (`027b796`, `v3.6.0` build 35) while auditing `/Applications/StreamShadows.app` read-only. Nothing pushed, tagged, published, or installed outside `scratch/crucible-r2/streamshadows`; `CRUCIBLE_2026-12-16.md` preserved untouched. Full report: [CRUCIBLE_2026-12-16_R2.md](CRUCIBLE_2026-12-16_R2.md).

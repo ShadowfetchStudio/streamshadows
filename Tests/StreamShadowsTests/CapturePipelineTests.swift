@@ -670,7 +670,7 @@ final class CapturePipelineTests: XCTestCase {
             func loadStreamKey(for platform: StreamingPlatform) -> String { "" }
             func saveStreamKey(_ key: String, for platform: StreamingPlatform) -> OSStatus { errSecSuccess }
         }
-        let vm = StreamViewModel(defaults: defaults, keychain: DummyKeychain())
+        let vm = StreamViewModel(defaults: defaults, keychain: DummyKeychain(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertFalse(vm.isPreviewManuallyPaused)
         vm.togglePreviewPaused()
         XCTAssertTrue(vm.isPreviewManuallyPaused)

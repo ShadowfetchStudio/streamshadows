@@ -79,7 +79,7 @@ final class FaultSoakTests: XCTestCase {
         let suite = "FaultSoak-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
+        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: TestWidgetStore())
         guard let ffmpeg = vm.detectedFFmpegPath else { throw XCTSkip("FFmpeg required") }
         let alerts = SilentAlerts()
         vm.alerts = alerts

@@ -55,7 +55,7 @@ final class ReconnectAlertTests: XCTestCase {
         let defaults = TestStorage.makeDefaults()
         cleanup.append { defaults.removePersistentDomain(forName: suite) }
         defaults.set(encoder.path, forKey: "customFFmpegPath")
-        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
+        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: TestWidgetStore())
         let alerts = RecordedAlerts()
         let clock = ManualClock()
         vm.alerts = alerts
@@ -391,7 +391,7 @@ final class ReconnectAlertTests: XCTestCase {
         let suite = "ReconnectAlertTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
+        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: TestWidgetStore())
         let alerts = RecordedAlerts()
         vm.alerts = alerts
         vm.streamState = .live(startedAt: Date())
@@ -436,7 +436,7 @@ final class ReconnectAlertTests: XCTestCase {
         let suite = "ReconnectAlertTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
+        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: TestWidgetStore())
         let alerts = RecordedAlerts()
         vm.alerts = alerts
         let file = URL(fileURLWithPath: "/tmp/take.mp4")
@@ -498,16 +498,16 @@ final class ReconnectAlertTests: XCTestCase {
         let suite = "ReconnectAlertTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
+        let vm = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(vm.reconnectWindow, .fiveMinutes)
         XCTAssertFalse(vm.alertSoundEnabled, "The alert sound is off by default")
         vm.reconnectWindow = .untilStopped
         vm.alertSoundEnabled = true
-        let reloaded = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys())
+        let reloaded = StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(reloaded.reconnectWindow, .untilStopped)
         XCTAssertTrue(reloaded.alertSoundEnabled)
         defaults.set("forever", forKey: "reconnectWindow")
-        XCTAssertEqual(StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys()).reconnectWindow, .fiveMinutes)
+        XCTAssertEqual(StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: Keys(), browserKeychain: TestWidgetStore()).reconnectWindow, .fiveMinutes)
     }
 }
 

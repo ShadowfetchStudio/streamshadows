@@ -19,7 +19,7 @@ final class AccessibilityAndSettingsTests: XCTestCase {
         let suite = "StreamShadowsA11y-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-        return StreamViewModel(defaults: defaults, keychain: Keys())
+        return StreamViewModel(defaults: defaults, keychain: Keys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
     }
 
     @MainActor

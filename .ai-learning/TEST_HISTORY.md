@@ -1,5 +1,9 @@
 # Test history
 
+**StreamShadows 3.6.1 build 37 · source candidate · December 16, 2026.** [Round 3 evidence](CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+
+Run `swift scripts/promote.swift --test` to repeat publication checks. The 1,000-swap trial and rejection cases passed.
+
 ## 2026-12-16 · 3.6.0 (35) release prep (branch `release/3.6.0`)
 
 Commit 80032c0 (app code as 9c6ec88, version 3.6.0 / 35). Scratch build path, `STREAMSHADOWS_TEST_DIRECTORY` in scratch, `heavy.lock`, other agents loading the machine.

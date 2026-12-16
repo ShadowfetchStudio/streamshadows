@@ -22,14 +22,7 @@ mkdir -p "$dist"
 dist="$(cd "$dist" && pwd)"
 stage="$(mktemp -d "$dist/.build-app.XXXXXXXX")"
 app="$stage/StreamShadows.app"
-previous="$stage/previous.app"
-cleanup() {
-    if [[ -d "$previous" && ! -e "$dist/StreamShadows.app" ]]; then
-        mv "$previous" "$dist/StreamShadows.app" || return 1
-    fi
-    rm -rf "$stage"
-}
-trap cleanup EXIT
+trap 'rm -rf "$stage"' EXIT
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$bin_dir/StreamShadows" "$app/Contents/MacOS/StreamShadows"
 cp Resources/Info.plist "$app/Contents/"
@@ -54,6 +47,5 @@ fi
 codesign "${sign_options[@]}" --entitlements Resources/StreamShadows.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
-if [[ -e "$dist/StreamShadows.app" ]]; then mv "$dist/StreamShadows.app" "$previous"; fi
-mv "$app" "$dist/StreamShadows.app"
+swift scripts/promote.swift "$app" "$dist/StreamShadows.app"
 echo "Built $dist/StreamShadows.app"

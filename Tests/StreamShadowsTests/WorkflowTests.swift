@@ -3,7 +3,7 @@ import Security
 import Combine
 @testable import StreamShadows
 
-private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
+final class TestKeys: StreamKeyStorage, @unchecked Sendable {
     private let lock = NSLock()
     let writeStatus: OSStatus
 
@@ -22,7 +22,7 @@ private final class TestKeys: StreamKeyStorage, @unchecked Sendable {
     }
 }
 
-private final class TestWidgetStore: WidgetAddressStorage, @unchecked Sendable {
+final class TestWidgetStore: WidgetAddressStorage, @unchecked Sendable {
     private let lock = NSLock()
     private var addresses: [String: String] = [:]
     func load(account: String) -> String { lock.withLock { addresses[account] ?? "" } }
@@ -43,7 +43,7 @@ final class WorkflowTests: XCTestCase {
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let widgets = TestWidgetStore()
-        let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), browserKeychain: widgets)
+        let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: widgets)
         let layer = StudioLayer(kind: .browser, content: "", visible: false)
         let id = layer.id.uuidString, address = "https://widget.invalid/secret"
         XCTAssertEqual(widgets.save(address, account: id), errSecSuccess)
@@ -67,7 +67,7 @@ final class WorkflowTests: XCTestCase {
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let model = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         let alias = folder.appendingPathComponent("same-folder")
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
         model.recordingDirectoryPath = folder.path
@@ -121,18 +121,18 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsMutes-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let first = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let first = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertFalse(first.masterMuted || first.micAudioMuted || first.systemAudioMuted)
         first.systemAudioMuted = true
         first.micAudioMuted = true
         first.masterMuted = true
-        let second = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let second = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertTrue(second.systemAudioMuted && second.micAudioMuted && second.masterMuted)
         XCTAssertFalse(second.mixMonitoringEnabled || second.micMonitoringEnabled)
         second.masterMuted = false
         second.applyScene(at: 3)
         second.micAudioMuted = false
-        let slate = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let slate = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(slate.sourceMode, .slate)
         XCTAssertFalse(slate.masterMuted)
         XCTAssertTrue(slate.micAudioMuted && slate.systemAudioMuted)
@@ -150,7 +150,7 @@ final class WorkflowTests: XCTestCase {
           "systemAudioMuted":false,"micAudioMuted":true}]
         """
         defaults.set(Data(legacy.utf8), forKey: "scenePresets")
-        let model = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(model.scenes.map(\.id), ["gameplay", "starting", "break"])
         XCTAssertEqual(model.scenes.first?.name, "Tournament")
         model.applyScene(at: 0)
@@ -159,7 +159,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(model.micAudioMuted)
         model.scenes.removeLast()
         model.persistScenes()
-        let reopened = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let reopened = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(reopened.scenes.map(\.id), ["gameplay", "starting"])
         XCTAssertEqual(reopened.activeSceneID, "gameplay")
         XCTAssertTrue(reopened.micAudioMuted)
@@ -171,7 +171,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         let start = ContinuousClock.now
         for tick in 0..<600 {
             vm.masterVolume = Float(tick % 150) / 100
@@ -191,15 +191,15 @@ final class WorkflowTests: XCTestCase {
         defaults.set(server, forKey: "dest_url_custom")
         let keys = TestKeys()
         let locked = TestKeys(writeStatus: errSecInteractionNotAllowed)
-        let failedMigration = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: locked)
+        let failedMigration = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: locked, browserKeychain: TestWidgetStore())
         XCTAssertEqual(defaults.string(forKey: "dest_url_custom"), server, "Retain legacy data until the protected write succeeds")
         XCTAssertNotNil(failedMigration.statusBanner)
 
         let servers = TestKeys()
-        let vm = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+        let vm = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers, browserKeychain: TestWidgetStore())
         XCTAssertEqual(servers.loadStreamKey(for: .custom), server)
         XCTAssertFalse(defaults.string(forKey: "dest_url_custom")?.contains("token") == true)
-        let reopened = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+        let reopened = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers, browserKeychain: TestWidgetStore())
         let dest = try XCTUnwrap(reopened.destinations.first { $0.platform == .custom })
         XCTAssertEqual(dest.ingestURL, server)
         let message = RTMPStreamer.redactSecrets(in: "example sample/token sample%2Ftoken", secrets: dest.urlSecretsToRedact)
@@ -227,11 +227,11 @@ final class WorkflowTests: XCTestCase {
         defaults.set(server, forKey: "dest_url_youtube")
         let keys = TestKeys()
         let servers = TestKeys()
-        _ = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+        _ = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers, browserKeychain: TestWidgetStore())
         XCTAssertEqual(servers.loadStreamKey(for: .youtube), server)
         XCTAssertFalse(defaults.string(forKey: "dest_url_youtube")?.contains("abcd") == true)
 
-        let reopened = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+        let reopened = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers, browserKeychain: TestWidgetStore())
         var dest = try XCTUnwrap(reopened.destinations.first { $0.platform == .youtube })
         XCTAssertEqual(dest.ingestURL, server)
         reopened.appendLog("Connecting to \(server)/extra")
@@ -257,7 +257,7 @@ final class WorkflowTests: XCTestCase {
         defaults.set(true, forKey: "dest_pending_server_youtube")
         let servers = TestKeys()
         _ = servers.saveStreamKey("rtmps://fixture.invalid/live", for: .youtube)
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: servers)
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: servers, browserKeychain: TestWidgetStore())
         XCTAssertEqual(vm.destinations.first { $0.platform == .youtube }?.ingestURL, "")
         vm.resetIngestURL(for: .youtube)
         vm.flushPendingDestinationSaves()
@@ -276,15 +276,15 @@ final class WorkflowTests: XCTestCase {
                                               ingestURL: "rtmps://old.invalid/live", streamKey: "old-fixture")
             let new = StreamDestinationConfig(platform: .custom, isEnabled: true,
                                               ingestURL: "rtmps://new.invalid/live", streamKey: "new-fixture")
-            let seed = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+            let seed = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers, browserKeychain: TestWidgetStore())
             seed.updateDestination(old)
             seed.flushPendingDestinationSaves()
             let locked = TestKeys(writeStatus: errSecInteractionNotAllowed)
             let editing = StreamViewModel(defaults: defaults, keychain: failServer ? keys : locked,
-                                          serverKeychain: failServer ? locked : servers)
+                                          serverKeychain: failServer ? locked : servers, browserKeychain: TestWidgetStore())
             editing.updateDestination(new)
             func restored() -> StreamViewModel {
-                StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers)
+                StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: servers, browserKeychain: TestWidgetStore())
             }
             XCTAssertTrue(restored().readyDestinations.isEmpty, "Interrupted during debounce")
             editing.flushPendingDestinationSaves()
@@ -308,7 +308,7 @@ final class WorkflowTests: XCTestCase {
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "dest_enabled_youtube")
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(writeStatus: errSecInteractionNotAllowed))
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(writeStatus: errSecInteractionNotAllowed), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         vm.removeDestination(.youtube)
         XCTAssertTrue(vm.visiblePlatforms.contains(.youtube))
         XCTAssertFalse(defaults.bool(forKey: "dest_enabled_youtube"))
@@ -325,7 +325,7 @@ final class WorkflowTests: XCTestCase {
         defaults.set("nan", forKey: "masterVolume")
         defaults.set(0.7, forKey: "micNoiseGateThreshold")
         defaults.set(Double.greatestFiniteMagnitude, forKey: "micDelayMs")
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(vm.systemAudioVolume, 1.5)
         XCTAssertEqual(vm.micAudioVolume, 0)
         XCTAssertEqual(vm.masterVolume, 1)
@@ -334,7 +334,7 @@ final class WorkflowTests: XCTestCase {
 
         defaults.set("1.25", forKey: "micAudioVolume")
         defaults.set("inf", forKey: "micDelayMs")
-        let legacy = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let legacy = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(legacy.micAudioVolume, 1.25)
         XCTAssertEqual(legacy.micDelayMs, 0)
     }
@@ -351,14 +351,14 @@ final class WorkflowTests: XCTestCase {
         defaults.set(180, forKey: "micDelayMs")
         defaults.set(false, forKey: "autoReconnectEnabled")
         let keys = TestKeys()
-        let vm = StreamViewModel(defaults: defaults, keychain: keys)
+        let vm = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(vm.sourceMode, .cameraOnly)
         XCTAssertFalse(vm.micAudioEnabled)
         XCTAssertEqual(vm.qualityPreset, .p1080_60)
         XCTAssertEqual(vm.recordingFormat, .mkv)
         XCTAssertFalse(vm.highQualityRecording)
         vm.highQualityRecording = true
-        XCTAssertTrue(StreamViewModel(defaults: defaults, keychain: keys).highQualityRecording)
+        XCTAssertTrue(StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore()).highQualityRecording)
         XCTAssertEqual(vm.micDelayMs, 180)
         XCTAssertFalse(vm.autoReconnectEnabled)
         var destination = StreamDestinationConfig(platform: .x, isEnabled: true)
@@ -393,7 +393,8 @@ final class WorkflowTests: XCTestCase {
         defaults.set(false, forKey: "askRecordingLocationOnRecord")
         defaults.set(true, forKey: "recordingCountdownEnabled")
         defaults.set(folder.path, forKey: "recordingDirectoryPath")
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let servers = TestKeys()
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: servers, browserKeychain: TestWidgetStore())
         vm.hasScreenPermission = true
         vm.selectedDisplayID = 1
         vm.captured = CaptureReadiness(displayID: 1, hasScreenFrame: true)
@@ -404,6 +405,7 @@ final class WorkflowTests: XCTestCase {
         vm.stopRecording()
         XCTAssertEqual(vm.recordingState, .idle)
         vm.startStream()
+        XCTAssertEqual(servers.loadStreamKey(for: .youtube), "rtmp://127.0.0.1/live")
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
             if case .reconnecting(let attempt, _) = vm.streamState, attempt == 2 { break }
@@ -438,7 +440,7 @@ final class WorkflowTests: XCTestCase {
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("/usr/bin/true", forKey: "customFFmpegPath")
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         vm.hasScreenPermission = true
         vm.selectedDisplayID = 1
         vm.captured = CaptureReadiness(displayID: 1, hasScreenFrame: true)
@@ -472,7 +474,7 @@ final class WorkflowTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("window", forKey: "screenTargetMode")
         let keys = TestKeys()
-        let vm = StreamViewModel(defaults: defaults, keychain: keys)
+        let vm = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         func window(_ id: CGWindowID, _ pid: pid_t, _ bundle: String, _ title: String) -> WindowOption {
             WindowOption(id: id, bundleIdentifier: bundle, processID: pid, appName: bundle,
                          title: title, width: 1280, height: 720)
@@ -513,7 +515,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertNil(vm.selectedWindow)
         XCTAssertNotNil(vm.captureSetupIssue)
 
-        let restored = StreamViewModel(defaults: defaults, keychain: keys)
+        let restored = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         restored.hasScreenPermission = true
         let relaunchedGame = window(11, 103, "test.game", "Battle")
         let duplicate = window(12, 103, "test.game", "Battle")
@@ -533,10 +535,10 @@ final class WorkflowTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let main = DisplayOption(persistentID: "main", id: 1, name: "Monitor", width: 1920, height: 1080)
         var game = DisplayOption(persistentID: "game", id: 2, name: "Monitor", width: 1920, height: 1080)
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         vm.updateDiscoveredDisplays([main, game])
         vm.selectDisplay(game.id)
-        let reopened = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let reopened = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         reopened.updateDiscoveredDisplays([main, game])
         XCTAssertEqual(reopened.selectedDisplayID, 2)
         game.persistentID = "different"
@@ -553,7 +555,7 @@ final class WorkflowTests: XCTestCase {
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("/usr/bin/true", forKey: "customFFmpegPath")
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         vm.updateDestination(StreamDestinationConfig(platform: .youtube, isEnabled: true,
                              ingestURL: "rtmp://127.0.0.1/live", streamKey: "local-test"))
         XCTAssertFalse(vm.canStartStream)
@@ -594,7 +596,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         vm.hasScreenPermission = true
         let display = DisplayOption(id: 1, name: "Game", width: 1920, height: 1080)
         vm.updateDiscoveredDisplays([display])
@@ -621,7 +623,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         var values: [ScreenCaptureTargetMode] = []
         let subscription = vm.$screenTargetMode.dropFirst().sink { values.append($0) }
         vm.selectScreenTargetMode(.window)
@@ -639,7 +641,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         var changes = 0
         let subscription = vm.objectWillChange.sink { changes += 1 }
         withExtendedLifetime(subscription) {
@@ -712,7 +714,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
 
         let otherSpace = WindowOption(id: 1, bundleIdentifier: "com.valvesoftware.game", processID: 10, appName: "Alpha Game", title: "Fullscreen", width: 2560, height: 1440, isOnScreen: false)
         let onScreenB = WindowOption(id: 2, bundleIdentifier: "com.apple.Safari", processID: 11, appName: "Safari", title: "YouTube Studio", width: 1440, height: 900, isOnScreen: true)
@@ -737,7 +739,7 @@ final class WorkflowTests: XCTestCase {
         let secondary = DisplayOption(persistentID: "sec", id: 2, name: "Side Monitor", width: 1920, height: 1080, isMain: false, positionLabel: "Left")
         let main = DisplayOption(persistentID: "main", id: 1, name: "Built-in (Main)", width: 2560, height: 1600, isMain: true, positionLabel: "Right")
 
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         vm.updateDiscoveredDisplays([secondary, main])
         // Preferred display is unplugged -> selectedDisplayID is nil until user confirms recovery
         XCTAssertNil(vm.selectedDisplayID)
@@ -758,7 +760,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         let missing = TestStorage.root.appendingPathComponent("missing-\(UUID()).mp4")
         vm.lastRecordingURL = missing
         vm.revealLastRecordingInFinder()
@@ -771,7 +773,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         vm.micNoiseGateThreshold = 0.08
         vm.micDelayMs = 150
         vm.resetMicProcessing()
@@ -790,7 +792,7 @@ final class WorkflowTests: XCTestCase {
         let defaults = TestStorage.makeDefaults()
         let folder = TestStorage.root.appendingPathComponent(suite, isDirectory: true)
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
-        let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         guard let binary = model.detectedFFmpegPath else { throw XCTSkip("FFmpeg required") }
         model.sourceMode = .slate
         XCTAssertTrue(model.micAudioMuted && model.systemAudioMuted)
@@ -855,7 +857,7 @@ final class WorkflowTests: XCTestCase {
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let keys = TestKeys()
-        let model = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         model.updateDestination(.init(platform: .youtube, isEnabled: true, ingestURL: "rtmps://example.invalid/xyz",
                                       streamKey: "fixture-secret"))
         model.applyScene(at: 3)
@@ -865,7 +867,7 @@ final class WorkflowTests: XCTestCase {
         let data = try XCTUnwrap(defaults.data(forKey: "profiles"))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("fixture-secret"))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("example.invalid"))
-        let restored = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys())
+        let restored = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         let profile = try XCTUnwrap(restored.profiles.first)
         restored.qualityPreset = .p720_30
         restored.replayActive = true
@@ -884,7 +886,7 @@ final class WorkflowTests: XCTestCase {
         let suite = "StreamShadowsTests-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let vm = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
 
         XCTAssertTrue(vm.destinations.contains { $0.platform == .custom })
         XCTAssertEqual(VideoQualityPreset.p1440_60.width, 2560)
@@ -897,7 +899,7 @@ final class WorkflowTests: XCTestCase {
         vm.pipShape = .circle
         vm.saveCurrentLayoutToScene("gameplay_cam")
 
-        let reloaded = StreamViewModel(defaults: defaults, keychain: TestKeys())
+        let reloaded = StreamViewModel(defaults: defaults, keychain: TestKeys(), serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         reloaded.applyScene(at: 1)
         XCTAssertEqual(reloaded.pipPosition, .topLeft)
         XCTAssertEqual(reloaded.pipShape, .circle)

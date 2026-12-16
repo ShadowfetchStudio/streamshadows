@@ -152,7 +152,7 @@ final class StreamingPlatformsTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let keys = MemoryKeys([.rumble: "rumble-legacy-key"])
-        let vm = StreamViewModel(defaults: defaults, keychain: keys)
+        let vm = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
 
         // Default 4 visible + Rumble surfaced because it already has a stored Keychain key.
         XCTAssertEqual(vm.visiblePlatforms, [.youtube, .twitch, .x, .custom, .rumble])
@@ -169,7 +169,7 @@ final class StreamingPlatformsTests: XCTestCase {
         vm.flushPendingDestinationSaves()
 
         // Reload in a fresh ViewModel and verify order + key + state persisted.
-        let reloaded = StreamViewModel(defaults: defaults, keychain: keys)
+        let reloaded = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertEqual(reloaded.visiblePlatforms, [.youtube, .twitch, .x, .custom, .rumble, .kick])
         let reloadedKick = try XCTUnwrap(reloaded.destinations.first { $0.platform == .kick })
         XCTAssertTrue(reloadedKick.isEnabled)
@@ -182,7 +182,7 @@ final class StreamingPlatformsTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "dest_enabled_kick"))
         XCTAssertNil(defaults.object(forKey: "dest_url_kick"))
 
-        let afterRemove = StreamViewModel(defaults: defaults, keychain: keys)
+        let afterRemove = StreamViewModel(defaults: defaults, keychain: keys, serverKeychain: TestKeys(), browserKeychain: TestWidgetStore())
         XCTAssertFalse(afterRemove.visiblePlatforms.contains(.kick))
     }
 }

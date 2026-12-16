@@ -14,7 +14,7 @@ final class InspectorPresentationTests: XCTestCase {
         let name = "Setup-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
-        let model = StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys(), browserKeychain: TestWidgetStore())
         model.sourceMode = .slate
         model.detectedFFmpegPath = nil
         model.destinations = []
@@ -57,7 +57,7 @@ final class InspectorPresentationTests: XCTestCase {
         let name = "Encoder-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
-        let model = StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys(), browserKeychain: TestWidgetStore())
         model.detectedFFmpegPath = "/fixture/ffmpeg"
         let original = EncoderCheckInput(model)
         model.detectedFFmpegPath = nil
@@ -103,7 +103,7 @@ final class InspectorPresentationTests: XCTestCase {
         let suite = "StreamShadowsInspector-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys())
+        let model = StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys(), browserKeychain: TestWidgetStore())
         let panel = DestinationsPanel(viewModel: model, revealedKeys: .constant([]))
         model.addDestination(.custom)
         let destination = try XCTUnwrap(model.visibleDestinations.first { $0.platform == .custom })

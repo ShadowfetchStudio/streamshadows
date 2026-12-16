@@ -22,7 +22,7 @@ final class SettingsDiscoveryTests: XCTestCase {
         let suite = "StreamShadowsSettings-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        try body(StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys()))
+        try body(StreamViewModel(defaults: defaults, keychain: EmptyKeys(), serverKeychain: EmptyKeys(), browserKeychain: TestWidgetStore()))
     }
 
     @MainActor

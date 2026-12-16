@@ -1,5 +1,9 @@
 # StreamShadows media QA
 
+**StreamShadows 3.6.1 build 37 · source candidate · December 16, 2026.** [Round 3 evidence](../.ai-learning/CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+
+Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Workflow tests now use isolated credential stores for stream keys, server addresses and browser sources.
+
 The [Crucible Round 2 certification of December 16, 2026](../.ai-learning/CRUCIBLE_2026-12-16_R2.md) covers the 3.6.1 (build 36) fixes, bounded fault soak, sanitizer runs, accessibility refinements, and release-build checks.
 
 The [Crucible certification of December 16, 2026](../.ai-learning/CRUCIBLE_2026-12-16.md) covers the 3.6.0 code: fault-injection soaks, real-pipeline stress tests, sanitizer runs, the signed build and what still needs a person.

@@ -13,7 +13,7 @@ final class StopConsentTests: XCTestCase {
         let name = "StopConsent-\(UUID())"
         let defaults = TestStorage.makeDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
-        let vm = StreamViewModel(defaults: defaults, keychain: Empty(), serverKeychain: Empty())
+        let vm = StreamViewModel(defaults: defaults, keychain: Empty(), serverKeychain: Empty(), browserKeychain: TestWidgetStore())
         let start = Date(timeIntervalSince1970: 60)
         vm.streamState = .live(startedAt: start)
         XCTAssertEqual(vm.destinationStatus(.youtube), "Sending")

@@ -1,7 +1,9 @@
 # Project profile
 
+**StreamShadows 3.6.1 build 37 · source candidate · December 16, 2026.** [Round 3 evidence](CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+
 - **Product:** StreamShadows, a native macOS recording and livestreaming studio (screen, window, camera, slate, layered scenes) for Apple silicon, macOS 14+.
-- **Version at last check:** 3.6.1 (build 36). See SESSION_HANDOFF.md and CRUCIBLE_2026-12-16_R2.md.
+- **Version at last check:** 3.6.1 (build 37). See SESSION_HANDOFF.md and CRUCIBLE_2026-12-16_R2.md.
 - **Language/build:** Swift 6 package (`swift-tools-version: 6.0`), one executable target `StreamShadows` and one XCTest target `StreamShadowsTests`. No external Swift package dependencies. About 23k lines of Swift.
 - **Toolchain verified:** Xcode 27.1, Swift 6.4 (swiftlang-6.4.0.34.1), macOS SDK 27.0, arm64.
 - **Runtime dependency:** an external FFmpeg (with ffprobe for tests). Found via custom path, app bundle, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`.
