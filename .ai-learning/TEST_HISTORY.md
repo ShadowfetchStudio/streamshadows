@@ -10,8 +10,9 @@ Commit 80032c0 (app code as 9c6ec88, version 3.6.0 / 35). Scratch build path, `S
 | CI media step (macos.yml line 34 filter, verbatim) | 28 | 0 | 1 test, 2 assertions: `testSoftwareMultistreamRecoversWhenReceiverStartsLate`, "Local FFmpeg receiver did not start listening for X (Twitter)" (3 s fixture wait) | 120 s | about 7 |
 | That test alone, three runs | 1 each | 0 | 0, 0, 0 | 10–11 s each | 21 → 13 |
 | CI media step rerun (verbatim) | 28 | 0 | 0 | 127 s | 13 |
+| `testUpgradeFixture` (Crucible 3.5.0 candidate → 3.6.0 ZIP) and `testReleaseValidation…` | 2 | 0 | 0 | 0.3 s | 9 |
 
-0 compiler warnings in the unit-step log. The unit step left 31 empty 42-byte test preference files in `~/Library/Preferences` (O7); not removed.
+0 compiler warnings in the unit-step log and in the full release builds (`build-app.sh release`, 26.6 s; `install.sh` into a scratch `INSTALL_DIR`). The ZIP's app passed `codesign --verify --deep --strict` and the updater's team and identifier requirement after both `unzip -q` and `ditto -x -k`, with the executable identical to the build. Both the ZIP copy and the scratch install passed `--check-encoder` from an empty home. A `rel360` QA copy opened its window in 499 ms from an empty home and quit cleanly (perf.lock, load about 10); its preference domain was deleted afterwards. The unit step left 31 empty 42-byte test preference files in `~/Library/Preferences` (O7); not removed.
 
 ## 2026-12-16 · Crucible certification (branch `crucible/2026-12-16`)
 
