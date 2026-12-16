@@ -52,6 +52,21 @@ Each run prints median, p95, max and the last 10-second window, and writes a JSO
 
 The extended suite uses synthetic frames and audio, local RTMP receivers, ffprobe and the hardware and software H.264 encoders. Run it serially on an idle Apple silicon Mac. The Actions workflow runs deterministic tests and selected software encoder tests on a hosted macOS runner, then verifies an ad-hoc-signed archive. Capture permissions, physical USB devices, external ingest and Gatekeeper assessment require separate checks. Opt into the repeatable software-encoder soak by setting `STREAMSHADOWS_ENDURANCE_SECONDS` and filtering on `testEnduranceMixedMedia`. Use `STREAMSHADOWS_ENDURANCE_SECONDS=3600` for an hour of repeated connections and recordings. Set both `STREAMSHADOWS_ENDURANCE_SECONDS=720` and `STREAMSHADOWS_ENDURANCE_SESSION_SECONDS=720` for one continuous 12-minute session. Each test uses local listeners with timeouts, so run the sessions separately from other media tests and builds. `testHardwareReplayAcceptsAudioAfterStartupDelay` delays audio for 245 ms on a real VideoToolbox replay, then decodes both tracks. Use a test destination for a platform preview. The app’s Sending state confirms encoder activity.
 
+`RealPipelineStressTests` (with `STREAMSHADOWS_STRESS=1`) drives the real view model, encoders and FFmpeg into a local receiver through `FaultProxy`, a loopback proxy that can throttle, stall, reset or refuse the publisher. It covers rapid Go Live, Stop, Record and Pause presses (`STREAMSHADOWS_STRESS_SEED` replays an order), a silent uplink, sleep and wake through their handlers, and a recording volume that fills. The volume test only runs when `STREAMSHADOWS_SMALL_VOLUME` names a mounted disk image of 2 GB or less, and it refuses any larger volume:
+
+```bash
+hdiutil create -size 400m -fs HFS+ -volname SSFill /tmp/ss-fill.dmg
+diskutil image attach --mountOptions nobrowse --mountPoint /tmp/ss-fill /tmp/ss-fill.dmg
+STREAMSHADOWS_STRESS=1 STREAMSHADOWS_SMALL_VOLUME=/tmp/ss-fill swift test -c release --filter RealPipelineStressTests
+diskutil eject /tmp/ss-fill
+```
+
+`FaultSoakTests` repeats a fault cycle for `STREAMSHADOWS_FAULT_SOAK_SECONDS` (120 to 28,800): 90 s clean, 45 s throttled to 120 KB/s, a reset, a 25 s stall, and 40 s of refused connections, plus one run of a one-minute reconnect window against a longer outage. `STREAMSHADOWS_FAULT_SOAK_OUTPUTS=2` adds a clean second destination that must never restart, and `STREAMSHADOWS_FAULT_SOAK_ENCODER=x264` switches to the software encoder. It records MKV throughout, then decodes the take, and checks that no child command line, preference or message holds the stream key. Events and a 15-second resource and telemetry CSV go to `ss-fault-soak-*` in the test directory. The proxy bounds its receive window to 64 KB. A loopback socket otherwise buffers megabytes and hides a stall from the publisher's send queue. Run soaks one at a time, away from other media tests.
+
+### Building the tests without running them
+
+`swift build -c release --build-tests` fails with "unable to resolve Swift module dependency" for `StreamShadows`. Release builds turn off testability, and the tests use `@testable import`. `swift test -c release` enables it for you. To build the tests alone, use `swift build --build-tests` (debug) or `swift build -c release --build-tests -Xswiftc -enable-testing`.
+
 ### Studio 3 checks
 
 For a full signed build on the release Mac, run `./scripts/verify-release-local.sh --extended`. It verifies the signed app, ZIP, checksum and build inputs. It launches the extracted executable with `--check-encoder`, then runs the full test suite with preset, motion, short endurance and constrained-uplink tests enabled. It does not upload files or trigger GitHub Actions. Reports go under `.build/release-checks`. Set `STREAMSHADOWS_TEST_DIRECTORY` to choose the volume for synthetic media.
