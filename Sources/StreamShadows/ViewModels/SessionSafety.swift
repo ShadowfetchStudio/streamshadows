@@ -16,7 +16,9 @@ extension StreamViewModel {
         case .idle: StreamStatus(text: "OFFLINE", tone: .idle)
         case .starting: StreamStatus(text: hasNoLiveOutput ? "NO OUTPUT" : "CONNECTING", tone: .attention)
         case .live: hasNoLiveOutput ? StreamStatus(text: "NO OUTPUT", tone: .attention) : StreamStatus(text: "LIVE", tone: .live)
-        case .reconnecting(let attempt, let limit): StreamStatus(text: "RECONNECT \(attempt)/\(limit)", tone: .attention)
+        case .reconnecting(_, let deadline):
+            StreamStatus(text: deadline.map { "RECONNECTING · \(ReconnectBudget.countdown(until: $0, now: reconnectClock))" }
+                         ?? "RECONNECTING", tone: .attention)
         case .stopping: StreamStatus(text: "STOPPING", tone: .attention)
         case .error: StreamStatus(text: "ERROR", tone: .live)
         }
@@ -108,7 +110,7 @@ extension StreamViewModel {
             if recordingState.isPaused { return "Live · Recording paused" }
             return recordingState.isRecording ? "Live and recording" : "Live · \(activeSourceSummary)"
         case .starting: return "Connecting…"
-        case .reconnecting: return "Reconnecting…"
+        case .reconnecting: return reconnectSummary ?? "Reconnecting…"
         case .stopping: return "Stopping…"
         default:
             if recordingState.isRecording { return "Recording · \(activeSourceSummary)" }

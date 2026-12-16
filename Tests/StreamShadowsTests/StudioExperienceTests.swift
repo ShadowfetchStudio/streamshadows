@@ -698,7 +698,7 @@ final class StudioExperienceTests: XCTestCase {
         XCTAssertEqual(reloaded.streamState, .idle)
         XCTAssertEqual(reloaded.studioTool, .preflight)
         reloaded.studioTool = nil
-        reloaded.streamState = .reconnecting(attempt: 1, maxAttempts: 4)
+        reloaded.streamState = .reconnecting(attempt: 1, givesUpAt: nil)
         reloaded.toggleStream()
         XCTAssertEqual(reloaded.streamState, .idle)
         XCTAssertNil(reloaded.studioTool)

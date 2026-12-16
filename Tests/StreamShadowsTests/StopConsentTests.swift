@@ -18,7 +18,7 @@ final class StopConsentTests: XCTestCase {
         vm.streamState = .live(startedAt: start)
         XCTAssertEqual(vm.destinationStatus(.youtube), "Sending")
         XCTAssertTrue(vm.requestStreamToggle(now: start.addingTimeInterval(11)))
-        vm.streamState = .reconnecting(attempt: 1, maxAttempts: 5)
+        vm.streamState = .reconnecting(attempt: 1, givesUpAt: nil)
         XCTAssertFalse(vm.confirmingStreamStop)
         XCTAssertEqual(vm.destinationStatus(.youtube), "Reconnecting")
         vm.streamState = .live(startedAt: start.addingTimeInterval(40))

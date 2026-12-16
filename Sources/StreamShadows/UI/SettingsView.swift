@@ -128,6 +128,14 @@ struct BroadcastSettingsPane: View {
         return "After \(Int(StreamViewModel.stopConfirmationThreshold)) seconds live, stopping in the app asks for confirmation. The global shortcut always stops immediately. Canceling a start or reconnect skips confirmation."
     }
 
+    var reconnectDescription: String {
+        guard model.autoReconnectEnabled else { return "If the connection drops, you’ll need to restart the stream." }
+        let limit = model.reconnectWindow == .untilStopped
+            ? "until you stop the stream"
+            : "for \(model.reconnectWindow.title)"
+        return "If the connection drops, StreamShadows retries every few seconds \(limit). A destination that drops keeps retrying on its own every 15 seconds while the others keep streaming. Local recording continues throughout. After your Mac wakes, the time starts again."
+    }
+
     var body: some View {
         Form {
             Section {
@@ -145,10 +153,18 @@ struct BroadcastSettingsPane: View {
             Section {
                 Toggle("Reconnect automatically", isOn: $model.autoReconnectEnabled)
                     .disabled(model.streamState.isActive)
+                Picker("Keep trying for", selection: $model.reconnectWindow) {
+                    ForEach(ReconnectWindow.allCases) { Text($0.title).tag($0) }
+                }
+                .disabled(!model.autoReconnectEnabled || model.streamState.isActive)
             } footer: {
-                Text(model.autoReconnectEnabled
-                     ? "If the connection drops, StreamShadows tries again up to 5 times with growing pauses. After your Mac wakes, it starts counting again."
-                     : "If the connection drops, you’ll need to restart the stream.")
+                Text(reconnectDescription)
+                    .foregroundStyle(StudioStyle.secondaryInk)
+            }
+            Section {
+                Toggle("Play a sound when something goes wrong", isOn: $model.alertSoundEnabled)
+            } footer: {
+                Text("StreamShadows sends a notification when the stream drops, reconnects or ends, when a destination drops, and when a recording stops on its own. Choose how they appear in System Settings › Notifications.")
                     .foregroundStyle(StudioStyle.secondaryInk)
             }
             Section {

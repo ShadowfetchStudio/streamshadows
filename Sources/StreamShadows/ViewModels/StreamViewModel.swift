@@ -155,6 +155,10 @@ public final class StreamViewModel: ObservableObject {
         didSet { storePreference(selectedGuides.map(\.rawValue).sorted(), forKey: "previewGuides") }
     }
     @Published public var autoReconnectEnabled: Bool = true { didSet { storePreference(autoReconnectEnabled, forKey: "autoReconnectEnabled") } }
+    /// How long the stream and each destination keep retrying after a drop.
+    @Published var reconnectWindow: ReconnectWindow = .fiveMinutes { didSet { storePreference(reconnectWindow.rawValue, forKey: "reconnectWindow") } }
+    /// Play a sound with problem alerts. Off by default.
+    @Published var alertSoundEnabled = false { didSet { storePreference(alertSoundEnabled, forKey: "alertSoundEnabled") } }
     @Published public var customFFmpegPath: String = "" { didSet { storePreference(customFFmpegPath, forKey: "customFFmpegPath"); refreshFFmpegDetection() } }
     @Published public var detectedFFmpegPath: String?
 
@@ -165,7 +169,11 @@ public final class StreamViewModel: ObservableObject {
     /// When enabled (default), clicking Record prompts with a native Save dialog to pick exact location & filename.
     @Published public var askRecordingLocationOnRecord: Bool = true { didSet { storePreference(askRecordingLocationOnRecord, forKey: "askRecordingLocationOnRecord") } }
     @Published public var recordingCountdownEnabled: Bool = false { didSet { storePreference(recordingCountdownEnabled, forKey: "recordingCountdownEnabled") } }
-    @Published public var recordingState: RecordingState = .idle
+    @Published public var recordingState: RecordingState = .idle {
+        didSet { if recordingDropped, !Self.isError(recordingState) { recordingDropped = false } }
+    }
+    /// The current recording error came from a take that stopped on its own.
+    @Published var recordingDropped = false
     @Published public var recordingElapsedText: String = "00:00:00"
     @Published public var recordingFileSizeText: String = ""
     @Published public var lastRecordingURL: URL?
@@ -214,8 +222,21 @@ public final class StreamViewModel: ObservableObject {
             if let start = pendingStopStart, streamState != .live(startedAt: start) {
                 pendingStopStart = nil
             }
+            if streamDropped, !Self.isError(streamState) { streamDropped = false }
+            broadcastStateChanged()
         }
     }
+    // Publishing an unchanged flag would still invalidate every menu and view.
+    private static func isError(_ state: StreamState) -> Bool { if case .error = state { return true }; return false }
+    private static func isError(_ state: RecordingState) -> Bool { if case .error = state { return true }; return false }
+    /// The current stream error ended a broadcast the person did not stop.
+    @Published var streamDropped = false
+    /// Advances every second while reconnecting so the countdown stays current.
+    @Published var reconnectClock = Date()
+    /// Destinations in background retry that already raised an alert.
+    var droppedRoutes: Set<StreamingPlatform> = []
+    /// Notifications, VoiceOver announcements and the optional sound. Replaced in tests.
+    var alerts: any StudioAlertPosting = SystemStudioAlerts()
     @Published public var isPreviewManuallyPaused = false {
         didSet { updateCompositorConfig() }
     }
@@ -236,12 +257,15 @@ public final class StreamViewModel: ObservableObject {
             statusBanner == "\($0.displayName) disconnected. Retry it in Destinations."
         }) { self.statusBanner = nil }
         failedDestinations.removeAll()
+        droppedRoutes.removeAll()
         routes.removeAll()
     }
 
     func routeChanged(_ platform: StreamingPlatform, state: RouteState) {
         guard streamState == .starting || streamState.isLive else { return }
+        let previous = routes[platform]
         routes[platform] = state
+        defer { alertForRoute(platform, state: state) }
         if state == .disconnected {
             failedDestinations.insert(platform)
             statusBanner = "\(platform.displayName) disconnected. Retry it in Destinations."
@@ -249,6 +273,8 @@ public final class StreamViewModel: ObservableObject {
             failedDestinations.remove(platform)
             if statusBanner == "\(platform.displayName) disconnected. Retry it in Destinations." { statusBanner = nil }
         }
+        // A background retry cycles through Connecting every 15 seconds. Log the outcome, not each cycle.
+        if state == .connecting && previous?.isWaiting == true { return }
         appendLog("\(platform.displayName) · \(state.title)")
     }
 
@@ -1356,6 +1382,8 @@ public final class StreamViewModel: ObservableObject {
         loadRaw("encoderPreference", into: &encoderPreference)
         loadRaw("streamLatencyMode", into: &latencyMode)
         loadBool("autoReconnectEnabled", into: &autoReconnectEnabled)
+        loadRaw("reconnectWindow", into: &reconnectWindow)
+        loadBool("alertSoundEnabled", into: &alertSoundEnabled)
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
         if let warning = defaults.object(forKey: "lowStorageGB") as? Int { lowStorageGB = min(100, max(1, warning)) }
         shortcutsEnabled = defaults.bool(forKey: "shortcutsEnabled")
