@@ -1,5 +1,13 @@
 # Session handoff
 
+## 2026-12-16 · Crucible Round 2 certification (branch `crucible/2026-12-16-r2`, not merged)
+
+Executed full 5-pass Crucible Round 2 from `main` (`027b796`, `v3.6.0` build 35) while auditing `/Applications/StreamShadows.app` read-only. Nothing pushed, tagged, published, or installed outside `scratch/crucible-r2/streamshadows`; `CRUCIBLE_2026-12-16.md` preserved untouched. Full report: [CRUCIBLE_2026-12-16_R2.md](CRUCIBLE_2026-12-16_R2.md).
+
+Fixed (`9732ea9`, `6cbd536`): `R2-D1` route/replay unused parent pipe-end closure, weak teardown timers, and nil-consumer `PooledFrameBuffer` recycle; `R2-D2`/`O2` mid-stream ingest reset wording ("Lost connection to the ingest server"); `R2-D3`/`O1` fragmented MP4/MOV `-flush_packets 1` (first fragment on disk cut from >5 s / ~6.5 s to ~4.1 s); `R2-D4`/`O3` 3 s → 10 s receiver bind wait eliminating the CI/release-prep flake; `R2-D5`/`O7` `EphemeralUserDefaults` eliminating all 31 empty test plists per run in `~/Library/Preferences`; plus 4 targeted VoiceOver accessibility refinements (`LibraryView`, `StudioNotices`, `QuickActionsPanel`, `ReleaseUpdater`).
+
+Verification on `6cbd536`: verbatim release CI unit 241/10/0 (52.3 s) and CI media 28/0 (125.5 s); TSan 241/10/0 (0 reports); ASan 241/11/0 (0 errors); bounded 352.3 s 2-dest VT fault soak 4/4 recoveries, 0 clean-route restarts, flat 28.8–29.1 MiB footprint, 0 key leaks across 92 child command lines, 0 decode errors; arm64 release ZIP (`347fbfa87d62e6a52c0eedabcb765dbf3efb6acebb1560ddd42edaa2b7e95175`) + clean-env `--check-encoder` exit 0. Score **83 → 87**, readiness **Conditional** (external gates: Developer ID signing/notarization, GitHub Actions CI run after push, human-only checks, and 4 h/8 h + GPU/energy measurements).
+
 ## 2026-12-16 · 3.6.0 (35) release prep (branch `release/3.6.0`, not merged)
 
 Claude prepared the release in the `scratch/release/streamshadows` worktree: Info.plist 3.6.0 (35), the changelog's Unreleased notes moved to `## 3.6.0` (an empty Unreleased heading kept), README What's new, checksum command and first-launch signing note (Apple Development, team MJ53Q33F9P, not notarized), DEVELOPMENT.md version references, Crucible report linked from the README, changelog and QA index. Nothing pushed, tagged, released or installed; `dist/` and `build/` untouched.
