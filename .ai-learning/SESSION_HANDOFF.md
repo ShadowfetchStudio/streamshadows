@@ -1,5 +1,7 @@
 # Session handoff
 
+**[Round 13 opening pass](CRUCIBLE_2026-12-17_R13.md)** · Five optimized tests passed, including routing to missing setup, rejecting an empty encoder, landscape and portrait encoding, native pixel delivery and file metadata preservation. No network broadcast was attempted.
+
 **Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). A take that replaces an approved recording keeps that file's permissions, ACLs, creation date, Finder tags and other extended attributes again. The software publisher sends capture NV12 straight to x264 with four slice threads, which cut encoder cycles by 9.4% at 720p30 and 14.4% at 1080p60. Late-join audio loss under contention is scheduling pressure: in 4 starved runs every missing sample matched the publisher's stale-block count, and 13 runs at other fixed budgets lost none. The four-thread encoder has not yet run the 600-second loopback. Test real removable media and hot unplug during the final exchange.
 
 **Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). If a recording volume cannot atomically exchange files, StreamShadows now saves a separate numbered take and returns its actual location. Sparse late-join audio continuity under contention remains open. Test real removable media and hot unplug during the final exchange.

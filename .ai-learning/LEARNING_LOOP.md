@@ -1,5 +1,7 @@
 # StreamShadows continuous review
 
+**[Round 13 opening pass](CRUCIBLE_2026-12-17_R13.md)** · Use a local receiver with constrained throughput. Check whether a new operator can distinguish encoder success from safe upload capacity and recover without going live.
+
 **Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). Run the 600-second two-receiver loopback on build 46 and compare family CPU, drops and child peak memory. Time the go-live and recording jobs on an isolated test copy.
 
 **Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). Repeat late joins at a fixed CPU budget with a generated reference tone. Compare decoded coverage on both receivers and check pitch, missing samples and timestamps.
