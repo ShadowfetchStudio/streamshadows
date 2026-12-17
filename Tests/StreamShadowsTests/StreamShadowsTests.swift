@@ -119,6 +119,21 @@ final class StreamShadowsTests: XCTestCase {
         }
     }
 
+    /// The publisher's input is NV12. x264 encodes it directly, so no swscale pass runs
+    /// between capture and encoder, and four slice threads replace one per core.
+    /// Round 12 measured the CPU this saves.
+    func testSoftwarePublisherPassesCaptureNV12StraightToX264() throws {
+        for localFLV in [false, true] {
+            let args = RTMPStreamer.buildFFmpegArguments(preset: .p720_30, encoder: .softwareX264,
+                                                         destinationURLs: ["rtmp://127.0.0.1/live/test"], localFLV: localFLV)
+            XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "-pix_fmt")) + 1], "nv12")
+            XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "-c:v")) + 1], "libx264")
+            XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "-threads")) + 1], "4")
+        }
+        let header = TimestampedCapture.nv12Header(width: 1280, height: 720, fps: 30)
+        XCTAssertNotNil(header.range(of: Data("NV12".utf8)))
+    }
+
     func testEncoderUsesInstalledCABundleAndRespectsCustomTrust() throws {
         let cert = TestStorage.root.appendingPathComponent("ss-ca-\(UUID())")
         try Data().write(to: cert)

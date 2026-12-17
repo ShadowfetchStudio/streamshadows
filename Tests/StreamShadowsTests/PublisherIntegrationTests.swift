@@ -1303,7 +1303,8 @@ final class PublisherIntegrationTests: XCTestCase {
         }
         Thread.sleep(forTimeInterval: 0.02)
         publisher.stopAndWait()
-        print("CAPTURE INPUT frames=\(submittedFrames) stereoSamples=\(submittedSamples) fps=\(fps) drops=\(publisher.droppedVideoFrames)")
+        let staleAudio = publisher.droppedAudioBlocks
+        print("CAPTURE INPUT frames=\(submittedFrames) stereoSamples=\(submittedSamples) fps=\(fps) drops=\(publisher.droppedVideoFrames) staleAudioBlocks=\(staleAudio)")
         XCTAssertLessThan(try XCTUnwrap(firstMedia), 3)
         let gapDuration = gap.map { $0.upperBound - $0.lowerBound } ?? 0
         XCTAssertEqual(submittedSamples, Int((Double(seconds) - gapDuration) * 48_000))
@@ -1317,8 +1318,38 @@ final class PublisherIntegrationTests: XCTestCase {
             if let gap {
                 try verifyCaptureGap(file, gap: gap, end: Double(seconds))
             } else {
-                try verifyMicrophoneTone(in: file, at: 1.25)
+                try verifyMicrophoneTone(in: file, at: 1.25, checkContinuity: lateJoin)
             }
+            if lateJoin { try verifyAudioTimeline(file, receiver: index, staleBlocks: staleAudio) }
+        }
+    }
+
+    /// Every receiver of a continuous tone must decode audio without holes once it starts,
+    /// whether it was connected from the start or joined late. Under CPU starvation the
+    /// publisher discards PCM older than its live budget and counts each 20 ms block, so a
+    /// hole it did not report is a delivery defect rather than scheduling pressure.
+    private func verifyAudioTimeline(_ url: URL, receiver: Int, staleBlocks: Int) throws {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: try executable("ffprobe"))
+        probe.arguments = ["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time",
+                           "-of", "csv=p=0", url.path]
+        let pipe = Pipe()
+        probe.standardOutput = pipe
+        try probe.run()
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        probe.waitUntilExit()
+        XCTAssertEqual(probe.terminationStatus, 0)
+        let times = text.split(separator: "\n").compactMap { Double($0.split(separator: ",").first ?? "") }
+        let first = try XCTUnwrap(times.first), last = try XCTUnwrap(times.last)
+        let covered = Double(times.count * 1024) / 48_000
+        let span = last - first + 1024.0 / 48_000
+        let largestGap = zip(times, times.dropFirst()).map { $1 - $0 }.max() ?? 0
+        // A starved route writer can also expire a few AAC packets past its own budget.
+        let reported = Double(staleBlocks) * 0.02
+        print("AUDIO TIMELINE receiver=\(receiver) first=\(first) last=\(last) covered=\(covered) missing=\(span - covered) reportedStale=\(reported) largestGap=\(largestGap)")
+        XCTAssertLessThan(span - covered - reported, 0.1, "Receiver \(receiver) lost audio the publisher did not report as stale")
+        if staleBlocks == 0 {
+            XCTAssertLessThan(largestGap, 0.05, "Receiver \(receiver) audio timestamps jumped")
         }
     }
 

@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). Run the 600-second two-receiver loopback on build 46 and compare family CPU, drops and child peak memory. Time the go-live and recording jobs on an isolated test copy.
+
 **Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). Repeat late joins at a fixed CPU budget with a generated reference tone. Compare decoded coverage on both receivers and check pitch, missing samples and timestamps.
 
 **Round 10 · 3.6.1 build 44** · [Review](CRUCIBLE_2026-12-17_R10.md). Repeat the concurrent rename on an exFAT volume and confirm the fallback keeps the other save. Keep the take recoverable when the volume cannot swap.

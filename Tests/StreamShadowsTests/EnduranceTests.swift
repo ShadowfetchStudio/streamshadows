@@ -11,6 +11,8 @@ extension PublisherIntegrationTests {
         let file = folder.appendingPathComponent("prior.mkv")
         let stage = folder.appendingPathComponent("incoming.mkv")
         try Data("first".utf8).write(to: file)
+        let created = Date(timeIntervalSince1970: 1_500_000_000)
+        try manager.setAttributes([.posixPermissions: 0o640, .creationDate: created], ofItemAtPath: file.path)
         let destination = try RecordingDestination.selected(file, format: .mkv)
         try Data("new".utf8).write(to: stage)
         let saved = try destination.finalize(staging: stage) { _, _ in
@@ -21,6 +23,45 @@ extension PublisherIntegrationTests {
         XCTAssertNotEqual(saved, file)
         XCTAssertEqual(try Data(contentsOf: file), Data("other".utf8))
         XCTAssertEqual(try Data(contentsOf: saved), Data("new".utf8))
+        // The separate take keeps the approved file's permissions but reports its own age.
+        let attributes = try manager.attributesOfItem(atPath: saved.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o640)
+        XCTAssertGreaterThan(try XCTUnwrap(attributes[.creationDate] as? Date), created.addingTimeInterval(86_400))
+    }
+
+    /// Before round 10, `replaceItemAt` kept the approved file's metadata. The swap must too.
+    func testReplacingTakeKeepsPriorPermissionsCreationDateAndTags() throws {
+        let manager = FileManager.default
+        let folder = TestStorage.root.appendingPathComponent("ss-meta-\(UUID())")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("prior.mkv")
+        let stage = folder.appendingPathComponent(".streamshadows-take.mkv")
+        try Data("first".utf8).write(to: file)
+        let created = Date(timeIntervalSince1970: 1_500_000_000)
+        try manager.setAttributes([.posixPermissions: 0o640, .creationDate: created], ofItemAtPath: file.path)
+        try (file as NSURL).setResourceValue(["Red", "Broadcast"], forKey: .tagNamesKey)
+        let note = Data("synthetic note".utf8)
+        XCTAssertEqual(note.withUnsafeBytes { setxattr(file.path, "com.shadowfetch.test", $0.baseAddress, note.count, 0, 0) }, 0)
+        let destination = try RecordingDestination.selected(file, format: .mkv)
+        try Data("new".utf8).write(to: stage)
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stage.path)
+
+        let saved = try destination.finalize(staging: stage)
+
+        XCTAssertEqual(saved, file)
+        XCTAssertEqual(try Data(contentsOf: file), Data("new".utf8))
+        XCTAssertFalse(manager.fileExists(atPath: stage.path))
+        let attributes = try manager.attributesOfItem(atPath: file.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o640)
+        XCTAssertEqual(try XCTUnwrap(attributes[.creationDate] as? Date).timeIntervalSince1970,
+                       created.timeIntervalSince1970, accuracy: 1)
+        let tags = try URL(fileURLWithPath: file.path).resourceValues(forKeys: [.tagNamesKey]).tagNames
+        XCTAssertEqual(Set(tags ?? []), ["Red", "Broadcast"])
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let length = getxattr(file.path, "com.shadowfetch.test", &buffer, buffer.count, 0, 0)
+        XCTAssertEqual(length, note.count)
+        XCTAssertEqual(Data(buffer.prefix(max(0, length))), note)
     }
 
     func testRestoredTimestampDoesNotAuthorizeOverwritingAnotherEdit() throws {

@@ -1,5 +1,7 @@
 # Known issues (open)
 
+**Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). Late-join audio loss under contention is scheduling pressure: in 4 starved runs every missing sample matched the publisher's stale-block count, and 13 runs at other fixed budgets lost none. The four-thread encoder has not yet run the 600-second loopback. Test real removable media and hot unplug during the final exchange.
+
 **Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). Sparse late-join audio continuity under contention remains open. Test real removable media and hot unplug during the final exchange.
 
 **Round 10 · 3.6.1 build 44** · [Review](CRUCIBLE_2026-12-17_R10.md). Volumes that cannot swap files, such as exFAT, still use the earlier replacement. A third save during the swap back can still be lost. The new take no longer inherits the prior take’s permissions or tags. Physical uplink congestion and microphone-enabled teardown remain unverified.

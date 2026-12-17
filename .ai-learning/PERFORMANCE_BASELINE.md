@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). Paired real-time encodes of the publisher's x264 command. At 720p30 (20 s, 4 pairs), cycles fell from 15.08 G to 13.66 G, instructions from 37.69 G to 36.26 G and peak footprint from 55.8 to 50.3 MiB. SSIM rose from 0.99404 to 0.99434. At 1080p60 (8 s, 3 pairs), cycles fell from 17.36 G to 14.86 G, and all 480 frames were encoded in real time.
+
 **Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). The first full run under concurrent load had three failed assertions in one sparse video late-join test. Decoded audio lasted 8.66 seconds instead of 9, and the tone check found 2,095 of 3,200 samples. This could indicate scheduling pressure or a publisher defect. The focused retry passed both tests in 9.49 seconds. The final full run also passed the late-join test in 9.43 seconds.
 
 **Round 10 · 3.6.1 build 44** · [Review](CRUCIBLE_2026-12-17_R10.md). Two software loopback receivers at 720p30 ran through 6 cycles in 605.06 seconds. Startup, encoder and send drops totaled 0, 13 and 0. Family CPU averaged 109.5% of one core. Test RSS ended at 141.8 MiB with a peak of 157.2 MiB. Child peak was 108.6 MiB.

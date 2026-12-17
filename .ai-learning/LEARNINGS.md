@@ -1,5 +1,7 @@
 # Learnings
 
+**Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). A take that replaces an approved recording keeps that file's permissions, ACLs, creation date, Finder tags and other extended attributes again. The software publisher sends capture NV12 straight to x264 with four slice threads, which cut encoder cycles by 9.4% at 720p30 and 14.4% at 1080p60. Starved late-join runs lost only audio the publisher counted as stale.
+
 **Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). If a recording volume cannot atomically exchange files, StreamShadows now saves a separate numbered take and returns its actual location.
 
 **Round 10 · 3.6.1 build 44** · [Review](CRUCIBLE_2026-12-17_R10.md). The recorder swaps a new take into place in one step and returns any file another app saved there after the check.

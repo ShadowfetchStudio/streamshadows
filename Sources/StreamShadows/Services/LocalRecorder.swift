@@ -57,12 +57,16 @@ struct RecordingDestination: Sendable {
         case .selected(let original):
             if let original, let current = try FileVersion(at: url) {
                 guard current == original else { throw CocoaError(.fileWriteFileExists) }
+                let created = try manager.attributesOfItem(atPath: staging.path)[.creationDate]
+                try Self.adoptAttributes(of: url, to: staging)
                 let exchanged: Bool
                 do {
                     exchanged = try Self.exchange(staging, with: url, expecting: original, swap: swap)
                 } catch ExchangeError.unavailable {
                     // The volume cannot verify which file it displaced. Keep the
                     // approved name intact and return the actual new take URL.
+                    // That separate take keeps the approved file's permissions and tags, not its age.
+                    if let created { try manager.setAttributes([.creationDate: created], ofItemAtPath: staging.path) }
                     return try saveAlongside(staging)
                 }
                 guard exchanged else {
@@ -94,6 +98,20 @@ struct RecordingDestination: Sendable {
                 candidate = folder.appendingPathComponent("\(name)-\(number)").appendingPathExtension(url.pathExtension)
             }
         }
+    }
+
+    /// `replaceItemAt` kept the approved file's permissions, creation date, tags and other
+    /// extended attributes. The swap moves the staged file's own metadata into place, so
+    /// copy the approved file's first. Reading it leaves its identity check unchanged.
+    private static func adoptAttributes(of original: URL, to staging: URL) throws {
+        guard copyfile(original.path, staging.path, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let earlier = try FileManager.default.attributesOfItem(atPath: original.path)
+        let kept = [FileAttributeKey.posixPermissions, .creationDate].reduce(into: [FileAttributeKey: Any]()) {
+            $0[$1] = earlier[$1]
+        }
+        try FileManager.default.setAttributes(kept, ofItemAtPath: staging.path)
     }
 
     /// Swaps the take into place in one step, then confirms the displaced file is the approved one.
