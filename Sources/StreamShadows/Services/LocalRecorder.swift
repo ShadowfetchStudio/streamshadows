@@ -56,7 +56,11 @@ struct RecordingDestination: Sendable {
         case .selected(let original):
             if let original, let current = try FileVersion(at: url) {
                 guard current == original else { throw CocoaError(.fileWriteFileExists) }
-                _ = try manager.replaceItemAt(url, withItemAt: staging)
+                guard try Self.exchange(staging, with: url, expecting: original) else {
+                    // The approved take was removed after the check. Nothing is left to replace.
+                    try manager.moveItem(at: staging, to: url)
+                    return url
+                }
             } else {
                 try manager.moveItem(at: staging, to: url)
             }
@@ -78,8 +82,41 @@ struct RecordingDestination: Sendable {
         }
     }
 
+    /// Swaps the take into place in one step, then confirms the displaced file is the approved one.
+    /// Another app can save over the destination by rename after the version check. That file is
+    /// swapped back instead of deleted. Returns false if the destination no longer exists.
+    private static func exchange(_ staging: URL, with url: URL, expecting original: FileVersion) throws -> Bool {
+        func failure() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard renamex_np(staging.path, url.path, UInt32(RENAME_SWAP)) == 0 else {
+            let code = errno
+            if code == ENOENT, (try? FileVersion(at: url)) == nil,
+               (try? FileVersion(at: staging)) != nil { return false }
+            if code == ENOTSUP || code == EINVAL {
+                // Some volume formats cannot swap. Their replacement keeps the check-then-replace window.
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: staging)
+                return true
+            }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        // Renaming updates the change time, so compare identity and content metadata only.
+        let displaced = try? FileVersion(at: staging)
+        var reason: Error = CocoaError(.fileWriteFileExists)
+        if displaced?.isSameFile(as: original) == true {
+            if unlink(staging.path) == 0 { return true }
+            reason = failure()
+        }
+        // Restore both files: the other save at the destination, the take at its staging path.
+        guard renamex_np(staging.path, url.path, UInt32(RENAME_SWAP)) == 0 else { throw failure() }
+        throw reason
+    }
+
     // A save-panel replacement applies to the file that existed at the start of the take.
     private struct FileVersion: Sendable, Equatable {
+        func isSameFile(as other: Self) -> Bool {
+            device == other.device && inode == other.inode && size == other.size
+                && modifiedSeconds == other.modifiedSeconds && modifiedNanoseconds == other.modifiedNanoseconds
+        }
+
         let device: dev_t
         let inode: ino_t
         let size: off_t

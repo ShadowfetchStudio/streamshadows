@@ -26,6 +26,95 @@ extension PublisherIntegrationTests {
         XCTAssertTrue(manager.fileExists(atPath: stage.path))
     }
 
+    /// A second writer saves over the approved take by rename while the recorder finalizes.
+    /// Set STREAMSHADOWS_TEST_DIRECTORY to a disposable volume to run this on removable storage.
+    func testConcurrentRenameDuringReplacementKeepsOtherEditAndAllowsRetry() throws {
+        let manager = FileManager.default
+        let folder = TestStorage.root.appendingPathComponent("ss-rename-\(UUID())")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("take.mkv")
+        final class Saved: @unchecked Sendable {
+            private let lock = NSLock()
+            private var renamed = false
+            var value: Bool { lock.withLock { renamed } }
+            func set(_ flag: Bool) { lock.withLock { renamed = flag } }
+        }
+        let timebase: (numer: UInt64, denom: UInt64) = {
+            var info = mach_timebase_info()
+            mach_timebase_info(&info)
+            return (UInt64(info.numer), UInt64(info.denom))
+        }()
+        func prepare(_ index: Int) throws -> (RecordingDestination, URL, URL, Data, Data) {
+            try? manager.removeItem(at: url)
+            try Data("prior \(index)".utf8).write(to: url)
+            let destination = try RecordingDestination.selected(url, format: .mkv)
+            let stage = folder.appendingPathComponent(".streamshadows-\(index).mkv")
+            let take = Data("take \(index)".utf8), edit = Data("edit \(index)".utf8)
+            try take.write(to: stage)
+            let other = folder.appendingPathComponent("edit-\(index).tmp")
+            try edit.write(to: other)
+            return (destination, stage, other, take, edit)
+        }
+        func retryElsewhere(_ stage: URL, take: Data, index: Int) throws {
+            let retryURL = folder.appendingPathComponent("retry-\(index).mkv")
+            let retry = try RecordingDestination.selected(retryURL, format: .mkv)
+            XCTAssertEqual(try retry.finalize(staging: stage), retryURL)
+            XCTAssertEqual(try Data(contentsOf: retryURL), take)
+            XCTAssertFalse(manager.fileExists(atPath: stage.path))
+        }
+        // The other editor saves before finalization: reject, then save elsewhere.
+        let (first, firstStage, firstOther, firstTake, firstEdit) = try prepare(-1)
+        XCTAssertEqual(rename(firstOther.path, url.path), 0)
+        XCTAssertThrowsError(try first.finalize(staging: firstStage))
+        XCTAssertEqual(try Data(contentsOf: url), firstEdit)
+        try retryElsewhere(firstStage, take: firstTake, index: -1)
+        // Calibrate the race window to this volume, then let the save land anywhere inside it.
+        var elapsed: UInt64 = 0
+        for index in 0..<20 {
+            let (destination, stage, other, _, _) = try prepare(1_000 + index)
+            let start = DispatchTime.now().uptimeNanoseconds
+            _ = try destination.finalize(staging: stage)
+            elapsed += DispatchTime.now().uptimeNanoseconds - start
+            try manager.removeItem(at: other)
+        }
+        let window = max(elapsed / 20 * 2, 20_000)
+        var lost: [Int] = [], rejected = 0, replaced = 0
+        for index in 0..<400 {
+            let (destination, stage, other, take, edit) = try prepare(index)
+            let delay = UInt64.random(in: 0...window)
+            let go = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+            let saved = Saved()
+            let ticks = delay * timebase.denom / timebase.numer
+            let source = other.path, target = url.path
+            Thread.detachNewThread {
+                go.wait()
+                let end = mach_absolute_time() + ticks
+                while mach_absolute_time() < end {}
+                saved.set(rename(source, target) == 0)
+                done.signal()
+            }
+            go.signal()
+            let result = Result { try destination.finalize(staging: stage) }
+            done.wait()
+            XCTAssertTrue(saved.value)
+            if (try? Data(contentsOf: url)) != edit { lost.append(index) }
+            switch result {
+            case .success:
+                replaced += 1
+                XCTAssertFalse(manager.fileExists(atPath: stage.path))
+            case .failure:
+                rejected += 1
+                XCTAssertEqual(try Data(contentsOf: stage), take)
+                try retryElsewhere(stage, take: take, index: index)
+            }
+        }
+        print("Concurrent rename: \(replaced) replaced, \(rejected) rejected, \(lost.count) edits lost")
+        XCTAssertEqual(lost, [], "Finalization destroyed \(lost.count) concurrent edits (\(replaced) replaced, \(rejected) rejected)")
+        let leftovers = try manager.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(".streamshadows-") }
+        XCTAssertEqual(leftovers, [])
+    }
+
     func testDiskFullEncoderExitPreservesPartialAndPreviousTake() throws {
         let manager = FileManager.default
         let directory = TestStorage.root.appendingPathComponent("ss-full-\(UUID())")

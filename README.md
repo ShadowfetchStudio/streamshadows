@@ -1,6 +1,6 @@
 # StreamShadows
 
-**Source candidate · 3.6.1 build 43** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-17_R9.md). Existing downloads are unchanged. A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized.
+**Source candidate · 3.6.1 build 44** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-17_R10.md). Existing downloads are unchanged. A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized.
 
 StreamShadows is a native macOS studio for recording and livestreaming on Apple silicon. Share a display, a single window, a camera, or a layered scene. Send one live feed to up to 17 destinations and keep a local MP4, MKV, or MOV recording.
 
@@ -244,4 +244,4 @@ StreamShadows is free and open source, released under the [MIT License](LICENSE)
 
 ## Continuous quality review
 
-[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 9 findings](.ai-learning/CRUCIBLE_2026-12-17_R9.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.
+[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 10 findings](.ai-learning/CRUCIBLE_2026-12-17_R10.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.
