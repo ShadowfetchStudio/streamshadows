@@ -241,3 +241,7 @@ For build options, architecture, regression tests, signing and packaging, see th
 ## License
 
 StreamShadows is free and open source, released under the [MIT License](LICENSE). An optionally bundled FFmpeg binary keeps its own license.
+
+## Continuous quality review
+
+[Testing history and next experiments](.ai-learning/LEARNING_LOOP.md) · [Round 4 findings](.ai-learning/CRUCIBLE_2026-12-16_R4.md). Run `python3 -B .ai-learning/loop.py` to review open risks before contributing.

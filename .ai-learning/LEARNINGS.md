@@ -1,5 +1,7 @@
 # Learnings
 
+[Continuous review](LEARNING_LOOP.md) · Run `python3 -B .ai-learning/loop.py` for the current priorities, evidence and next experiments.
+
 - **Temp-path symlinks change URL equality.** On this Mac (Darwin 27.2.0) `FileManager.contentsOfDirectory(at:)` returned `/private/var/folders/...` for a folder created under `FileManager.default.temporaryDirectory` (`/var/folders/...`). Comparing those URLs with `==` fails. The app already compares by `lastPathComponent`; tests must do the same or resolve symlinks first. `scripts/verify-release-local.sh` sets `STREAMSHADOWS_TEST_DIRECTORY` under `.build/`, which hides this; plain `swift test` uses the system temp folder and exposes it.
 - **`swift build --build-tests -c release` followed by `swift test --skip-build` failed** with "unable to resolve Swift module dependency ... 'StreamShadows'" under the Xcode 27.1 build system. Run `swift test -c release` directly (it builds with testability).
 - **zsh does not word-split unquoted variables.** When reproducing FFmpeg commands in Bash-tool shells (zsh), use arrays (`extra=(-movflags ...)`; `"${extra[@]}"`).

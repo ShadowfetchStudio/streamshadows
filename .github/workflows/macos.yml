@@ -20,6 +20,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate Crucible learning records
+        run: |
+          python3 -B .ai-learning/loop.py --check
+          python3 -B .ai-learning/test_loop.py
       - name: Check interrupted app replacement
         run: swift scripts/promote.swift --test
       - name: Prepare media tools

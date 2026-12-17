@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Added a [continuous review](.ai-learning/LEARNING_LOOP.md) with measured baselines, five prioritized experiments and automated checks for missing evidence and stale updates.
+
 The menu bar now names StreamShadows and includes the broadcast state when present. Incomplete staged apps are rejected before replacement. [Verification](.ai-learning/CRUCIBLE_2026-12-16_R4.md).
 
 ### StreamShadows for Mac · 3.6.1 build 39

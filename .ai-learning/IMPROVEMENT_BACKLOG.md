@@ -1,5 +1,7 @@
 # Improvement backlog
 
+[Continuous review](LEARNING_LOOP.md) · Run `python3 -B .ai-learning/loop.py` for the current priorities, evidence and next experiments.
+
 Ordered by value. Updated 2026-12-15 for 3.5.0. See [the review](REVIEW-3.5.0.md) for measured changes.
 
 Done in 3.2.0: bounded quit, cancellable recovery, off-main stream start, orphaned update cleanup, browser reload, chunked update download (`AppRelease.collect`), Settings window, toolbar, safe stop, sleep/wake, Library trash, install script.
