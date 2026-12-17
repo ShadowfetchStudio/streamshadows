@@ -1,6 +1,8 @@
 # StreamShadows media QA
 
-**StreamShadows 3.6.1 build 38 · source candidate · December 16, 2026.** [Round 3 evidence](../.ai-learning/CRUCIBLE_2026-12-16_R3.md). Public distribution remains blocked. No change to existing release downloads.
+The [round 4 test record](../.ai-learning/CRUCIBLE_2026-12-16_R4.md) covers the staged executable checks, isolated restarts and open limits. GitHub hosting and macOS Gatekeeper acceptance are separate checks.
+
+**StreamShadows 3.6.1 build 39 · source candidate · December 16, 2026.** [Round 4 evidence](../.ai-learning/CRUCIBLE_2026-12-16_R4.md). Public distribution remains blocked. No change to existing release downloads.
 
 Local MP4 and MOV recordings request one-second keyframes. The staging test now requires a decoded frame before stop as well as the 32 KiB and 4.8 s checks. Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Workflow tests now use isolated credential stores for stream keys, server addresses and browser sources.
 

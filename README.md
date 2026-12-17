@@ -1,6 +1,6 @@
 # StreamShadows
 
-**Source candidate · 3.6.1 build 38** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-16_R3.md). Existing downloads are unchanged.
+**Source candidate · 3.6.1 build 39** · [Crucible review](.ai-learning/CRUCIBLE_2026-12-16_R4.md). Existing downloads are unchanged.
 
 StreamShadows is a native macOS studio for recording and livestreaming on Apple silicon. Share a display, a single window, a camera, or a layered scene. Send one live feed to up to 17 destinations and keep a local MP4, MKV, or MOV recording.
 

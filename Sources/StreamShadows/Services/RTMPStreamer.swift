@@ -73,6 +73,11 @@ public final class RTMPStreamer: @unchecked Sendable {
     private var videoDrainScheduled = false
     private var scheduledPCMBlocks: Int = 0
     private var droppedFrames = 0
+    // Separate initial pipe negotiation from later encoder pressure and stale send packets.
+    private var startupReplacements = 0
+    var videoDropCounts: (startup: Int, encoder: Int, send: Int) {
+        lock.withLock { (startupReplacements, droppedFrames - startupReplacements, liveQueue.droppedVideoPackets) }
+    }
     public var droppedVideoFrames: Int { lock.withLock { droppedFrames + liveQueue.droppedVideoPackets } }
     private var latestPipelineLatencyMs: Double?
     public var currentPipelineLatencyMs: Double? { lock.withLock { latestPipelineLatencyMs } }
@@ -486,6 +491,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         self.videoDrainScheduled = false
         self.scheduledPCMBlocks = 0
         self.droppedFrames = 0
+        self.startupReplacements = 0
         self.latestPipelineLatencyMs = nil
         self.useNativeHardwareEncoder = useNativeVT
         self.hasWrittenFirstVideoPacket = false
@@ -658,6 +664,7 @@ public final class RTMPStreamer: @unchecked Sendable {
         let replaced = latestPendingVideoFrame
         if replaced != nil {
             droppedFrames += 1
+            if stdinHandle == nil { startupReplacements += 1 }
         }
         latestPendingVideoFrame = buffer
         latestPendingVideoEnqueueNs = nowNs

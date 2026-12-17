@@ -271,10 +271,16 @@ struct StreamShadowsApp: App {
     @ViewBuilder
     private var menuBarLabel: some View {
         let status = viewModel.menuBarStatus
-        if let title = status.title {
-            Label(title, systemImage: status.symbol)
+        let description = status.title.map { "StreamShadows · " + $0 } ?? "StreamShadows"
+        if let icon = NSImage(systemSymbolName: status.symbol, accessibilityDescription: description) {
+            if let title = status.title {
+                Label { Text(title) } icon: { Image(nsImage: icon) }
+                    .accessibilityLabel(description)
+            } else {
+                Image(nsImage: icon).accessibilityLabel(description)
+            }
         } else {
-            Image(systemName: status.symbol)
+            Text(description)
         }
     }
 

@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-### StreamShadows for Mac · 3.6.1 build 38
+The menu bar now names StreamShadows and includes the broadcast state when present. Incomplete staged apps are rejected before replacement. [Verification](.ai-learning/CRUCIBLE_2026-12-16_R4.md).
 
-Local MP4 and MOV recordings request one-second keyframes. The staging test now requires a decoded frame before stop as well as the 32 KiB and 4.8 s checks. Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Workflow tests now use isolated credential stores for stream keys, server addresses and browser sources. See the [Crucible review](.ai-learning/CRUCIBLE_2026-12-16_R3.md).
+### StreamShadows for Mac · 3.6.1 build 39
+
+Local MP4 and MOV recordings request one-second keyframes. The staging test now requires a decoded frame before stop as well as the 32 KiB and 4.8 s checks. Build scripts now stage the complete Mac app before replacing the previous output in one filesystem operation. A mismatched bundle identifier stops replacement. Workflow tests now use isolated credential stores for stream keys, server addresses and browser sources. See the [Crucible review](.ai-learning/CRUCIBLE_2026-12-16_R4.md).
 
 ## 3.6.1
 

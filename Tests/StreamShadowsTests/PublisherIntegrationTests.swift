@@ -467,6 +467,9 @@ final class PublisherIntegrationTests: XCTestCase {
         }
         if !receivers.isEmpty {
             let latency = try XCTUnwrap(firstPacket)
+            let drops = streamer.videoDropCounts
+            XCTAssertEqual(drops.startup + drops.encoder + drops.send, streamer.droppedVideoFrames)
+            print("DROP SOURCES startup=\(drops.startup) encoder=\(drops.encoder) send=\(drops.send)")
             print("LOCAL first media bytes=\(latency)s \(preset.rawValue) \(encoder.rawValue) drops=\(streamer.droppedVideoFrames)")
             XCTAssertLessThan(latency, 3)
         }
