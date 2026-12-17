@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). Throttle one route and compare the reported stage with the other receiver and local recording. Keep latency bounded and ensure pause and restart leave no stale counters.
+
 **Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). Repeat with a throttled receiver and measure end-to-end latency independently on both routes. Keep the pending queue bounded and require current frames on the unaffected route.
 
 **Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). [Five follow-up experiments](LEARNING_LOOP.md) include a decision check for each pass. Publisher drops and the earlier audio-enabled preview allocation report remain open.

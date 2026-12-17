@@ -141,11 +141,31 @@ private struct ReadingStyle: LabeledContentStyle {
     }
 }
 
+/// Read all counters together so a session restart cannot split the total.
+struct FramePressure {
+    let startup: Int
+    let encoder: Int
+    let send: Int
+
+    init(_ counts: (startup: Int, encoder: Int, send: Int)) {
+        (startup, encoder, send) = counts
+    }
+
+    var total: Int { startup + encoder + send }
+    var guidance: String? {
+        var tips: [String] = []
+        if encoder > 0 { tips.append("If replacements keep rising, try a lower frame rate or resolution.") }
+        if send > 0 { tips.append("If send drops keep rising, check upload speed and bitrate.") }
+        return tips.isEmpty ? nil : tips.joined(separator: " ")
+    }
+}
+
 struct PerformanceView: View {
     @ObservedObject var model: StreamViewModel
     var body: some View {
         ScrollView {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let pressure = FramePressure(model.streamer.videoDropCounts)
                 let timing = model.renderTimings
                 let budget = 1000.0 / Double(model.qualityPreset.fps)
                 let utilization = timing.averageMs / budget
@@ -167,7 +187,15 @@ struct PerformanceView: View {
                     GroupBox("Encoders") {
                         VStack(spacing: 8) {
                             LabeledContent("Stream FPS / speed", value: "\(model.telemetry.fps) / \(model.telemetry.speed)")
-                            LabeledContent("Dropped stream frames", value: model.telemetry.droppedFrames.formatted())
+                            LabeledContent("Dropped stream frames", value: pressure.total.formatted())
+                            if pressure.total > 0 {
+                                LabeledContent("During startup", value: pressure.startup.formatted())
+                                LabeledContent("Replaced before encoding", value: pressure.encoder.formatted())
+                                LabeledContent("Dropped before sending", value: pressure.send.formatted())
+                                if let guidance = pressure.guidance {
+                                    Text(guidance).font(.callout).foregroundStyle(StudioStyle.secondaryInk)
+                                }
+                            }
                             LabeledContent("Dropped recording frames", value: model.recorder.droppedVideoFrames.formatted())
                             if let latency = model.telemetry.pipelineLatencyMs {
                                 LabeledContent("Video pipeline", value: String(format: "%.1f ms", latency))

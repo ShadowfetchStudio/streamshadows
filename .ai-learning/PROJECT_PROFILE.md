@@ -1,5 +1,7 @@
 # Project profile
 
+**Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). Build 41 separates startup, encoder and send drops in Performance. The five-minute test covered 12 outputs with 9 frames replaced before encoding.
+
 **Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). All 24 local outputs passed timestamp checks. The software publisher replaced 99 pending frames during the half-hour exercise.
 
 **Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized.

@@ -915,3 +915,15 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(reloaded.pipShape, .circle)
     }
 }
+
+final class FramePressureTests: XCTestCase {
+    func testGuidanceSeparatesEncoderAndSendPressure() {
+        XCTAssertNil(FramePressure((0, 0, 0)).guidance)
+        XCTAssertNil(FramePressure((7, 0, 0)).guidance)
+        XCTAssertEqual(FramePressure((1, 2, 3)).total, 6)
+        XCTAssertTrue(FramePressure((0, 3, 0)).guidance?.contains("frame rate") == true)
+        XCTAssertTrue(FramePressure((0, 0, 3)).guidance?.contains("upload") == true)
+        let both = FramePressure((0, 2, 3)).guidance
+        XCTAssertTrue(both?.contains("frame rate") == true && both?.contains("upload") == true)
+    }
+}

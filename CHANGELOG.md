@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Build 41 separates startup, encoder and send drops in Performance. The five-minute test covered 12 outputs with 9 frames replaced before encoding. [Round 7 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R7.md).
+
 All 24 local outputs passed timestamp checks. The software publisher replaced 99 pending frames during the half-hour exercise. [Round 6 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R6.md).
 
 A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized. [Round 5 results and open checks](.ai-learning/CRUCIBLE_2026-12-16_R5.md).

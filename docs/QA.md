@@ -1,5 +1,7 @@
 # StreamShadows media QA
 
+[Round 7](../.ai-learning/CRUCIBLE_2026-12-17_R7.md) · Build 41 separates startup, encoder and send drops in Performance. The five-minute test covered 12 outputs with 9 frames replaced before encoding. The diagnostics identify pressure. They do not prevent dropped frames. Audio-enabled preview teardown still needs a dedicated test device.
+
 [Round 6](../.ai-learning/CRUCIBLE_2026-12-17_R6.md) · All 24 local outputs passed timestamp checks. The software publisher replaced 99 pending frames during the half-hour exercise. Encoder pressure and the earlier audio preview allocation report remain open. Muted slate checks cannot verify microphone teardown or live service behavior.
 
 [Round 5](../.ai-learning/CRUCIBLE_2026-12-16_R5.md) · A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized. Publisher drops and the earlier audio-enabled preview allocation report remain open.
