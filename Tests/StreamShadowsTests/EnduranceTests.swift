@@ -178,6 +178,29 @@ extension PublisherIntegrationTests {
         XCTAssertEqual(try Data(contentsOf: saved), take)
     }
 
+    func testInvalidStagingCannotReplaceApprovedTake() throws {
+        let manager = FileManager.default
+        let directory = TestStorage.root.appendingPathComponent("ss-invalid-\(UUID())")
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("previous.mkv")
+        let staged = directory.appendingPathComponent("incoming.mkv")
+        let other = directory.appendingPathComponent("other.mkv")
+        let previous = Data("previous".utf8)
+        try previous.write(to: url)
+        try Data("unrelated".utf8).write(to: other)
+        let destination = try RecordingDestination.selected(url, format: .mkv)
+        try Data().write(to: staged)
+        XCTAssertThrowsError(try destination.finalize(staging: staged))
+        XCTAssertEqual(try Data(contentsOf: url), previous)
+        try manager.removeItem(at: staged)
+        try manager.createSymbolicLink(at: staged, withDestinationURL: other)
+        XCTAssertThrowsError(try destination.finalize(staging: staged))
+        XCTAssertEqual(try Data(contentsOf: url), previous)
+        XCTAssertEqual(try Data(contentsOf: other), Data("unrelated".utf8))
+        XCTAssertThrowsError(try RecordingDestination.selected(staged, format: .mkv))
+    }
+
     func testApprovedReplacementChecksOriginalAtFinalization() throws {
         let manager = FileManager.default
         let directory = TestStorage.root.appendingPathComponent("ss-approved-\(UUID())")

@@ -1,5 +1,7 @@
 # Known issues (open)
 
+**Round 8 · 3.6.1 build 42** · [Review](CRUCIBLE_2026-12-17_R8.md). A nonempty file is not proof of valid video. Replacement can still race a concurrent rename after the check. Microphone-enabled preview teardown and physical uplink congestion remain untested.
+
 **Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). The diagnostics identify pressure. They do not prevent dropped frames. Audio-enabled preview teardown still needs a dedicated test device.
 
 **Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). Encoder pressure and the earlier audio preview allocation report remain open. Muted slate checks cannot verify microphone teardown or live service behavior.

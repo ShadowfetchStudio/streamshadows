@@ -1,5 +1,7 @@
 # Session handoff
 
+**Round 8 · 3.6.1 build 42** · [Review](CRUCIBLE_2026-12-17_R8.md). Recording finalization now rejects empty files and nonregular paths before replacing a previous take. A nonempty file is not proof of valid video. Replacement can still race a concurrent rename after the check. Microphone-enabled preview teardown and physical uplink congestion remain untested.
+
 **Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). Build 41 separates startup, encoder and send drops in Performance. The five-minute test covered 12 outputs with 9 frames replaced before encoding. The diagnostics identify pressure. They do not prevent dropped frames. Audio-enabled preview teardown still needs a dedicated test device.
 
 **Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). All 24 local outputs passed timestamp checks. The software publisher replaced 99 pending frames during the half-hour exercise. Encoder pressure and the earlier audio preview allocation report remain open. Muted slate checks cannot verify microphone teardown or live service behavior.

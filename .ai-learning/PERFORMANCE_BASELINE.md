@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 8 · 3.6.1 build 42** · [Review](CRUCIBLE_2026-12-17_R8.md). Two software loopback receivers at 720p30 ran through 6 cycles in 605.02 seconds. Startup, encoder and send drops totaled 0, 16 and 0. Family CPU averaged 83.3% of one core. Test RSS ended at 130.8 MiB with a peak of 149.3 MiB. Child peak was 99.3 MiB.
+
 **Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). On 720p30 software encoding with two local receivers, 4 cycles took 302.32 seconds. Startup, encoder and send counts were 1, 9 and 0. Mean family CPU was 82.0% of one core. Test process RSS ended at 58.5 MiB, peak 129.3 MiB. Child peak was 94.0 MiB. This shorter run cannot demonstrate a change in drop rate versus the half-hour baseline.
 
 **Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). The release test ran 8 cycles in 1803.89 seconds at 720p30 with software encoding, alternating recording quality, rotating MP4, MOV and MKV, and feeding two local receivers. Drop counts were 0 on startup, 99 before encoding and 0 on send. Cumulative process family CPU averaged 87.1% of one core. Final test process RSS was 73.6 MiB with a peak of 145.5 MiB. The largest individual child peak was 129.5 MiB. These are harness measurements. Active video time excludes setup and verification.

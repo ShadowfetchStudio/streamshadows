@@ -49,6 +49,9 @@ struct RecordingDestination: Sendable {
 
     func finalize(staging: URL) throws -> URL {
         let manager = FileManager.default
+        guard let take = try FileVersion(at: staging), take.size > 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         switch policy {
         case .selected(let original):
             if let original, let current = try FileVersion(at: url) {
@@ -88,6 +91,9 @@ struct RecordingDestination: Sendable {
             guard lstat(url.path, &info) == 0 else {
                 if errno == ENOENT || errno == ENOTDIR { return nil }
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            guard (info.st_mode & S_IFMT) == S_IFREG else {
+                throw POSIXError(.EINVAL)
             }
             device = info.st_dev
             inode = info.st_ino
