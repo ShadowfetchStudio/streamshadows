@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). Repeat with a throttled receiver and measure end-to-end latency independently on both routes. Keep the pending queue bounded and require current frames on the unaffected route.
+
 **Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). [Five follow-up experiments](LEARNING_LOOP.md) include a decision check for each pass. Publisher drops and the earlier audio-enabled preview allocation report remain open.
 
 [Continuous review](LEARNING_LOOP.md) · Run `python3 -B .ai-learning/loop.py` for the current priorities, evidence and next experiments.

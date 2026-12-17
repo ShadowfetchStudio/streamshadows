@@ -928,7 +928,18 @@ final class PublisherIntegrationTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
         // The combined 24 slots fit the 25-block queue. A single pause expires only
         // the first batch. Sending each batch together avoids aging it through repeated sleeps.
-        Thread.sleep(forTimeInterval: 0.24)
+        // The second picture is blocked in the pipe. At capture cadence the first
+        // pending picture occupies the mailbox and the next five replace it.
+        let before = publisher.videoDropCounts
+        for _ in 0..<6 {
+            Thread.sleep(forTimeInterval: 0.04)
+            sendVideo()
+        }
+        let after = publisher.videoDropCounts
+        XCTAssertEqual(after.encoder - before.encoder, 5)
+        XCTAssertEqual(after.startup, before.startup)
+        XCTAssertEqual(after.send, before.send)
+        print("Blocked encoder replacements", after.encoder - before.encoder)
         sendSlots(111, chunks: 12, endingAt: DispatchTime.now().uptimeNanoseconds)
         Thread.sleep(forTimeInterval: 0.55)
         sendSlots(222, chunks: 12, endingAt: DispatchTime.now().uptimeNanoseconds)
@@ -944,6 +955,7 @@ final class PublisherIntegrationTests: XCTestCase {
         publisher.onTerminated = nil
         try start(restarted)
         try waitForReader("restarted-ready")
+        XCTAssertEqual(publisher.droppedVideoFrames, 0, "Drop accounting crossed a session boundary")
         sendVideo()
         publisher.writeAudioFrame(pcm(333)) // Exercise the API-compatible inferred timestamp.
         try waitForMarker(333, in: "second.mkv")

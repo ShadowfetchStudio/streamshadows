@@ -1,5 +1,7 @@
 # Known issues (open)
 
+**Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). Encoder pressure and the earlier audio preview allocation report remain open. Muted slate checks cannot verify microphone teardown or live service behavior.
+
 **Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). Publisher drops and the earlier audio-enabled preview allocation report remain open.
 
 ## 3.5.0 constraints

@@ -1,5 +1,7 @@
 # Project profile
 
+**Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). All 24 local outputs passed timestamp checks. The software publisher replaced 99 pending frames during the half-hour exercise.
+
 **Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized.
 
 The menu bar now names StreamShadows and includes the broadcast state when present. See [round 4](CRUCIBLE_2026-12-16_R4.md) for the staging checks and open risks.

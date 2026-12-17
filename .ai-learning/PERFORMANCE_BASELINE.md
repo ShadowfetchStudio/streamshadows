@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). The release test ran 8 cycles in 1803.89 seconds at 720p30 with software encoding, alternating recording quality, rotating MP4, MOV and MKV, and feeding two local receivers. Drop counts were 0 on startup, 99 before encoding and 0 on send. Cumulative process family CPU averaged 87.1% of one core. Final test process RSS was 73.6 MiB with a peak of 145.5 MiB. The largest individual child peak was 129.5 MiB. These are harness measurements. Active video time excludes setup and verification.
+
 **Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). See the minute samples, app process scans and action timings under Acceleration and Refinement.
 
 Measured in this session (Darwin 27.2.0, Xcode 27.1, Swift 6.4, FFmpeg at `~/.local/bin/ffmpeg`), default suite only:

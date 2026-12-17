@@ -1,5 +1,7 @@
 # Test history
 
+**Round 6 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-17_R6.md). The release suite reported 287 tests, 19 skipped and zero failures. The separate endurance run used STREAMSHADOWS_ENDURANCE_SECONDS=1800 and STREAMSHADOWS_ENDURANCE_SESSION_SECONDS=200. The isolated muted slate showed 53 controls at normal size and 51 at compact size with no missing accessible names. One leak scan found zero in the sampled app process.
+
 **Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized.
 
 The menu bar now names StreamShadows and includes the broadcast state when present. See [round 4](CRUCIBLE_2026-12-16_R4.md) for the staging checks and open risks.

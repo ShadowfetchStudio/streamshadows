@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+All 24 local outputs passed timestamp checks. The software publisher replaced 99 pending frames during the half-hour exercise. [Round 6 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R6.md).
+
 A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized. [Round 5 results and open checks](.ai-learning/CRUCIBLE_2026-12-16_R5.md).
 
 Added a [continuous review](.ai-learning/LEARNING_LOOP.md) with measured baselines, five prioritized experiments and automated checks for missing evidence and stale updates.

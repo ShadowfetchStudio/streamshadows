@@ -1,5 +1,7 @@
 # StreamShadows media QA
 
+[Round 6](../.ai-learning/CRUCIBLE_2026-12-17_R6.md) · All 24 local outputs passed timestamp checks. The software publisher replaced 99 pending frames during the half-hour exercise. Encoder pressure and the earlier audio preview allocation report remain open. Muted slate checks cannot verify microphone teardown or live service behavior.
+
 [Round 5](../.ai-learning/CRUCIBLE_2026-12-16_R5.md) · A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized. Publisher drops and the earlier audio-enabled preview allocation report remain open.
 
 The [round 4 test record](../.ai-learning/CRUCIBLE_2026-12-16_R4.md) covers the staged executable checks, isolated restarts and open limits. GitHub hosting and macOS Gatekeeper acceptance are separate checks.
