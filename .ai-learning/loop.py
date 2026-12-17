@@ -48,14 +48,28 @@ def validate(rows):
     return history
 
 
+def conditions(row):
+    return tuple(row[k] for k in ("metric", "unit", "fixture", "direction"))
+
+
+def unresolved(series):
+    outstanding = {}
+    for row in series:
+        key = conditions(row)
+        if row["status"] == "blocked":
+            outstanding[key] = row
+        elif row["status"] == "passed" and row["value"] is not None:
+            outstanding.pop(key, None)
+    return outstanding.values()
+
+
 def compare(series):
     latest = series[-1]
     # A changed fixture or unit starts a separate baseline. Never bridge a missing result.
     if len(series) < 2 or latest["value"] is None:
         return None
     previous = series[-2]
-    keys = ("metric", "unit", "fixture", "direction")
-    if previous["value"] is None or any(previous[k] != latest[k] for k in keys):
+    if previous["value"] is None or conditions(previous) != conditions(latest):
         return None
     return latest["value"] - previous["value"]
 
@@ -69,12 +83,8 @@ def plan(history):
         status = row["status"]
         # Require a matched passing rerun to clear an earlier blocker. A missing,
         # renamed or incomparable trial cannot retire it.
-        blockers = [r for r in series if r["status"] == "blocked"]
-        if blockers:
-            blocker = blockers[-1]
-            if not any(r["round"] > blocker["round"] and r["status"] == "passed"
-                       and compare([blocker, r]) is not None for r in series):
-                status = "blocked"
+        if unresolved(series):
+            status = "blocked"
         if worse and RANK.index(status) > RANK.index("regressed"):
             status = "regressed"
         tasks.append((RANK.index(status), PASSES.index(row["pass"]), row["case"], row, delta))
@@ -135,13 +145,15 @@ def main():
     except (ValueError, OSError, OverflowError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     tasks = plan(history)
-    print(f"{len(lines)} observations, {len(tasks)} cases, {sum(t[0] == 0 for t in tasks)} blocked")
+    print(f"{len(lines)} observations, {len(tasks)} cases, {sum(t[0] == 0 for t in tasks)} blocked cases. See the Crucible review for release status.")
     if not args.check:
         for rank, _, case, row, delta in tasks:
             trend = "no matched comparison" if delta is None else f"change {delta:+g} {row['unit']}"
             observed = "unmeasured" if row["value"] is None else f"{row['value']:g} {row['unit']}"
             print(f"\n[{RANK[rank]}] {row['pass']} · {case} · round {row['round']}")
             print(f"  {row['metric']} · {observed} · {trend}")
+            for blocker in unresolved(history[(row["pass"], case)]):
+                print(f"  Blocked since round {blocker['round']} · {blocker['fixture']} · {blocker['evidence']}")
             for field in ("lesson", "next", "check", "evidence"):
                 print(f"  {field.capitalize()} — {row[field]}")
 

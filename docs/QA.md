@@ -1,5 +1,7 @@
 # StreamShadows media QA
 
+[Round 5](../.ai-learning/CRUCIBLE_2026-12-16_R5.md) · A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized. Publisher drops and the earlier audio-enabled preview allocation report remain open.
+
 The [round 4 test record](../.ai-learning/CRUCIBLE_2026-12-16_R4.md) covers the staged executable checks, isolated restarts and open limits. GitHub hosting and macOS Gatekeeper acceptance are separate checks.
 
 **StreamShadows 3.6.1 build 39 · source candidate · December 16, 2026.** [Round 4 evidence](../.ai-learning/CRUCIBLE_2026-12-16_R4.md). Public distribution remains blocked. No change to existing release downloads.

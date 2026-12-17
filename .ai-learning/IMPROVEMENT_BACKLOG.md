@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). [Five follow-up experiments](LEARNING_LOOP.md) include a decision check for each pass. Publisher drops and the earlier audio-enabled preview allocation report remain open.
+
 [Continuous review](LEARNING_LOOP.md) · Run `python3 -B .ai-learning/loop.py` for the current priorities, evidence and next experiments.
 
 Ordered by value. Updated 2026-12-15 for 3.5.0. See [the review](REVIEW-3.5.0.md) for measured changes.

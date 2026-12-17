@@ -68,7 +68,15 @@ public final class StreamViewModel: ObservableObject {
     @Published public var systemAudioMuted: Bool = false { didSet { storePreference(systemAudioMuted, forKey: "systemAudioMuted"); pushAudioMixerSettings() } }
     @Published public var systemAudioVolume: Float = 1.0 { didSet { storePreference(systemAudioVolume, forKey: "systemAudioVolume"); pushAudioMixerSettings() } }
     @Published public var micAudioEnabled: Bool = true { didSet { storePreference(micAudioEnabled, forKey: "micAudioEnabled"); pushAudioMixerSettings(); reconfigureMicCapture() } }
-    @Published public var micAudioMuted: Bool = false { didSet { storePreference(micAudioMuted, forKey: "micAudioMuted"); pushAudioMixerSettings() } }
+    @Published public var micAudioMuted: Bool = false {
+        didSet {
+            storePreference(micAudioMuted, forKey: "micAudioMuted")
+            pushAudioMixerSettings()
+            if sourceMode == .slate && oldValue != micAudioMuted {
+                reconfigureMicCapture()
+            }
+        }
+    }
     @Published public var micAudioVolume: Float = 1.0 { didSet { storePreference(micAudioVolume, forKey: "micAudioVolume"); pushAudioMixerSettings() } }
     @Published public var micNoiseGateThreshold: Float = 0.0 { didSet { storePreference(micNoiseGateThreshold, forKey: "micNoiseGateThreshold"); pushAudioMixerSettings() } }
     @Published public var micDelayMs: Int = 0 { didSet { storePreference(micDelayMs, forKey: "micDelayMs"); pushAudioMixerSettings() } }
@@ -1099,9 +1107,14 @@ public final class StreamViewModel: ObservableObject {
         }
     }
 
+    // Keep live inputs warm between cues, but release the microphone on a silent slate.
+    var shouldCaptureMicrophone: Bool {
+        micAudioEnabled && (sourceMode != .slate || !micAudioMuted)
+    }
+
     private func reconfigureMicCapture(forceRestart: Bool = false) {
         guard isBootstrapped else { return }
-        if micAudioEnabled, let micID = selectedMicID {
+        if shouldCaptureMicrophone, let micID = selectedMicID {
             guard hasMicPermission && CaptureManager.microphoneAuthorizationStatus() == .authorized else {
                 captureManager.stopMicrophoneCapture()
                 return

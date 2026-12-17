@@ -136,6 +136,16 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(slate.sourceMode, .slate)
         XCTAssertFalse(slate.masterMuted)
         XCTAssertTrue(slate.micAudioMuted && slate.systemAudioMuted)
+        XCTAssertFalse(slate.shouldCaptureMicrophone, "A muted title card needs no microphone session")
+        slate.micAudioMuted = false
+        XCTAssertTrue(slate.shouldCaptureMicrophone, "Live narration on a slate remains available")
+        slate.micAudioMuted = true
+        XCTAssertFalse(slate.shouldCaptureMicrophone)
+        slate.sourceMode = .screenOnly
+        XCTAssertTrue(slate.shouldCaptureMicrophone, "A regular production scene keeps its input warm")
+        slate.micAudioEnabled = false
+        slate.micAudioMuted = false
+        XCTAssertFalse(slate.shouldCaptureMicrophone)
     }
 
     @MainActor

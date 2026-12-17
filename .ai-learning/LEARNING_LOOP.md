@@ -13,7 +13,7 @@ Run `python3 -B .ai-learning/loop.py` from the project root to see the next expe
 
 ## How results change the next run
 
-A blocker remains first until a matched pass addresses it. A numerical change in the wrong direction prompts a repeat under matched conditions. It does not prove a regression by itself. A changed metric, unit, direction or fixture suppresses the delta. Use a new fixture label for a different workload, test duration, sample size, host class or profile. Do not remove or rename a case to clear its history. Keep skipped cases pending. Only humans assign product and release scores.
+Each blocked fixture stays visible until a measured pass matches its metric, unit, direction and fixture. A pass on a second fixture cannot clear the first. Use the listed round and note to recover the original conditions. A numerical change in the wrong direction prompts a repeat under matched conditions. It does not prove a regression by itself. A changed metric, unit, direction or fixture suppresses the delta. Use a new fixture label for a different workload, test duration, sample size, host class or profile. Do not remove or rename a case to clear its history. Keep skipped cases pending. Only humans assign product and release scores.
 
 ## Five experiments from round 4
 
@@ -26,3 +26,15 @@ A blocker remains first until a matched pass addresses it. A numerical change in
 | Certification | Rotate MP4, MOV and MKV during a four-hour private loopback run. | Verify independent playback, pause boundaries, finalization and no leftover child processes. |
 
 [Round 4 evidence](CRUCIBLE_2026-12-16_R4.md) · [Append-only observations](experiments.jsonl) · [Open work](IMPROVEMENT_BACKLOG.md)
+
+## Five experiments from round 5
+
+[Evidence and remaining risks](CRUCIBLE_2026-12-16_R5.md). Run the ranked plan first to see any earlier blockers.
+
+| Pass | Next experiment | Decision check |
+| --- | --- | --- |
+| Destruction | Throttle one local receiver and then only the encoder on the same generated input. | Attribute frame replacements to the correct stage and verify the other route stays current. |
+| Reconstruction | Repeat silent slate, narration and mute transitions on a dedicated audio test device. | Verify session teardown and compare Core Media allocations after ten cycles. |
+| Acceleration | Compare hardware and software encoding under identical receiver pressure. | Measure capture-to-send p95, replacement count and audio drift together. |
+| Refinement | Minimize during preflight, restore, dismiss and retry using only keys. | Require a single dialog and return focus to preflight, recording minimized time separately. |
+| Certification | Rotate all three formats over four hours on local receivers with controlled interruptions. | Decode every segment and confirm pause boundaries, timestamps and child cleanup. |

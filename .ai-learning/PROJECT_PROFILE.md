@@ -1,5 +1,7 @@
 # Project profile
 
+**Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized.
+
 The menu bar now names StreamShadows and includes the broadcast state when present. See [round 4](CRUCIBLE_2026-12-16_R4.md) for the staging checks and open risks.
 
 **StreamShadows 3.6.1 build 39 · source candidate · December 16, 2026.** [Round 4 evidence](CRUCIBLE_2026-12-16_R4.md). Public distribution remains blocked. No change to existing release downloads.

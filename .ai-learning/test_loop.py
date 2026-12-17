@@ -57,6 +57,21 @@ class LearningTests(unittest.TestCase):
         other = self.row | dict(round=self.row["round"] + 1, fixture="unrelated", status="passed", value=0)
         self.assertEqual(plan({"case": [self.row, other]})[0][0], 0)
 
+    def test_multiple_fixtures_need_independent_repairs(self):
+        other = self.row | dict(round=10, fixture="second fixture")
+        fixed = other | dict(round=11, status="passed", value=0)
+        series = [self.row, other, fixed]
+        self.assertEqual(plan({"case": series})[0][0], 0)
+        series.append(self.row | dict(round=12, status="passed", value=0))
+        self.assertEqual(plan({"case": series})[0][0], 4)
+
+    def test_unmeasured_blocker_needs_a_measured_pass(self):
+        unknown = self.row | dict(value=None)
+        pending = unknown | dict(round=10, status="pending")
+        self.assertEqual(plan({"case": [unknown, pending]})[0][0], 0)
+        fixed = pending | dict(round=11, status="passed", value=0)
+        self.assertEqual(plan({"case": [unknown, pending, fixed]})[0][0], 4)
+
     def test_matched_repair_and_recurrence(self):
         fixed = self.row | dict(round=self.row["round"] + 1, status="passed", value=0)
         self.assertEqual(plan({"case": [self.row, fixed]})[0][0], 4)

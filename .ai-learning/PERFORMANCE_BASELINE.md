@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). See the minute samples, app process scans and action timings under Acceleration and Refinement.
+
 Measured in this session (Darwin 27.2.0, Xcode 27.1, Swift 6.4, FFmpeg at `~/.local/bin/ffmpeg`), default suite only:
 
 | Measurement | Value |

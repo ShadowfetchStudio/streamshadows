@@ -1,5 +1,7 @@
 # Known issues (open)
 
+**Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). Publisher drops and the earlier audio-enabled preview allocation report remain open.
+
 ## 3.5.0 constraints
 
 - Embedded URL logins are now rejected. Retain older addresses for editing. Servers that require this form of authentication need a protected alternative.

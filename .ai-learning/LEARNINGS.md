@@ -1,5 +1,7 @@
 # Learnings
 
+**Round 5 · 3.6.1 build 40** · [Review](CRUCIBLE_2026-12-16_R5.md). A muted slate no longer starts the microphone session. Unmuting still enables narration when the microphone is enabled and authorized.
+
 [Continuous review](LEARNING_LOOP.md) · Run `python3 -B .ai-learning/loop.py` for the current priorities, evidence and next experiments.
 
 - **Temp-path symlinks change URL equality.** On this Mac (Darwin 27.2.0) `FileManager.contentsOfDirectory(at:)` returned `/private/var/folders/...` for a folder created under `FileManager.default.temporaryDirectory` (`/var/folders/...`). Comparing those URLs with `==` fails. The app already compares by `lastPathComponent`; tests must do the same or resolve symlinks first. `scripts/verify-release-local.sh` sets `STREAMSHADOWS_TEST_DIRECTORY` under `.build/`, which hides this; plain `swift test` uses the system temp folder and exposes it.
