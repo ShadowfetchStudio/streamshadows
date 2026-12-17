@@ -1,5 +1,7 @@
 # Test history
 
+**[Round 13 · Two local destinations](CRUCIBLE_2026-12-17_R13.md)** · The fault test passed after 865.1 seconds. All nine recovery checks succeeded, with median recovery of 0.8 s and a worst case of 11.1 s after fault removal. Only one route received throttle, reset, stall and refusal events. The healthy route had zero unexpected restarts and stayed live when the other route gave up after 60.5 s. An intentional session restart set up the one-minute retry window. The 857.606 s local recording decoded with 25,728 video and 40,201 audio packets. Maximum timestamp intervals were 34 ms for video and 22 ms for audio. Across 58 samples the largest reported test process footprint was 38.0 MiB and the largest aggregate child footprint was 132.4 MiB. The final sample reported 43 dropped frames. Child processes changed during recovery, so their sampled CPU seconds cannot establish total family CPU or a speedup.
+
 **[Round 13 opening pass](CRUCIBLE_2026-12-17_R13.md)** · Five optimized tests passed, including routing to missing setup, rejecting an empty encoder, landscape and portrait encoding, native pixel delivery and file metadata preservation. No network broadcast was attempted.
 
 **Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). The release suite ran 294 tests with 19 skips and no failures on the first run. Seventeen late-join runs at four fixed CPU budgets checked both receivers. The new metadata test failed 5 assertions before the fix and passes after it.

@@ -1,5 +1,7 @@
 ## ShadowCode Product Excellence Score
 
+[Round 13 · recovery evidence](CRUCIBLE_2026-12-17_R13.md) · The encoder test and local recovery passed. A 105 ms video interval still appeared on the healthy receiver. First-use upload decisions and five human task timings remain pending.
+
 Use this 100-point standard for product reviews and substantial workflow changes across workspace repositories. Score each category directly up to its cap. Feature count earns zero points. Never normalize missing evidence into a higher score.
 
 | Category | Points | Evidence to collect |

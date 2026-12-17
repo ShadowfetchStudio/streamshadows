@@ -1,5 +1,7 @@
 # Known issues (open)
 
+**[Round 13 · Two local destinations](CRUCIBLE_2026-12-17_R13.md)** · The healthy receiver had one 105 ms video interval. On the disrupted route, within-segment gaps reached 4.4 s for video and 3.84 s for audio. A successful reconnect cannot restore those intervals. These software-encoded local results do not establish performance on a provider or Wi-Fi link.
+
 **Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). Late-join audio loss under contention is scheduling pressure: in 4 starved runs every missing sample matched the publisher's stale-block count, and 13 runs at other fixed budgets lost none. The four-thread encoder has not yet run the 600-second loopback. Test real removable media and hot unplug during the final exchange.
 
 **Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). Sparse late-join audio continuity under contention remains open. Test real removable media and hot unplug during the final exchange.

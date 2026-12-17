@@ -1,5 +1,7 @@
 # StreamShadows continuous review
 
+**[Round 13 · Two local destinations](CRUCIBLE_2026-12-17_R13.md)** · Compare gaps on both receivers under matched CPU load with a tone, and check whether a new operator can distinguish a passing encoder test from adequate upload capacity.
+
 **[Round 13 opening pass](CRUCIBLE_2026-12-17_R13.md)** · Use a local receiver with constrained throughput. Check whether a new operator can distinguish encoder success from safe upload capacity and recover without going live.
 
 **Round 12 · 3.6.1 build 46** · [Review](CRUCIBLE_2026-12-17_R12.md). Run the 600-second two-receiver loopback on build 46 and compare family CPU, drops and child peak memory. Time the go-live and recording jobs on an isolated test copy.
