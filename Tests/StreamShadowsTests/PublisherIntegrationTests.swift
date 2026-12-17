@@ -245,6 +245,45 @@ final class PublisherIntegrationTests: XCTestCase {
         print("MEDIA bytes=\(bytes) \(url.lastPathComponent) seconds=\(seconds) videoFrames=\(frames) audioFrames=\(audioFrames)")
     }
 
+    func testSoftwareMultistreamRecognizesAnAlreadyAcceptedReceiver() throws {
+        // A one-shot listener closes its listening socket on accept. Read a byte
+        // from the server before checking readiness again so the race is deterministic.
+        let number = try port()
+        let destination = StreamDestinationConfig(platform: .x, isEnabled: true,
+            ingestURL: "rtmp://127.0.0.1:\(number)/live", streamKey: "local-test")
+        let folder = TestStorage.root.appendingPathComponent("ss-accepted-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let receiver = try listen(destination, to: folder.appendingPathComponent("fixture.flv"),
+                                  ffmpeg: executable("ffmpeg"))
+        defer {
+            if receiver.isRunning { kill(receiver.processIdentifier, SIGKILL) }
+            receiver.waitUntilExit()
+        }
+        let client = socket(AF_INET, SOCK_STREAM, 0)
+        guard client >= 0 else { throw POSIXError(.EIO) }
+        defer { close(client) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = number.bigEndian
+        let result = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(client, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard result == 0 else { throw POSIXError(.ECONNREFUSED) }
+        // RTMP C0 and C1. Leave the handshake open after the server replies.
+        let hello = Data([3]) + Data(repeating: 0, count: 1536)
+        try FileHandle(fileDescriptor: client, closeOnDealloc: false).write(contentsOf: hello)
+        var descriptor = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
+        var byte: UInt8 = 0
+        guard poll(&descriptor, 1, 3000) == 1, recv(client, &byte, 1, 0) == 1, byte == 3 else {
+            return XCTFail("Local listener never acknowledged the RTMP handshake")
+        }
+        try waitForReceiver(receiver, destination: destination)
+    }
+
     // A connection probe consumes FFmpeg's single accept. Observe the fixture's
     // own listening socket instead of guessing when process startup is complete.
     private func waitForReceiver(_ process: Process, destination: StreamDestinationConfig) throws {
@@ -263,8 +302,11 @@ final class PublisherIntegrationTests: XCTestCase {
                 guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
                       info.psi.soi_kind == Int32(SOCKINFO_TCP) else { continue }
                 let tcp = info.psi.soi_proto.pri_tcp
-                if tcp.tcpsi_state == TSI_S_LISTEN,
-                   Int(UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport).bigEndian) == port { return }
+                // A reconnect can reach FFmpeg before the very first poll. Its
+                // single-use listener is then gone, but the accepted socket still
+                // belongs to this child and has the expected local port.
+                guard Int(UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport).bigEndian) == port else { continue }
+                if tcp.tcpsi_state == TSI_S_LISTEN || tcp.tcpsi_state == TSI_S_ESTABLISHED { return }
             }
             Thread.sleep(forTimeInterval: 0.01)
         }

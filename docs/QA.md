@@ -123,3 +123,7 @@ Loopback checks establish local encoding, delivery and recovery after a receiver
 - Run `scripts/benchmark-library.sh` with tag v3.4.0 available. Compare three optimized runs of eight incremental searches across 5,000 synthetic files. Expect 26,233 cumulative matches each time. Measure locally without a wall-clock assertion in CI.
 - Run MixerMeterTests, MediaQuitTests, SettingsDiscoveryTests and WorkflowTests. Exercise interrupted saves with synthetic stores only. Confirm URLs containing login fields cannot produce a publishing endpoint.
 - Inspect the macOS accessibility tree as you change the Quick Actions query from empty to “settings”. The first row should identify General Settings. Press Down and verify the selected command is Broadcast Settings. The old index-based identity left the Preflight label attached to the first row.
+
+### Late receiver readiness
+
+Run `swift test -c release --filter testSoftwareMultistream` to include the established-socket regression. The test reads the start of the local server’s RTMP handshake before checking readiness a second time. The production pipeline still has to deliver playable media through both destinations.
