@@ -1,5 +1,7 @@
 # StreamShadows media QA
 
+[Round 11](../.ai-learning/CRUCIBLE_2026-12-17_R11.md) · If a recording volume cannot atomically exchange files, StreamShadows now saves a separate numbered take and returns its actual location. Sparse late-join audio continuity under contention remains open. Test real removable media and hot unplug during the final exchange.
+
 [Round 10](../.ai-learning/CRUCIBLE_2026-12-17_R10.md) · The recorder swaps a new take into place in one step and returns any file another app saved there after the check. Volumes that cannot swap files, such as exFAT, still use the earlier replacement. A third save during the swap back can still be lost. The new take no longer inherits the prior take’s permissions or tags. Physical uplink congestion and microphone-enabled teardown remain unverified.
 
 [Round 9](../.ai-learning/CRUCIBLE_2026-12-17_R9.md) · The recorder checks for another editor’s changes before replacing an existing take, even when the file size and modification time still match. A change in metadata can also force a retry. Filesystem timestamp precision varies. A concurrent rename after verification can still race replacement. Physical uplink congestion and microphone-enabled teardown remain unverified.

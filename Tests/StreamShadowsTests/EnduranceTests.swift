@@ -3,6 +3,26 @@ import Darwin
 @testable import StreamShadows
 
 extension PublisherIntegrationTests {
+    func testUnsupportedSwapKeepsBothTakes() throws {
+        let manager = FileManager.default
+        let folder = TestStorage.root.appendingPathComponent("ss-edit-\(UUID())")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("prior.mkv")
+        let stage = folder.appendingPathComponent("incoming.mkv")
+        try Data("first".utf8).write(to: file)
+        let destination = try RecordingDestination.selected(file, format: .mkv)
+        try Data("new".utf8).write(to: stage)
+        let saved = try destination.finalize(staging: stage) { _, _ in
+            try? Data("other".utf8).write(to: file)
+            errno = ENOTSUP
+            return -1
+        }
+        XCTAssertNotEqual(saved, file)
+        XCTAssertEqual(try Data(contentsOf: file), Data("other".utf8))
+        XCTAssertEqual(try Data(contentsOf: saved), Data("new".utf8))
+    }
+
     func testRestoredTimestampDoesNotAuthorizeOverwritingAnotherEdit() throws {
         let manager = FileManager.default
         let folder = TestStorage.root.appendingPathComponent("ss-edit-\(UUID())")

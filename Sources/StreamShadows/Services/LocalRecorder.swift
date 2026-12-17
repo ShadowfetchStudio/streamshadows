@@ -27,6 +27,7 @@ public enum LocalRecorderError: LocalizedError, Sendable {
 /// Remembers what the operator approved before a recording countdown begins.
 struct RecordingDestination: Sendable {
     let url: URL
+    private enum ExchangeError: Error { case unavailable }
     private enum Policy: Sendable {
         case automatic
         case selected(FileVersion?)
@@ -47,7 +48,7 @@ struct RecordingDestination: Sendable {
         return try Self(url: normalized, policy: .selected(FileVersion(at: normalized)))
     }
 
-    func finalize(staging: URL) throws -> URL {
+    func finalize(staging: URL, swap: (URL, URL) -> Int32 = { renamex_np($0.path, $1.path, UInt32(RENAME_SWAP)) }) throws -> URL {
         let manager = FileManager.default
         guard let take = try FileVersion(at: staging), take.size > 0 else {
             throw CocoaError(.fileReadCorruptFile)
@@ -56,7 +57,15 @@ struct RecordingDestination: Sendable {
         case .selected(let original):
             if let original, let current = try FileVersion(at: url) {
                 guard current == original else { throw CocoaError(.fileWriteFileExists) }
-                guard try Self.exchange(staging, with: url, expecting: original) else {
+                let exchanged: Bool
+                do {
+                    exchanged = try Self.exchange(staging, with: url, expecting: original, swap: swap)
+                } catch ExchangeError.unavailable {
+                    // The volume cannot verify which file it displaced. Keep the
+                    // approved name intact and return the actual new take URL.
+                    return try saveAlongside(staging)
+                }
+                guard exchanged else {
                     // The approved take was removed after the check. Nothing is left to replace.
                     try manager.moveItem(at: staging, to: url)
                     return url
@@ -66,18 +75,23 @@ struct RecordingDestination: Sendable {
             }
             return url
         case .automatic:
-            let name = url.deletingPathExtension().lastPathComponent
-            let folder = url.deletingLastPathComponent()
-            var candidate = url
-            var number = 1
-            while true {
-                do {
-                    try manager.moveItem(at: staging, to: candidate)
-                    return candidate
-                } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                    number += 1
-                    candidate = folder.appendingPathComponent("\(name)-\(number)").appendingPathExtension(url.pathExtension)
-                }
+            return try saveAlongside(staging)
+        }
+    }
+
+    private func saveAlongside(_ staging: URL) throws -> URL {
+        let manager = FileManager.default
+        let name = url.deletingPathExtension().lastPathComponent
+        let folder = url.deletingLastPathComponent()
+        var candidate = url
+        var number = 1
+        while true {
+            do {
+                try manager.moveItem(at: staging, to: candidate)
+                return candidate
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                number += 1
+                candidate = folder.appendingPathComponent("\(name)-\(number)").appendingPathExtension(url.pathExtension)
             }
         }
     }
@@ -85,17 +99,13 @@ struct RecordingDestination: Sendable {
     /// Swaps the take into place in one step, then confirms the displaced file is the approved one.
     /// Another app can save over the destination by rename after the version check. That file is
     /// swapped back instead of deleted. Returns false if the destination no longer exists.
-    private static func exchange(_ staging: URL, with url: URL, expecting original: FileVersion) throws -> Bool {
+    private static func exchange(_ staging: URL, with url: URL, expecting original: FileVersion, swap: (URL, URL) -> Int32) throws -> Bool {
         func failure() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard renamex_np(staging.path, url.path, UInt32(RENAME_SWAP)) == 0 else {
+        guard swap(staging, url) == 0 else {
             let code = errno
+            if code == ENOTSUP || code == EINVAL { throw ExchangeError.unavailable }
             if code == ENOENT, (try? FileVersion(at: url)) == nil,
                (try? FileVersion(at: staging)) != nil { return false }
-            if code == ENOTSUP || code == EINVAL {
-                // Some volume formats cannot swap. Their replacement keeps the check-then-replace window.
-                _ = try FileManager.default.replaceItemAt(url, withItemAt: staging)
-                return true
-            }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         // Renaming updates the change time, so compare identity and content metadata only.

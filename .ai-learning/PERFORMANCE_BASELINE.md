@@ -1,5 +1,7 @@
 # Performance baseline
 
+**Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). The first full run under concurrent load had three failed assertions in one sparse video late-join test. Decoded audio lasted 8.66 seconds instead of 9, and the tone check found 2,095 of 3,200 samples. This could indicate scheduling pressure or a publisher defect. The focused retry passed both tests in 9.49 seconds. The final full run also passed the late-join test in 9.43 seconds.
+
 **Round 10 · 3.6.1 build 44** · [Review](CRUCIBLE_2026-12-17_R10.md). Two software loopback receivers at 720p30 ran through 6 cycles in 605.06 seconds. Startup, encoder and send drops totaled 0, 13 and 0. Family CPU averaged 109.5% of one core. Test RSS ended at 141.8 MiB with a peak of 157.2 MiB. Child peak was 108.6 MiB.
 
 **Round 9 · 3.6.1 build 43** · [Review](CRUCIBLE_2026-12-17_R9.md). Two software loopback receivers at 720p30 ran through 6 cycles in 607.12 seconds. Startup, encoder and send drops totaled 0, 13 and 0. Family CPU averaged 80.3% of one core. Test RSS ended at 38.3 MiB with a peak of 142.3 MiB. Child peak was 103.2 MiB.

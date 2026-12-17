@@ -1,5 +1,7 @@
 # Test history
 
+**Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). The release suite completed with 292 tests, 19 skips and no failures on rerun. The unsupported-volume case was injected on local storage. The ten-minute software loopback test is recorded separately in the workspace report.
+
 **Round 10 · 3.6.1 build 44** · [Review](CRUCIBLE_2026-12-17_R10.md). The release suite ran 291 tests with 19 skips and zero failures. The 600-second mixed-media run used 100-second target sessions with MP4, MKV and MOV. All 18 checked timelines had zero decode timestamp errors.
 
 **Round 9 · 3.6.1 build 43** · [Review](CRUCIBLE_2026-12-17_R9.md). The release suite ran 290 tests with 19 skips and zero failures. The 600-second mixed-media run used 100-second target sessions with MP4, MKV and MOV. All 18 checked timelines had zero decode timestamp errors.

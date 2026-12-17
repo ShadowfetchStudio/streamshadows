@@ -1,5 +1,7 @@
 # Known issues (open)
 
+**Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). Sparse late-join audio continuity under contention remains open. Test real removable media and hot unplug during the final exchange.
+
 **Round 10 · 3.6.1 build 44** · [Review](CRUCIBLE_2026-12-17_R10.md). Volumes that cannot swap files, such as exFAT, still use the earlier replacement. A third save during the swap back can still be lost. The new take no longer inherits the prior take’s permissions or tags. Physical uplink congestion and microphone-enabled teardown remain unverified.
 
 **Round 9 · 3.6.1 build 43** · [Review](CRUCIBLE_2026-12-17_R9.md). A change in metadata can also force a retry. Filesystem timestamp precision varies. A concurrent rename after verification can still race replacement. Physical uplink congestion and microphone-enabled teardown remain unverified.

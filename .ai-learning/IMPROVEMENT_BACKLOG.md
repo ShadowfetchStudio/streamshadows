@@ -1,5 +1,7 @@
 # Improvement backlog
 
+**Round 11 · 3.6.1 build 45** · [Review](CRUCIBLE_2026-12-17_R11.md). Repeat late joins at a fixed CPU budget with a generated reference tone. Compare decoded coverage on both receivers and check pitch, missing samples and timestamps.
+
 **Round 10 · 3.6.1 build 44** · [Review](CRUCIBLE_2026-12-17_R10.md). Repeat the concurrent rename on an exFAT volume and confirm the fallback keeps the other save. Keep the take recoverable when the volume cannot swap.
 
 **Round 9 · 3.6.1 build 43** · [Review](CRUCIBLE_2026-12-17_R9.md). Test a second writer on removable storage during a split and inspect both outputs. Keep the other edit intact and confirm a retry can choose a new destination.
