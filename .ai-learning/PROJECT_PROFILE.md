@@ -1,5 +1,7 @@
 # Project profile
 
+**Round 9 · 3.6.1 build 43** · [Review](CRUCIBLE_2026-12-17_R9.md). The recorder checks for another editor’s changes before replacing an existing take, even when the file size and modification time still match.
+
 **Round 8 · 3.6.1 build 42** · [Review](CRUCIBLE_2026-12-17_R8.md). Recording finalization now rejects empty files and nonregular paths before replacing a previous take.
 
 **Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). Build 41 separates startup, encoder and send drops in Performance. The five-minute test covered 12 outputs with 9 frames replaced before encoding.

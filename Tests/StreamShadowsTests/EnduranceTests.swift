@@ -3,6 +3,29 @@ import Darwin
 @testable import StreamShadows
 
 extension PublisherIntegrationTests {
+    func testRestoredTimestampDoesNotAuthorizeOverwritingAnotherEdit() throws {
+        let manager = FileManager.default
+        let folder = TestStorage.root.appendingPathComponent("ss-edit-\(UUID())")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("prior.mkv")
+        let stage = folder.appendingPathComponent("incoming.mkv")
+        try Data("first".utf8).write(to: file)
+        let modified = Date(timeIntervalSince1970: 1_600_000_000)
+        try manager.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+        let destination = try RecordingDestination.selected(file, format: .mkv)
+        Thread.sleep(forTimeInterval: 0.02)
+        let handle = try FileHandle(forWritingTo: file)
+        let later = Data("later".utf8)
+        try handle.write(contentsOf: later)
+        try handle.close()
+        try manager.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+        try Data("recording".utf8).write(to: stage)
+        XCTAssertThrowsError(try destination.finalize(staging: stage))
+        XCTAssertEqual(try Data(contentsOf: file), later)
+        XCTAssertTrue(manager.fileExists(atPath: stage.path))
+    }
+
     func testDiskFullEncoderExitPreservesPartialAndPreviousTake() throws {
         let manager = FileManager.default
         let directory = TestStorage.root.appendingPathComponent("ss-full-\(UUID())")

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The recorder checks for another editor’s changes before replacing an existing take, even when the file size and modification time still match. [Round 9 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R9.md).
+
 Recording finalization now rejects empty files and nonregular paths before replacing a previous take. [Round 8 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R8.md).
 
 Build 41 separates startup, encoder and send drops in Performance. The five-minute test covered 12 outputs with 9 frames replaced before encoding. [Round 7 results and open checks](.ai-learning/CRUCIBLE_2026-12-17_R7.md).

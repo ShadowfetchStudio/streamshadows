@@ -1,5 +1,7 @@
 # StreamShadows continuous review
 
+**Round 9 · 3.6.1 build 43** · [Review](CRUCIBLE_2026-12-17_R9.md). Test a second writer on removable storage during a split and inspect both outputs. Keep the other edit intact and confirm a retry can choose a new destination.
+
 **Round 8 · 3.6.1 build 42** · [Review](CRUCIBLE_2026-12-17_R8.md). Interrupt the encoder during a split and decode both halves while the healthy receiver continues. Preserve the prior take and report any gaps or audio drift.
 
 **Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). Throttle one route and compare the reported stage with the other receiver and local recording. Keep latency bounded and ensure pause and restart leave no stale counters.

@@ -1,5 +1,7 @@
 # Known issues (open)
 
+**Round 9 · 3.6.1 build 43** · [Review](CRUCIBLE_2026-12-17_R9.md). A change in metadata can also force a retry. Filesystem timestamp precision varies. A concurrent rename after verification can still race replacement. Physical uplink congestion and microphone-enabled teardown remain unverified.
+
 **Round 8 · 3.6.1 build 42** · [Review](CRUCIBLE_2026-12-17_R8.md). A nonempty file is not proof of valid video. Replacement can still race a concurrent rename after the check. Microphone-enabled preview teardown and physical uplink congestion remain untested.
 
 **Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). The diagnostics identify pressure. They do not prevent dropped frames. Audio-enabled preview teardown still needs a dedicated test device.

@@ -1,5 +1,7 @@
 # Test history
 
+**Round 9 · 3.6.1 build 43** · [Review](CRUCIBLE_2026-12-17_R9.md). The release suite ran 290 tests with 19 skips and zero failures. The 600-second mixed-media run used 100-second target sessions with MP4, MKV and MOV. All 18 checked timelines had zero decode timestamp errors.
+
 **Round 8 · 3.6.1 build 42** · [Review](CRUCIBLE_2026-12-17_R8.md). The release suite reported 289 tests with 19 skips and zero failures. The additional 600-second soak used 100-second target sessions with MP4, MKV and MOV. All 18 checked timelines had zero decode timestamp errors.
 
 **Round 7 · 3.6.1 build 41** · [Review](CRUCIBLE_2026-12-17_R7.md). The release suite reported 288 tests, 19 skips and zero failures. Regression cases cover zero pressure, startup only, each bottleneck and mixed pressure. A blocked encoder replaced five queued pictures as expected. The additional mixed-media exercise used 300 seconds and 85-second sessions. All checked decode timestamps increased.

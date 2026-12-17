@@ -85,6 +85,9 @@ struct RecordingDestination: Sendable {
         let size: off_t
         let modifiedSeconds: Int
         let modifiedNanoseconds: Int
+        // Sync tools can restore mtime after an in-place edit of equal length.
+        let changedSeconds: Int
+        let changedNanoseconds: Int
 
         init?(at url: URL) throws {
             var info = stat()
@@ -100,6 +103,8 @@ struct RecordingDestination: Sendable {
             size = info.st_size
             modifiedSeconds = info.st_mtimespec.tv_sec
             modifiedNanoseconds = info.st_mtimespec.tv_nsec
+            changedSeconds = info.st_ctimespec.tv_sec
+            changedNanoseconds = info.st_ctimespec.tv_nsec
         }
     }
 
